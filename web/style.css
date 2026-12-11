@@ -340,7 +340,7 @@ h1, h2, h3 { font-family: var(--font-head); letter-spacing: 1.6px; text-transfor
 .card:hover { transform: translateY(-4px); border-color: rgba(255, 95, 146, 0.45); box-shadow: 0 16px 36px rgba(0, 0, 0, 0.4); }
 .card.best { border-color: var(--pink); box-shadow: 0 0 0 1px rgba(255, 95, 146, 0.35), 0 16px 40px rgba(255, 95, 146, 0.16); }
 .card.best::before {
-  content: "MELHOR PARA VOCE"; position: absolute; top: 0; right: 0;
+  content: "MELHOR PARA VOCÊ"; position: absolute; top: 0; right: 0;
   background: linear-gradient(140deg, var(--pink), var(--orange)); color: #2a0716;
   font-family: var(--font-head); font-size: 10.5px; letter-spacing: 1.6px;
   padding: 5px 12px; border-radius: 0 var(--radius) 0 12px;
@@ -725,3 +725,5 @@ button:disabled {opacity:.48;cursor:not-allowed}
 #gameSetup #gameMessage{color:var(--warn);min-height:22px}
 #gameMatches{max-height:140px;overflow:auto;margin-top:8px}
 .game-location{margin:12px 0;color:var(--ink-dim);font-size:13px;overflow-wrap:anywhere}
+
+html[lang="en"] .card.best::before {content:"BEST FOR YOU"}

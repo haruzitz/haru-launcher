@@ -66,7 +66,7 @@ namespace HaruLauncher
                 Log.Write("app.update",ex.Message);
                 if(notified && !form.IsDisposed) {
                     notified=false;
-                    MessageBox.Show("Update unavailable. Close the game and try again later.\n"+ex.Message,"Haru Launcher");
+                    MessageBox.Show((Convert.ToString(Config.Get("ui.language","en"))=="en" ? "Update unavailable. Close the game and try again later.\n" : "Atualização indisponível. Feche o jogo e tente novamente.\n")+ex.Message,"Haru Launcher");
                 }
             }
         }

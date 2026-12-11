@@ -95,8 +95,9 @@ namespace HaruLauncher
             catch (Exception ex)
             {
                 Log.Write("ui.webview", ex.Message);
-                MessageBox.Show("Nao foi possivel iniciar o WebView2.\n\n" + ex.Message +
-                                "\n\nA interface sera aberta no navegador padrão.",
+                bool english = Convert.ToString(Config.Get("ui.language","en"))=="en";
+                MessageBox.Show((english ? "Could not start WebView2." : "Não foi possível iniciar o WebView2.") + "\n\n" + ex.Message +
+                                (english ? "\n\nOpening Haru in your default browser." : "\n\nA interface será aberta no navegador padrão."),
                                 "HARU LAUNCHER", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 try
                 {
@@ -186,7 +187,7 @@ namespace HaruLauncher
             }
             catch (Exception ex)
             {
-                MessageBox.Show("Falha ao iniciar o servidor local do launcher:\n" + ex.Message,
+                MessageBox.Show((Convert.ToString(Config.Get("ui.language","en"))=="en" ? "Could not start the local launcher server.\n" : "Falha ao iniciar o servidor local do launcher.\n") + ex.Message,
                                 "HARU LAUNCHER", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return;
             }

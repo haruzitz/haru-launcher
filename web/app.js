@@ -1285,9 +1285,9 @@ function renderLocalMods() {
 }
 
 document.getElementById('btnImportMod').onclick = async () => {
-  const path = window.prompt('Caminho do .zip ou da pasta do mod:\n(ex: D:\\GTA VI\\Mods Haru\\HaruMenu\\release)');
+  const path = window.prompt(haruText('Caminho do arquivo ZIP ou da pasta do mod'));
   if (!path) return;
-  const name = window.prompt('Nome do mod (opcional):') || '';
+  const name = window.prompt(haruText('Nome do mod (opcional):')) || '';
   const res = await api('/api/local-mods/import', { method: 'POST', body: { path: path, name: name, description: '' } });
   toast(res.ok ? res.message : (res.error || 'Falha ao importar.'), res.ok ? 'ok' : 'err');
   loadLocalMods();
