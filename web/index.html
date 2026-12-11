@@ -28,6 +28,8 @@
         <label>Tema<select class="select" id="palette"><option value="vice">Vice City</option><option value="ocean">Oceano</option><option value="night">Meia-noite</option></select></label>
         <label>Sons dos botões<input type="checkbox" id="sounds" checked></label>
         <label>Animações<input type="checkbox" id="motion" checked></label>
+        <label>Discord Rich Presence<input type="checkbox" id="discordEnabled"></label>
+        <label>Application ID<input id="discordId" class="text-input" style="width:205px" maxlength="20" inputmode="numeric" pattern="[0-9]{17,20}" placeholder="Discord Application ID"></label>
         <label>Idioma<select id="launcherLanguage" class="select" aria-label="Idioma / Language">
         <option value="pt-BR">Português</option>
         <option value="en" selected>English</option>
@@ -337,7 +339,7 @@
             <button class="primary-btn small" id="btnWarmup">Pré-compilar pipelines</button>
             <button class="ghost-btn small" id="btnStopWarmup">Parar</button>
           </div>
-          <p class="muted small-text">Clancy e LarpCity usam a lista registrada em sessões anteriores. Mantenha o Haru aberto até terminar. A estimativa varia com o ritmo da compilação.</p>
+          <p class="muted small-text">Clancy e LarpCity usam a lista registrada em sessões anteriores. Mantenha o Haru aberto até terminar.</p>
         </div>
       </div>
 

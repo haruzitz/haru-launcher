@@ -238,7 +238,6 @@ async function loadHome() {
     renderHeroNote();
     renderUpdates();
     loadUpdates();
-    checkUpdates(false);
   } catch (e) {}
 }
 
@@ -385,7 +384,7 @@ function renderHomeBuilds(builds) {
       if (!url) { toast('Cole o link do repositorio.', 'warn'); return; }
       const res = await api('/api/builds/link', { method: 'POST', body: { id: id, repoUrl: url } });
       if (!res.ok) toast(res.error || 'Nao foi possivel vincular.', 'err');
-      else { toast('Repositorio vinculado. Verificando...', 'ok'); checkUpdates(true); }
+      else { toast('Repositorio vinculado. Verificando...', 'ok'); checkUpdates(); }
     };
   });
   box.querySelectorAll('.js-uninstall-build').forEach(btn => {
@@ -422,10 +421,9 @@ async function loadUpdates() {
   } catch (e) { }
 }
 
-async function checkUpdates(force) {
+async function checkUpdates() {
   try {
     await api('/api/updates/check', { method: 'POST', body: {} });
-    toast('Verificando atualizacoes das builds...');
     pollUpdates();
   } catch (e) { toast('Nao foi possivel verificar agora.', 'err'); }
 }
@@ -1876,7 +1874,7 @@ document.getElementById('btnRefreshAll').onclick = async () => {
 };
 
 document.getElementById('btnRefreshBuilds').onclick = () => loadBuilds(true);
-document.getElementById('btnCheckUpdates').onclick = () => checkUpdates(true);
+document.getElementById('btnCheckUpdates').onclick = () => checkUpdates();
 
 document.getElementById('btnOpenFolder').onclick = async () => {
   const res = await api('/api/open-folder', { method: 'POST' });

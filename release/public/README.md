@@ -18,7 +18,7 @@ Switching between GTA VI compatibility builds should not mean setting up your ga
 - **Compare before installing.** Browse BuildWatch and PortWatch separately, preserving each site's ranking. Hardware suggestions are estimates. Benchmark results come from measurements.
 - **Keep your progress.** Back up saves and transfer them between supported builds with a backup of the destination. Roll back a managed update when a previous version is available.
 - **Make each build yours.** Filter mods, manage local plugins, export graphics presets and share key bindings. Support depends on the selected build.
-- **Prepare before playing.** Compatible Clancy and LarpCity variants can precompile previously recorded pipelines in a separate Windows desktop. Haru shows the reported queue, elapsed time and an estimated finish time when enough samples are available. Keep Haru open.
+- **Prepare before playing.** Compatible Clancy and LarpCity variants can precompile previously recorded pipelines in a separate Windows desktop. Haru shows the queue progress and elapsed time. Keep Haru open.
 - **Measure the difference.** Benchmark Clancy or import compatible CSV measurements for other builds. Compare FPS, frame times and memory use under the same conditions.
 
 ### First launch
@@ -43,7 +43,7 @@ Troque de build sem reconfigurar o jogo a cada tentativa. Indique onde estão se
 - **Escolha sua build.** Compare os rankings do BuildWatch e do PortWatch. A recomendação por hardware é uma estimativa. O benchmark usa medições reais.
 - **Proteja seus saves.** Crie backups, transfira dados entre builds compatíveis com cópia automática do destino e volte à versão anterior quando houver uma atualização gerenciada com backup.
 - **Personalize.** Filtre mods, gerencie plugins locais e exporte presets gráficos e atalhos. Os recursos variam conforme a build.
-- **Prepare os pipelines.** Versões compatíveis de Clancy e LarpCity podem pré-compilar listas já registradas em uma área de trabalho separada. Acompanhe a fila e a estimativa de tempo quando houver amostras suficientes. Mantenha o Haru aberto.
+- **Prepare os pipelines.** Versões compatíveis de Clancy e LarpCity podem pré-compilar listas já registradas em uma área de trabalho separada. Acompanhe o progresso da fila e o tempo decorrido. Mantenha o Haru aberto.
 - **Compare resultados.** Rode o benchmark do Clancy ou importe medições CSV compatíveis de outras builds para comparar FPS, estabilidade e memória.
 
 ### Como começar

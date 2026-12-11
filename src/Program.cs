@@ -163,6 +163,7 @@ namespace HaruLauncher
 
             Paths.EnsureAll();
             Workspace.EnsureLayout();
+            DiscordPresence.Configure(Json.Obj(Config.Get("ui.preferences",new System.Collections.Generic.Dictionary<string,object>())));
             Migration.WriteFolderMapDoc();
             Log.Write("app", "HARU LAUNCHER iniciado em " + Paths.Root);
 
@@ -205,6 +206,7 @@ namespace HaruLauncher
         }
 
         /// <summary>Verifica atualizacoes das builds periodicamente, sem travar a interface.</summary>
+        private static System.Threading.Timer updateWatcher;
         private static void StartUpdateWatcher()
         {
             System.Threading.ThreadPool.QueueUserWorkItem(delegate
@@ -213,12 +215,12 @@ namespace HaruLauncher
                 Updates.StartCheck(true);
             });
 
-            System.Threading.Timer timer = new System.Threading.Timer(
+            updateWatcher = new System.Threading.Timer(
                 delegate { Updates.StartCheck(false); },
                 null,
                 TimeSpan.FromMinutes(20),
                 TimeSpan.FromMinutes(20));
-            GC.KeepAlive(timer);
+            Application.ApplicationExit += delegate { updateWatcher.Dispose(); };
         }
     }
 }

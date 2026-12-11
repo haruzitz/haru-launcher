@@ -1,6 +1,7 @@
 (() => {
   const byId = id => document.getElementById(id);
   const theme = byId('palette'), sound = byId('sounds'), motion = byId('motion');
+  const discord = byId("discordEnabled"), discordId = byId("discordId");
   motion.checked = !matchMedia('(prefers-reduced-motion: reduce)').matches;
   let changed = false, audio, saving = Promise.resolve();
   function apply() {
@@ -12,14 +13,16 @@
   fetch('/api/ui/preferences').then(r => r.json()).then(data => {
     if (changed) return;
     theme.value = data.theme || 'vice';
+    discord.checked = !!data.discord;
+    discordId.value = data.discordId || "";
     sound.checked = data.sound !== false;
     motion.checked = data.motion ?? motion.checked;
     apply();
   }).catch(console.error);
-  for (const control of [theme,sound,motion]) control.onchange = () => {
+  for (const control of [theme,sound,motion,discord,discordId]) control.onchange = () => {
     changed = true;
     apply();
-    const body = JSON.stringify({theme:theme.value,sound:sound.checked,motion:motion.checked});
+    const body = JSON.stringify({discord:discord.checked,discordId:discordId.validity.valid?discordId.value:"",theme:theme.value,sound:sound.checked,motion:motion.checked});
     saving = saving.then(async () => {
       const res = await fetch('/api/ui/preferences',{method:'POST',headers:{'Content-Type':'application/json'},body});
       if (!res.ok) throw Error(res.status);
@@ -77,8 +80,7 @@ function showCache(result, id, wasRunning) {
     graph.querySelector('span').textContent = (en?'Elapsed ':'Decorrido ') + duration(result.elapsedSeconds);
     const progress = known ? fmt(total-pending)+' / '+fmt(total)+' pipelines' :
       (pending ? fmt(pending)+(en?' pending':' pendentes') : (en?'No counter yet':'Sem contagem disponível'));
-    const eta = result.etaSeconds > 0 ? '≈ '+duration(result.etaSeconds)+(result.elapsedSeconds < 120 ? (en?' (early estimate)':' (preliminar)') : '') : (en?'calculating…':'calculando…');
-    bar.nextElementSibling.textContent = progress + (result.running ? (en?' · Remaining ':' · Tempo restante ')+eta : '');
+    bar.nextElementSibling.textContent = progress;
     const stop = graph.querySelector('button');
     stop.hidden = !result.running || !graph.closest('#view-home');
     stop.textContent = en ? 'Stop' : 'Parar';

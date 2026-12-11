@@ -139,9 +139,12 @@ namespace HaruLauncher
                         var prefs = new Dictionary<string, object> {
                             { "theme", theme == "ocean" || theme == "night" ? theme : "vice" },
                             { "sound", Json.Bool(Json.Opt(ctx.Body, "sound"), true) },
+                            { "discord", Json.Bool(Json.Opt(ctx.Body,"discord"),false) },
+                            { "discordId", Json.Str(Json.Opt(ctx.Body,"discordId"),"") },
                             { "motion", Json.Bool(Json.Opt(ctx.Body, "motion"), true) }
                         };
                         Config.Set("ui.preferences", prefs);
+                        DiscordPresence.Configure(prefs);
                         return prefs;
                     }
                 case "GET /api/game/location": return GameSetup.Handle("status","");

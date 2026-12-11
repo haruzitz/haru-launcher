@@ -1,8 +1,8 @@
-## 1.0.1
+## 1.0.2
 
-English coverage now includes first-run setup, hardware tips, graphics presets, controls, confirmations, tooltips, progress and empty states. Switch languages in Preferences. Existing builds, mods, saves and settings stay in the installation folder. Close the game before updating.
+Build checks now run silently. Pipeline precompilation shows a progress bar and queue counts without a time estimate. Optional Discord Rich Presence requires a Discord application ID and is off by default.
 
-A tradução em inglês foi ampliada para incluir configuração inicial, dicas, presets, controles, confirmações, progresso e telas vazias. Troque de idioma em Preferências. O instalador mantém builds, mods, saves e configurações na pasta atual. Feche o jogo antes de atualizar.
+A verificação de builds agora é silenciosa. A pré-compilação mostra a barra de progresso e a contagem da fila sem estimar o tempo restante. O Discord Rich Presence é opcional, requer um Application ID e vem desativado.
 
 [English guide and guia em português](https://github.com/haruzitz/haru-launcher#readme)
 

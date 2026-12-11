@@ -348,33 +348,22 @@ namespace HaruLauncher
         private static long offset;
         private static bool canceled, flushed;
         private static readonly Stopwatch timer = new Stopwatch();
-        private static readonly Queue<KeyValuePair<double,int>> samples = new Queue<KeyValuePair<double,int>>();
-        private static double eta, lastSample;
         private static readonly Regex QueueCount = new Regex(@"\blisted=\d+\s+queued=(\d+)");
         private static readonly Regex Remaining = new Regex(@"\((\d+) being made\)");
 
-        internal static void PipelineLine(string line, double seconds)
+        internal static void PipelineLine(string line)
         {
             Match queue = QueueCount.Match(line);
             if (queue.Success && int.TryParse(queue.Groups[1].Value, out planned))
             {
                 pending = planned;
                 warmStatus = planned > 0 ? "compilando" : "fila vazia";
-                samples.Clear();
-                eta = 0;
             }
             Match left = Remaining.Match(line);
             int count;
             if (left.Success && int.TryParse(left.Groups[1].Value, out count))
             {
-                if (count > pending) { samples.Clear(); eta = 0; }
                 pending = count;
-                lastSample = seconds;
-                samples.Enqueue(new KeyValuePair<double,int>(seconds,count));
-                while (samples.Count > 1 && seconds - samples.Peek().Key > 120) samples.Dequeue();
-                double interval = seconds - samples.Peek().Key;
-                int completed = samples.Peek().Value - count;
-                eta = interval >= 15 && completed > 0 ? count * interval / completed : 0;
                 warmStatus = count > 0 ? "compilando" : "finalizando";
             }
             if (line.Contains("pipelines: preload done, leaving")) flushed = true;
@@ -397,7 +386,7 @@ namespace HaruLauncher
                         {
                             text = text.Substring(0,length);
                             offset += System.Text.Encoding.UTF8.GetByteCount(text);
-                            foreach (string line in text.Split('\n')) PipelineLine(line,timer.Elapsed.TotalSeconds);
+                            foreach (string line in text.Split('\n')) PipelineLine(line);
                         }
                     }
                 }
@@ -408,7 +397,6 @@ namespace HaruLauncher
             int exit = compiler.ExitCode;
             compiler.Dispose();
             compiler = null;
-            eta = 0;
             if (canceled) warmStatus = "cancelado";
             else if (exit != 0) warmStatus = "falhou · código " + exit;
             else if (!flushed) warmStatus = "encerrado sem confirmação";
@@ -423,7 +411,7 @@ namespace HaruLauncher
                 return new Dictionary<string, object> {
                     { "running", compiler != null }, { "build", warmupBuild }, { "status", warmStatus },
                     { "elapsedSeconds", timer.Elapsed.TotalSeconds }, { "queued", planned },
-                    { "pending", pending }, { "etaSeconds", timer.Elapsed.TotalSeconds-lastSample < 30 ? eta : 0 },
+                    { "pending", pending },
                     { "confirmed", flushed && compiler == null && warmStatus == "concluído" }
                 };
             }
@@ -458,8 +446,6 @@ namespace HaruLauncher
                     warmupBuild = buildId;
                     offset = planned = pending = 0;
                     canceled = flushed = false;
-                    samples.Clear();
-                    lastSample = eta = 0;
                     timer.Restart();
                     warmStatus = "iniciando";
                     return new Dictionary<string, object> { { "ok", true }, { "message", "Pré-compilação iniciada em segundo plano." } };
@@ -527,7 +513,7 @@ namespace HaruLauncher
                 "Trocar resolucao, sombras ou upscaler invalida os pipelines ja compilados e o jogo recompila tudo de novo. Escolha um preset, jogue com ele e so mude quando sair uma atualizacao do build.");
             AddTip(tips, "critical", "Nao limpe a pasta de shaders/pipelines",
                 "O cache de pipelines e o que evita o travamento. Apagar essa pasta faz o jogo recompilar tudo na sua frente. O launcher nunca a remove.");
-            AddTip(tips, "high", "Pré-compilação em segundo plano", "Use a lista registrada pela build. A estimativa acompanha o ritmo da fila.");
+            AddTip(tips, "high", "Pré-compilação em segundo plano", "Use a lista registrada pela build.");
 
             if (!ssd)
                 AddTip(tips, "high", "Use SSD para o build e o cache",

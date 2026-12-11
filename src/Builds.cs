@@ -683,6 +683,7 @@ namespace HaruLauncher
                         if (!process.Start()) throw new InvalidOperationException("Não foi possível iniciar o processo.");
                         pid = process.Id;
                         gamePid = pid;
+                        if (String.IsNullOrEmpty(metricsFile)) DiscordPresence.Start(pid, online);
                         WriteConsole(session, "Processo iniciado · PID " + pid);
                         process.BeginOutputReadLine();
                         process.BeginErrorReadLine();
