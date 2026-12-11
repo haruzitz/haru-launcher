@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+[ "$2" = "https://github.com/haruzitz/haru-launcher-source.git" ] || { echo "Unexpected private remote" >&2; exit 1; }
+while read -r localref commit remoteref previous; do
+  if [ "$remoteref" = refs/heads/main ]; then
+    [ "$localref" = refs/heads/main ] || exit 1
+    if [ "$previous" != 0000000000000000000000000000000000000000 ]; then
+      git merge-base --is-ancestor "$previous" "$commit" || exit 1
+    fi
+    unset $(git rev-parse --local-env-vars)
+    powershell.exe -NoProfile -NonInteractive -File release/publish.ps1 -Commit "$commit" </dev/null
+  fi
+done

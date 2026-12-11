@@ -1,0 +1,558 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Net;
+using System.Text;
+using System.Threading;
+
+namespace HaruLauncher
+{
+    public class ApiContext
+    {
+        public string Method;
+        public string Path;
+        public Dictionary<string, string> Query;
+        public Dictionary<string, object> Body;
+    }
+
+    public static class Server
+    {
+        private static HttpListener _listener;
+        private static int _port;
+        private static volatile bool _running;
+
+        public static int Port { get { return _port; } }
+
+        public static void Start(int requestedPort)
+        {
+            _port = requestedPort > 0 ? requestedPort : FindFreePort();
+            _listener = new HttpListener();
+            _listener.Prefixes.Add(string.Format(CultureInfo.InvariantCulture, "http://127.0.0.1:{0}/", _port));
+            _listener.Start();
+            _running = true;
+            ThreadPool.QueueUserWorkItem(delegate { ListenLoop(); });
+            Log.Write("server", "API em http://127.0.0.1:" + _port);
+        }
+
+        private static int FindFreePort()
+        {
+            System.Net.Sockets.TcpListener probe = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+            probe.Start();
+            int port = ((IPEndPoint)probe.LocalEndpoint).Port;
+            probe.Stop();
+            return port;
+        }
+
+        private static void ListenLoop()
+        {
+            while (_running)
+            {
+                HttpListenerContext context;
+                try { context = _listener.GetContext(); }
+                catch { break; }
+
+                ThreadPool.QueueUserWorkItem(delegate { Handle(context); });
+            }
+        }
+
+        private static void Handle(HttpListenerContext context)
+        {
+            try
+            {
+                string path = context.Request.Url.AbsolutePath;
+                string method = context.Request.HttpMethod.ToUpperInvariant();
+
+                string origin = context.Request.Headers["Origin"];
+                if ((!String.IsNullOrEmpty(origin) && origin != "http://127.0.0.1:" + _port) ||
+                    (method == "POST" && !(context.Request.ContentType ?? "").StartsWith("application/json",StringComparison.OrdinalIgnoreCase)))
+                { context.Response.StatusCode = 403; context.Response.Close(); return; }
+                context.Response.Headers["X-Frame-Options"] = "DENY";
+                if (path.StartsWith("/api/", StringComparison.OrdinalIgnoreCase))
+                {
+                    HandleApi(context, method, path);
+                    return;
+                }
+                ServeStatic(context, path);
+            }
+            catch (Exception ex)
+            {
+                Log.Write("server.error", ex.ToString());
+                try
+                {
+                    if (context.Response.OutputStream.CanWrite)
+                    {
+                        byte[] payload = Encoding.UTF8.GetBytes("{\"error\":\"" + ex.Message.Replace("\"", "'") + "\"}");
+                        context.Response.StatusCode = 500;
+                        context.Response.ContentType = "application/json";
+                        context.Response.ContentLength64 = payload.Length;
+                        context.Response.OutputStream.Write(payload, 0, payload.Length);
+                    }
+                }
+                catch { }
+                try { context.Response.Abort(); } catch { }
+            }
+        }
+
+        private static void HandleApi(HttpListenerContext context, string method, string path)
+        {
+            ApiContext ctx = new ApiContext();
+            ctx.Method = method;
+            ctx.Path = path;
+            ctx.Query = ParseQuery(context.Request.Url.Query);
+            ctx.Body = new Dictionary<string, object>();
+
+            if (method == "POST" || method == "PUT")
+            {
+                using (StreamReader reader = new StreamReader(context.Request.InputStream, Encoding.UTF8))
+                {
+                    string body = reader.ReadToEnd();
+                    if (!string.IsNullOrEmpty(body))
+                    {
+                        object parsed = Json.Parse(body);
+                        ctx.Body = Json.Obj(parsed);
+                    }
+                }
+            }
+
+            Dictionary<string, object> result = Route(ctx);
+            if (result == null)
+            {
+                WriteJson(context, 404, new Dictionary<string, object> { { "error", "Rota nao encontrada: " + path } });
+                return;
+            }
+            WriteJson(context, 200, result);
+        }
+
+        private static Dictionary<string, object> Route(ApiContext ctx)
+        {
+            string p = ctx.Path.ToLowerInvariant();
+
+            switch (ctx.Method + " " + p)
+            {
+                case "GET /api/ui/preferences":
+                    return Json.Obj(Config.Get("ui.preferences", new Dictionary<string, object>()));
+                case "POST /api/ui/preferences":
+                    {
+                        string theme = Json.Str(Json.Opt(ctx.Body, "theme"), "");
+                        var prefs = new Dictionary<string, object> {
+                            { "theme", theme == "ocean" || theme == "night" ? theme : "vice" },
+                            { "sound", Json.Bool(Json.Opt(ctx.Body, "sound"), true) },
+                            { "motion", Json.Bool(Json.Opt(ctx.Body, "motion"), true) }
+                        };
+                        Config.Set("ui.preferences", prefs);
+                        return prefs;
+                    }
+                case "GET /api/game/location": return GameSetup.Handle("status","");
+                case "POST /api/game/browse": return GameSetup.Handle("browse","");
+                case "POST /api/game/detect": return GameSetup.Handle("detect","");
+                case "POST /api/game/location": return GameSetup.Handle("save",Json.Str(Json.Opt(ctx.Body,"path"),""));
+                case "GET /api/ui/language":
+                    return new Dictionary<string, object> { { "language", Config.Get("ui.language", "en") } };
+                case "POST /api/ui/language":
+                    {
+                        string language = Json.Str(Json.Opt(ctx.Body, "language"), "") == "en" ? "en" : "pt-BR";
+                        Config.Set("ui.language", language);
+                        return new Dictionary<string, object> { { "language", language } };
+                    }
+                case "GET /api/status": return Status();
+                case "GET /api/hardware": return Hardware.Report();
+
+                case "GET /api/builds":
+                    {
+                        Dictionary<string, object> payload = new Dictionary<string, object>();
+                        List<Dictionary<string, object>> catalog = Catalog.Builds(false);
+                        payload["catalog"] = catalog;
+                        payload["installed"] = Builds.Installed();
+                        payload["recommendation"] = Catalog.Recommend(catalog, Hardware.Report());
+                        payload["online"] = Catalog.IsOnline();
+                        return payload;
+                    }
+                case "GET /api/builds/refresh":
+                    {
+                        List<Dictionary<string, object>> catalog = Catalog.Builds(true);
+                        Dictionary<string, object> payload = new Dictionary<string, object>();
+                        payload["catalog"] = catalog;
+                        payload["installed"] = Builds.Installed();
+                        payload["recommendation"] = Catalog.Recommend(catalog, Hardware.Report());
+                        payload["online"] = Catalog.IsOnline();
+                        return payload;
+                    }
+
+                case "GET /api/updates":
+                    {
+                        Dictionary<string, object> payload = new Dictionary<string, object>();
+                        payload["updates"] = Updates.Status();
+                        payload["lastCheck"] = Updates.LastCheck.ToString("o", CultureInfo.InvariantCulture);
+                        return payload;
+                    }
+                case "POST /api/updates/check":
+                    {
+                        Updates.StartCheck(true);
+                        Dictionary<string, object> payload = new Dictionary<string, object>();
+                        payload["ok"] = true;
+                        payload["message"] = "Verificando atualizacoes...";
+                        return payload;
+                    }
+                case "POST /api/updates/apply":
+                    return Updates.Apply(Json.Str(Json.Opt(ctx.Body, "id"), ""), Json.Str(Json.Opt(ctx.Body, "asset"), ""));
+                case "POST /api/updates/rollback":
+                    return Updates.Rollback(Json.Str(Json.Opt(ctx.Body, "id"), ""));
+                case "POST /api/builds/link":
+                    return Updates.Link(Json.Str(Json.Opt(ctx.Body, "id"), ""),
+                                        Json.Str(Json.Opt(ctx.Body, "repoUrl"), ""));
+                case "POST /api/builds/install":
+                    return Builds.Install(Json.Str(Json.Opt(ctx.Body, "id"), ""),
+                                          Json.Str(Json.Opt(ctx.Body, "name"), ""),
+                                          Json.Str(Json.Opt(ctx.Body, "archive"), ""),
+                                          Json.Str(Json.Opt(ctx.Body, "sourceUrl"), ""),
+                                          Json.Str(Json.Opt(ctx.Body, "repoUrl"), ""),
+                                          Json.Str(Json.Opt(ctx.Body, "version"), ""),
+                                          Json.Str(Json.Opt(ctx.Body, "archiveSha256"), ""));
+                case "POST /api/builds/release":
+                    return Builds.DownloadRelease(Json.Str(Json.Opt(ctx.Body, "id"), ""), Json.Bool(Json.Opt(ctx.Body, "install"), false));
+                case "GET /api/benchmark": return Benchmark.Status();
+                case "GET /api/launch/console": return Builds.GameConsole();
+                case "GET /api/launch/readiness":
+                    return Builds.Readiness(ctx.Query.ContainsKey("id") ? ctx.Query["id"] : "");
+                case "POST /api/benchmark/start": return Benchmark.Start(Json.Str(Json.Opt(ctx.Body, "id"), ""));
+                case "POST /api/benchmark/finish": return Benchmark.Finish(Json.Bool(Json.Opt(ctx.Body, "discard"), false));
+                case "POST /api/benchmark/import": return Benchmark.Import(Json.Str(Json.Opt(ctx.Body, "id"), ""), Json.Str(Json.Opt(ctx.Body, "csv"), ""));
+                case "POST /api/builds/clancy-profile":
+                    return Builds.ClancyConfig(Json.Str(Json.Opt(ctx.Body, "kind"), ""), Json.Opt(ctx.Body, "values") as Dictionary<string, object>);
+                case "POST /api/builds/uninstall":
+                    return Builds.Uninstall(Json.Str(Json.Opt(ctx.Body, "id"), ""),
+                                            Json.Bool(Json.Opt(ctx.Body, "deleteFiles"), true));
+
+                case "GET /api/downloads": return WrapList("downloads", Downloads.List());
+                case "POST /api/downloads/start":
+                    {
+                        string url = Json.Str(Json.Opt(ctx.Body, "url"), "");
+                        if (url.Length == 0) return Error("URL invalida.");
+                        string dest = Json.Str(Json.Opt(ctx.Body, "dest"), Path.Combine(Paths.Cache, "download.bin"));
+                        DownloadJob job = Downloads.Start(Json.Str(Json.Opt(ctx.Body, "label"), "Download"), url, dest, Json.Str(Json.Opt(ctx.Body, "kind"), "file"));
+                        return new Dictionary<string, object> { { "ok", true }, { "job", job.ToDict() } };
+                    }
+                case "POST /api/downloads/cancel":
+                    return new Dictionary<string, object> { { "ok", Downloads.Cancel(Json.Str(Json.Opt(ctx.Body, "id"), "")) } };
+
+                case "GET /api/mods":
+                    {
+                        Dictionary<string, object> payload = new Dictionary<string, object>();
+                        payload["catalog"] = Mods.Catalog(false);
+                        payload["installed"] = Mods.Installed();
+                        payload["multiplayer"] = Builds.MultiplayerMods();
+                        return payload;
+                    }
+                case "POST /api/mods/install":
+                    return Mods.Install(Json.Str(Json.Opt(ctx.Body, "id"), ""), Json.Str(Json.Opt(ctx.Body, "targetBuild"), ""));
+                case "POST /api/mods/uninstall":
+                    return Mods.Uninstall(Json.Str(Json.Opt(ctx.Body, "id"), ""), Json.Bool(Json.Opt(ctx.Body, "removeFiles"), true));
+                case "POST /api/mods/toggle":
+                    return Mods.Toggle(Json.Str(Json.Opt(ctx.Body, "id"), ""), Json.Bool(Json.Opt(ctx.Body, "enabled"), true));
+                case "GET /api/mods/assets":
+                    {
+                        string repo = ctx.Query.ContainsKey("repo") ? ctx.Query["repo"] : "";
+                        Dictionary<string, object> payload = new Dictionary<string, object>();
+                        payload["assets"] = Mods.ReleaseAssets(repo);
+                        return payload;
+                    }
+
+                case "GET /api/saves":
+                    {
+                        Dictionary<string, object> payload = new Dictionary<string, object>();
+                        payload["roots"] = Saves.List();
+                        payload["backups"] = Saves.ListBackups();
+                        return payload;
+                    }
+                case "POST /api/saves/backup":
+                    {
+                        List<string> ids = new List<string>();
+                        foreach (object item in Json.Arr(Json.Opt(ctx.Body, "ids"))) ids.Add(Json.Str(item, ""));
+                        return Saves.Backup(Json.Str(Json.Opt(ctx.Body, "label"), "backup"), ids);
+                    }
+                case "POST /api/saves/transfer":
+                    return Saves.Transfer(Json.Str(Json.Opt(ctx.Body, "from"), ""), Json.Str(Json.Opt(ctx.Body, "to"), ""));
+                case "POST /api/saves/restore":
+                    return Saves.Restore(Json.Str(Json.Opt(ctx.Body, "name"), ""));
+                case "POST /api/backups/delete":
+                    return new Dictionary<string, object> { { "ok", Saves.DeleteBackup(Json.Str(Json.Opt(ctx.Body, "name"), "")) } };
+
+                case "GET /api/graphics":
+                    {
+                        Dictionary<string, object> payload = new Dictionary<string, object>();
+                        List<Dictionary<string, object>> presets = new List<Dictionary<string, object>>();
+                        foreach (GraphicsPreset preset in Graphics.Presets()) presets.Add(preset.ToDict());
+                        payload["presets"] = presets;
+                        payload["suggested"] = Graphics.Suggest(Hardware.Report()).Id;
+                        payload["current"] = Json.Str(Config.Get("graphics.preset", ""), "");
+                        payload["settingsFile"] = Graphics.FindSettingsFile(Json.Str(Json.Opt(ctx.Body, "buildId"), "")) ?? "";
+                        return payload;
+                    }
+                case "POST /api/graphics/apply":
+                    return Graphics.Apply(Json.Str(Json.Opt(ctx.Body, "preset"), ""), Json.Str(Json.Opt(ctx.Body, "buildId"), ""));
+
+                case "GET /api/binds": return Binds.AsDict();
+                case "GET /api/binds/imported":
+                    {
+                        Dictionary<string, object> payload = new Dictionary<string, object>();
+                        payload["schemes"] = Binds.ImportedSchemes();
+                        return payload;
+                    }
+                case "POST /api/binds":
+                    return new Dictionary<string, object> { { "ok", true }, { "actions", Binds.Save(Json.List(Json.Opt(ctx.Body, "bindings"))) } };
+                case "POST /api/binds/export":
+                    return Binds.Export(Json.Str(Json.Opt(ctx.Body, "buildId"), ""));
+
+                case "GET /api/optimizer": return Optimizer.Status();
+                case "POST /api/optimizer/trim":
+                    return Optimizer.TrimRam(Json.Bool(Json.Opt(ctx.Body, "browsers"), false), Json.Bool(Json.Opt(ctx.Body, "launchers"), false));
+                case "POST /api/optimizer/power": return Optimizer.SetHighPerformancePower();
+                case "GET /api/optimizer/warmup":
+                    {
+                        var state = Optimizer.WarmupState();
+                        string id = Json.Bool(Json.Opt(state, "running"), false) ? Json.Str(Json.Opt(state, "build"), "") :
+                            (ctx.Query.ContainsKey("id") ? ctx.Query["id"] : "");
+                        if (!(bool)state["running"]) state["pipelines"] = Optimizer.PipelineStatus(id);
+                        return state;
+                    }
+                case "POST /api/optimizer/warmup":
+                    return Optimizer.StartWarmup(Json.Str(Json.Opt(ctx.Body, "buildId"), ""));
+                case "POST /api/optimizer/warmup/stop": return Optimizer.StopWarmup();
+
+                case "POST /api/launch":
+                    return Builds.Launch(Json.Str(Json.Opt(ctx.Body, "buildId"), ""), Json.Bool(Json.Opt(ctx.Body, "online"), false), Json.Str(Json.Opt(ctx.Body, "args"), ""));
+                case "GET /api/launch/multiplayer": return WrapList("mods", Builds.MultiplayerMods());
+                case "POST /api/open-folder":
+                    {
+                        try
+                        {
+                            System.Diagnostics.Process.Start("explorer.exe", Paths.Root);
+                            return new Dictionary<string, object> { { "ok", true } };
+                        }
+                        catch (Exception ex)
+                        {
+                            return new Dictionary<string, object> { { "ok", false }, { "error", ex.Message } };
+                        }
+                    }
+                case "POST /api/open-path":
+                    {
+                        string target = Json.Str(Json.Opt(ctx.Body, "path"), "");
+                        try
+                        {
+                            if (Directory.Exists(target))
+                                System.Diagnostics.Process.Start("explorer.exe", "\"" + target + "\"");
+                            else if (File.Exists(target))
+                                System.Diagnostics.Process.Start("explorer.exe", "/select,\"" + target + "\"");
+                            else
+                                return new Dictionary<string, object> { { "ok", false }, { "error", "Caminho nao encontrado." } };
+                            return new Dictionary<string, object> { { "ok", true } };
+                        }
+                        catch (Exception ex)
+                        {
+                            return new Dictionary<string, object> { { "ok", false }, { "error", ex.Message } };
+                        }
+                    }
+
+                case "GET /api/workspace/map":
+                    {
+                        Dictionary<string, object> payload = new Dictionary<string, object>();
+                        payload["folders"] = Workspace.FolderMap();
+                        payload["root"] = Paths.Root;
+                        payload["doc"] = Path.Combine(Paths.Root, "ONDE-ESTA-O-QUE.md");
+                        return payload;
+                    }
+
+                case "GET /api/migration/sources":
+                    {
+                        Dictionary<string, object> payload = new Dictionary<string, object>();
+                        List<Dictionary<string, object>> sources = new List<Dictionary<string, object>>();
+                        foreach (SourceInfo source in Migration.Detect()) sources.Add(source.ToDict());
+                        payload["sources"] = sources;
+                        return payload;
+                    }
+                case "GET /api/migration/plan":
+                    {
+                        Dictionary<string, object> payload = new Dictionary<string, object>();
+                        List<Dictionary<string, object>> plan = new List<Dictionary<string, object>>();
+                        long total = 0;
+                        foreach (PlanItem item in Migration.Plan())
+                        {
+                            plan.Add(item.ToDict());
+                            total += item.Bytes;
+                        }
+                        payload["items"] = plan;
+                        payload["totalBytes"] = total;
+                        return payload;
+                    }
+                case "POST /api/migration/run": return Migration.Execute();
+
+                case "GET /api/local-mods":
+                    {
+                        Dictionary<string, object> payload = new Dictionary<string, object>();
+                        payload["mods"] = LocalMods.List();
+                        payload["localFolder"] = Workspace.ModsLocal;
+                        payload["catalogFolder"] = Workspace.ModsCatalog;
+                        return payload;
+                    }
+                case "POST /api/local-mods/toggle":
+                    return LocalMods.Toggle(Json.Str(Json.Opt(ctx.Body, "id"), ""), Json.Bool(Json.Opt(ctx.Body, "enabled"), true));
+                case "POST /api/local-mods/remove":
+                    return LocalMods.Remove(Json.Str(Json.Opt(ctx.Body, "id"), ""));
+                case "POST /api/local-mods/import":
+                    return LocalMods.Import(Json.Str(Json.Opt(ctx.Body, "path"), ""),
+                                           Json.Str(Json.Opt(ctx.Body, "name"), ""),
+                                           Json.Str(Json.Opt(ctx.Body, "description"), ""));
+            }
+
+            return null;
+        }
+
+        private static Dictionary<string, object> Status()
+        {
+            Dictionary<string, object> status = new Dictionary<string, object>();
+            status["builds"] = Builds.Installed();
+            status["multiplayer"] = Builds.MultiplayerMods();
+            status["installedMods"] = Mods.Installed();
+            status["ram"] = Optimizer.RamInfo();
+            status["pipelines"] = Optimizer.PipelineStatus("");
+            status["version"] = "1.0.0";
+            status["updates"] = Updates.Status();
+            status["lastUpdateCheck"] = Updates.LastCheck.ToString("o", CultureInfo.InvariantCulture);
+            status["startedAt"] = ProcessStart_Time();
+            return status;
+        }
+
+        private static string ProcessStart_Time()
+        {
+            try
+            {
+                using (Process process = Process.GetCurrentProcess())
+                {
+                    return process.StartTime.ToString("o", CultureInfo.InvariantCulture);
+                }
+            }
+            catch { return ""; }
+        }
+
+        private static Dictionary<string, object> WrapList(string key, List<Dictionary<string, object>> list)
+        {
+            Dictionary<string, object> payload = new Dictionary<string, object>();
+            payload[key] = list;
+            return payload;
+        }
+
+        private static Dictionary<string, object> Error(string message)
+        {
+            Dictionary<string, object> payload = new Dictionary<string, object>();
+            payload["ok"] = false;
+            payload["error"] = message;
+            return payload;
+        }
+
+        private static Dictionary<string, string> ParseQuery(string query)
+        {
+            Dictionary<string, string> result = new Dictionary<string, string>();
+            if (string.IsNullOrEmpty(query)) return result;
+            foreach (string pair in query.TrimStart('?').Split('&'))
+            {
+                if (pair.Length == 0) continue;
+                int eq = pair.IndexOf('=');
+                if (eq < 0) result[Uri.UnescapeDataString(pair)] = "";
+                else result[Uri.UnescapeDataString(pair.Substring(0, eq))] = Uri.UnescapeDataString(pair.Substring(eq + 1));
+            }
+            return result;
+        }
+
+        private static void WriteJson(HttpListenerContext context, int status, Dictionary<string, object> payload)
+        {
+            string json = null;
+            for (int attempt = 0; attempt < 4; attempt++)
+            {
+                try
+                {
+                    json = Json.Serialize(payload);
+                    break;
+                }
+                catch (InvalidOperationException)
+                {
+                    // Um dicionario compartilhado foi alterado durante a serializacao: tenta de novo.
+                    System.Threading.Thread.Sleep(40);
+                }
+            }
+            if (json == null) json = "{\"ok\":false,\"error\":\"falha ao serializar a resposta\"}";
+            byte[] bytes = Encoding.UTF8.GetBytes(json);
+            context.Response.StatusCode = status;
+            context.Response.ContentType = "application/json; charset=utf-8";
+            context.Response.Headers["Cache-Control"] = "no-store";
+            context.Response.ContentLength64 = bytes.Length;
+            context.Response.OutputStream.Write(bytes, 0, bytes.Length);
+            context.Response.OutputStream.Close();
+        }
+
+        private static void ServeStatic(HttpListenerContext context, string path)
+        {
+            string relative = Uri.UnescapeDataString(path).TrimStart('/');
+            if (relative.Length == 0) relative = "index.html";
+
+            string full = Path.GetFullPath(Path.Combine(Paths.Web, relative));
+            if (!full.StartsWith(Path.GetFullPath(Paths.Web) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            {
+                context.Response.StatusCode = 403;
+                context.Response.Close();
+                return;
+            }
+            if (!File.Exists(full))
+            {
+                context.Response.StatusCode = 404;
+                context.Response.Close();
+                return;
+            }
+
+            byte[] bytes = File.ReadAllBytes(full);
+            context.Response.StatusCode = 200;
+            context.Response.ContentType = MimeType(full);
+            context.Response.Headers["Cache-Control"] = "no-cache";
+            context.Response.ContentLength64 = bytes.Length;
+
+            bool isHead = string.Equals(context.Request.HttpMethod, "HEAD", StringComparison.OrdinalIgnoreCase);
+            if (isHead)
+            {
+                context.Response.Close();
+                return;
+            }
+
+            try
+            {
+                context.Response.OutputStream.Write(bytes, 0, bytes.Length);
+                context.Response.OutputStream.Close();
+            }
+            catch (Exception ex)
+            {
+                Log.Write("server.static", context.Request.Url.AbsolutePath + " -> " + ex.Message);
+                try { context.Response.Abort(); } catch { }
+            }
+        }
+
+        private static string MimeType(string path)
+        {
+            string ext = Path.GetExtension(path).ToLowerInvariant();
+            switch (ext)
+            {
+                case ".html": return "text/html; charset=utf-8";
+                case ".css": return "text/css; charset=utf-8";
+                case ".js": return "application/javascript; charset=utf-8";
+                case ".json": return "application/json; charset=utf-8";
+                case ".svg": return "image/svg+xml";
+                case ".png": return "image/png";
+                case ".jpg": case ".jpeg": return "image/jpeg";
+                case ".webp": return "image/webp";
+                case ".ico": return "image/x-icon";
+                case ".woff2": return "font/woff2";
+                default: return "application/octet-stream";
+            }
+        }
+    }
+}
+

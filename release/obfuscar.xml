@@ -1,0 +1,11 @@
+<Obfuscator>
+  <Var name="InPath" value="." />
+  <Var name="OutPath" value=".pack/obfuscated" />
+  <Var name="KeepPublicApi" value="true" />
+  <Var name="HidePrivateApi" value="true" />
+  <Var name="HideStrings" value="true" />
+  <Var name="RenameProperties" value="false" />
+  <Var name="RenameFields" value="false" />
+  <Var name="RenameEvents" value="false" />
+  <Module file="Haru Launcher.exe" />
+</Obfuscator>

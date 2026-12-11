@@ -1,0 +1,27 @@
+# Only the private source tree is tracked. No machine or runtime state.
+/*
+!/.gitignore
+!/.gitattributes
+!/AGENTS.md
+!/README.md
+!/build.ps1
+!/src/
+!/src/*.cs
+!/libs/
+!/libs/Microsoft.Web.WebView2.Core.dll
+!/libs/Microsoft.Web.WebView2.WinForms.dll
+!/WebView2Loader.dll
+!/web/
+!/web/assets/
+!/web/assets/haru-apple.png
+!/web/assets/vice.png
+!/web/assets/haru.ico
+!/release/
+!/release/**
+/web/assets/*
+!/web/assets/haru-apple.png
+!/web/assets/vice.png
+!/web/assets/haru.ico
+/libs/*
+!/libs/Microsoft.Web.WebView2.Core.dll
+!/libs/Microsoft.Web.WebView2.WinForms.dll
