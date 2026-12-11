@@ -8,6 +8,7 @@ while read -r localref commit remoteref previous; do
       git merge-base --is-ancestor "$previous" "$commit" || exit 1
     fi
     unset $(git rev-parse --local-env-vars)
+    unset PSModulePath
     powershell.exe -NoProfile -NonInteractive -File release/publish.ps1 -Commit "$commit" </dev/null
   fi
 done
