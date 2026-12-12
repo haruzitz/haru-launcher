@@ -803,3 +803,33 @@ summary{cursor:pointer}.manage-build{margin-top:12px;color:var(--ink-dim);font-s
 #discordCommunity:hover{filter:brightness(1.15)}
 #discordCommunity:focus-visible{outline:2px solid white;outline-offset:3px}
 @media(max-width:1080px){.topbar{flex-wrap:wrap}}
+
+/* ---------- Native Settings (Ajustes do jogo) ---------- */
+#nativeSettings{display:flex;flex-direction:column;gap:12px}
+.native-head{display:flex;align-items:center;gap:10px}
+.native-badge{font:600 11px var(--font-body);letter-spacing:.6px;text-transform:uppercase;padding:4px 9px;border-radius:20px;border:1px solid var(--line);color:var(--ink-dim)}
+.native-badge[hidden]{display:none}
+#nativeSettings[data-state=active] .native-badge{color:var(--good);border-color:#6ee7a866;background:#6ee7a815}
+#nativeSettings[data-state=refused] .native-badge{color:var(--warn);border-color:#ffcf5c66;background:#ffcf5c14}
+#nativeSettings[data-state=missing] .native-badge{color:var(--ink-faint)}
+.native-hint{font-size:12.5px;line-height:1.5;max-width:88ch}
+.native-hint:empty{display:none}
+.native-tabs{display:flex;gap:6px;flex-wrap:wrap}
+.native-tab{font:600 12.5px var(--font-body);padding:7px 14px;border-radius:20px;border:1px solid var(--line);background:transparent;color:var(--ink-dim);cursor:pointer;transition:color .15s,border-color .15s,background .15s}
+.native-tab:hover{color:var(--ink);border-color:var(--pink-soft)}
+.native-tab.active{color:#1a0d22;background:linear-gradient(100deg,var(--pink),var(--orange));border-color:transparent}
+.native-tools{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.native-tools .text-input{flex:1 1 200px}
+.native-tools .select{flex:0 1 240px}
+.native-toggle{display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--ink-dim);cursor:pointer}
+.native-toggle input{accent-color:var(--pink)}
+.native-list{display:flex;flex-direction:column;gap:2px;max-height:min(58vh,620px);overflow:auto;padding-right:6px}
+.native-section{font:600 12px var(--font-head);letter-spacing:1.3px;text-transform:uppercase;color:var(--pink-soft);margin:14px 0 6px}
+.native-section:first-child{margin-top:2px}
+.native-row{display:flex;align-items:center;gap:14px;padding:7px 10px;border-radius:var(--radius-sm);border:1px solid transparent}
+.native-row:hover{background:var(--panel);border-color:var(--line)}
+.native-label{flex:1 1 auto;font-size:13.5px;cursor:help}
+.native-row .select{flex:0 0 min(46%,300px)}
+.native-row.unavailable{opacity:.5}
+.native-row.unavailable .native-label{cursor:default}
+.native-flag{font:600 10.5px var(--font-body);font-style:normal;letter-spacing:.5px;text-transform:uppercase;color:var(--warn);opacity:.85;margin-left:4px}

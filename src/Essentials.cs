@@ -11,9 +11,10 @@ namespace HaruLauncher {
 internal static class Essentials {
     internal class Package {
         public string Id, Repo, Version, Name, Url, Digest;
+        public bool Ghub{get{return Repo.StartsWith("rdtg/native-settings",StringComparison.OrdinalIgnoreCase);}}
         public Package(string id,string repo,string version,string name,string digest) {
             Id=id; Repo=repo; Version=version; Name=name; Digest=digest;
-            Url=(id=="native"?"https://git.gtahub.st/":"https://github.com/")+repo+"/releases/download/"+(id=="native"?"release3":"v"+version)+"/"+name;
+            Url=(Ghub?"https://git.gtahub.st/":"https://github.com/")+repo+"/releases/download/"+(Ghub?"release3":"v"+version)+"/"+name;
         }
         public string Download() {
             string file=Path.Combine(Paths.Ensure(Paths.Cache),Name);
@@ -31,10 +32,12 @@ internal static class Essentials {
             } finally { if(File.Exists(temp))File.Delete(temp); }
         }
     }
+    internal static readonly Package nativeHook=new Package("native","rdtg/native-settings","0.2.1","NativeSettings-scripthookvi-v0.2.1.zip","AB5B996A1862FAB4D19498D18BFB8ECAC3A1DF312639488FC6C46150717353E1");
+    internal static readonly Package nativeVise=new Package("native","rdtg/native-settings","0.2.1","NativeSettings-vise-v0.2.1.zip","");
     internal static readonly Package[] baseline={
         new Package("keys","FiveNine/truekeys","0.4.1","truekeys-0.4.1-windows.zip","35CD3A0456836B48788AD5BF694110161495C8B5A0F8CA1799CE5328D5F4CFDD"),
         new Package("hook","modpapi/scripthook-vi","0.5.0","scripthook-vi-0.5.0-runner.zip","AA51036E2777E8A7872F68914FDCFED86E26086E07459AEE1349712C1C5E515C"),
-        new Package("native","rdtg/native-settings","0.2.1","NativeSettings-scripthookvi-v0.2.1.zip","AB5B996A1862FAB4D19498D18BFB8ECAC3A1DF312639488FC6C46150717353E1"),
+        nativeHook,
         new Package("icons","thyaguster/gta-vi-controller-icons-mod","0.8.11","GTA-VI-Controller-Icons-v0.8.11-Windows-x64.zip","1940C962394049ECB85EE4CD7A93441E8BB074BD4A9D94F40CF64127F6FD2598")
     };
     static readonly string[] styles={"Keyboard","Xbox","PlayStation"};
@@ -89,14 +92,45 @@ internal static class Essentials {
     }
     static string Bin(string id){
         if(!Regex.IsMatch(id,@"^[a-zA-Z0-9_-][\w.-]*$")) return "";
-        string bin=Path.Combine(Paths.Builds,id,"bin");
-        if(File.Exists(Path.Combine(bin,id=="clancy"?"clancy.exe":"larp.exe")))return bin;
+        string dir=Path.Combine(Paths.Builds,id);
+        string bin=Path.Combine(dir,"bin");
+        if(!Directory.Exists(bin))return "";
+        string declared=DeclaredExe(dir);
+        if(declared!=""&&File.Exists(declared)){
+            string folder=Path.GetFullPath(Path.GetDirectoryName(declared));
+            if(string.Equals(folder,Path.GetFullPath(bin),StringComparison.OrdinalIgnoreCase))return bin;
+        }
+        if(File.Exists(Path.Combine(bin,"clancy.exe"))||File.Exists(Path.Combine(bin,"larp.exe")))return bin;
         return "";
     }
-    static string[] Files(string id){
+    static string DeclaredExe(string dir){
+        try{
+            string manifest=Path.Combine(dir,"build.json");
+            if(!File.Exists(manifest))return "";
+            return Field(Json.Obj(Json.Parse(File.ReadAllText(manifest))),"exe");
+        }catch{return "";}
+    }
+    internal static bool Vise(string bin){
+        if(bin=="")return false;
+        if(File.Exists(Path.Combine(bin,"VISE.dll")))return true;
+        string game=Builds.GameFolder();
+        return game!=""&&File.Exists(Path.Combine(game,"VISE.dll"));
+    }
+    static string VisePluginDir(string bin){
+        foreach(string name in new[]{"plugins",Path.Combine("VISE","plugins")})
+            if(Directory.Exists(Path.Combine(bin,name)))return Path.Combine(bin,name);
+        return Path.Combine(bin,"plugins");
+    }
+    static string NativeDir(string bin){
+        return Vise(bin)?VisePluginDir(bin):Path.Combine(bin,"shvi","plugins");
+    }
+    static string[] Files(string id,string bin){
         if(id=="hook")return new[]{"shvi/ScriptHookVI.dll","shvi/shvi_crash.exe","shvi/natives/1794606036.json","xinput1_4.dll"};
-        if(id=="native")return new[]{"shvi/plugins/NativeSettings.asi","shvi/plugins/NativeSettings.xml"};
+        if(id=="native")return new[]{Rel(bin,Path.Combine(NativeDir(bin),"NativeSettings.asi")),Rel(bin,Path.Combine(NativeDir(bin),"NativeSettings.xml"))};
         return new[]{"dxgi.dll","larp-button-icons.ini"};
+    }
+    static string Rel(string bin,string path){
+        return path.Substring(Path.GetFullPath(bin).TrimEnd('\\').Length).TrimStart('\\','/').Replace('\\','/');
     }
     static string Marker(string bin){return Path.Combine(bin,"haru-essentials.json");}
     static Map Read(string bin){
@@ -105,7 +139,7 @@ internal static class Essentials {
     static string Installed(string bin,Map m,string id){
         if(id=="keys")return TrueKeys.InstalledVersion();
         if(bin=="")return "";
-        foreach(string name in Files(id)){
+        foreach(string name in Files(id,bin)){
             string path=Path.Combine(bin,name);
             if(!File.Exists(path)||!m.ContainsKey(name))return "";
             if(!name.EndsWith(".xml")&&TrueKeys.Hash(path)!=Field(m,name))return "";
@@ -115,17 +149,20 @@ internal static class Essentials {
     internal static Map Status(string build){
         Check(false);
         string bin=Bin(build);
+        bool vise=Vise(bin);
         var m=Read(bin);
         var items=new List<Map>();
         foreach(var p in baseline){
             string v=Installed(bin,m,p.Id);
             Package next;
             lock(gate)latest.TryGetValue(p.Id,out next);
-            items.Add(new Map{{"id",p.Id},{"version",v},{"supported",bin!=""||p.Id=="keys"},
+            bool supported=p.Id=="keys"||(bin!=""&&(p.Id!="hook"||!vise));
+            items.Add(new Map{{"id",p.Id},{"version",v},{"supported",supported},
                 {"latest",(next??p).Version},{"update",v!=""&&new Version((next??p).Version)>new Version(v)}});
         }
         lock(gate)return new Map{{"items",items},{"mods",catalog.FindAll(delegate(Map item){var current=Mods.InstalledState(Field(item,"id"));return current!=null&&Field(current,"version")!=Field(item,"version");})},{"checking",checking},{"failed",failed+(AppUpdate.Failed?1:0)},
-            {"style",Field(m,"style")},{"auto",Config.Get("essentials.auto",true)},{"app",AppUpdate.Available},{"managed",AppUpdate.Managed}};
+            {"style",Field(m,"style")},{"auto",Config.Get("essentials.auto",true)},{"app",AppUpdate.Available},{"managed",AppUpdate.Managed},
+            {"edition",bin==""?"":vise?"vise":"scripthook"},{"native",NativeState(build,bin)}};
     }
     static void Put(string path,byte[] bytes,string backup,List<Action> undo){
         Paths.Ensure(Path.GetDirectoryName(path));
@@ -135,8 +172,25 @@ internal static class Essentials {
         undo.Add(delegate{if(exists)File.Copy(old,path,true);else if(File.Exists(path))File.Delete(path);});
         File.WriteAllBytes(path,bytes);
     }
+    static void RemoveOtherProvider(string bin,Map m,bool vise,string backup,List<Action> undo){
+        string dir=vise?Path.Combine(bin,"shvi","plugins"):VisePluginDir(bin);
+        foreach(string file in new[]{"NativeSettings.asi","NativeSettings.xml"}){
+            string path=Path.Combine(dir,file);
+            if(!File.Exists(path))continue;
+            string rel=Rel(bin,path);
+            if(!m.ContainsKey(rel))continue;
+            if(!file.EndsWith(".xml")&&TrueKeys.Hash(path)!=Field(m,rel))continue;
+            Paths.Ensure(backup);
+            string copy=Path.Combine(backup,undo.Count.ToString()+"-"+file);
+            File.Copy(path,copy,true);
+            string target=path;
+            undo.Add(delegate{if(File.Exists(copy))File.Copy(copy,target,true);});
+            File.Delete(path);
+            m.Remove(rel);
+        }
+    }
     static void Deploy(string bin,Map m,Package p,string style,string backup,List<Action> undo){
-        string[] files=Files(p.Id);
+        string[] files=Files(p.Id,bin);
         foreach(string name in files){
             string path=Path.Combine(bin,name);
             if(File.Exists(path)&&(!m.ContainsKey(name)||(!name.EndsWith(".xml")&&TrueKeys.Hash(path)!=Field(m,name))))
@@ -164,8 +218,8 @@ internal static class Essentials {
     internal static void BeforeLaunch(string id,bool online){
         string bin=Bin(id);
         if(online){
-            if(bin!=""&&File.Exists(Path.Combine(bin,"shvi","ScriptHookVI.dll")))
-                throw new IOException("Native Settings / ScriptHook VI: offline only · somente modo história.");
+            bool host=bin!=""&&(File.Exists(Path.Combine(bin,"shvi","ScriptHookVI.dll"))||File.Exists(Path.Combine(NativeDir(bin),"NativeSettings.asi")));
+            if(host)throw new IOException("Native Settings / ScriptHook VI: offline only · somente modo história.");
             return;
         }
         if(Json.Bool(Config.Get("essentials.auto",true),true))Apply(id,false,"");
@@ -181,12 +235,18 @@ internal static class Essentials {
             var undo=new List<Action>();
             string backup=Path.Combine(Paths.Backups,"essentials",Guid.NewGuid().ToString("N"));
             try{
+                bool vise=Vise(bin);
                 foreach(var p in baseline){
                     if(p.Id!="keys"&&bin=="")continue;
+                    if(p.Id=="hook"&&vise)continue;
+                    Package source=p;
+                    if(p.Id=="native"&&vise)source=Find(nativeVise)??nativeVise;
                     string v=Installed(bin,m,p.Id);
                     Package next;
                     lock(gate)latest.TryGetValue(p.Id,out next);
-                    var target=update&&next!=null?next:p;
+                    var target=p.Id=="native"?source:(update&&next!=null?next:p);
+                    if(p.Id=="native"&&update&&next!=null&&new Version(next.Version)>new Version(source.Version))
+                        target=new Package("native",nativeVise.Repo,next.Version,(vise?nativeVise:nativeHook).Name,vise?"":next.Digest);
                     if(v!=""&&(!update||new Version(v)>=new Version(target.Version))){
                         if(p.Id!="icons"||style==Field(m,"style"))continue;
                         Paths.Ensure(backup);
@@ -196,8 +256,7 @@ internal static class Essentials {
                         continue;
                     }
                     if(p.Id=="keys"){TrueKeys.ApplyPackage(target);continue;}
-                    if(File.Exists(Path.Combine(bin,"VISE.dll"))||File.Exists(Path.Combine(Builds.GameFolder(),"VISE.dll")))
-                        throw new IOException("VISE detected. Check Native Settings compatibility.");
+                    if(p.Id=="native")RemoveOtherProvider(bin,m,vise,backup,undo);
                     Paths.Ensure(backup);
                     Deploy(bin,m,target,style,backup,undo);
                 }
@@ -219,53 +278,119 @@ internal static class Essentials {
     internal static Map Native(string build,Map change){
         lock(Updates.FilesLock)try{
             string bin=Bin(build);
-            string schema=Path.Combine(bin,"shvi","plugins","NativeSettings.xml");
-            if(bin==""||!File.Exists(schema))return new Map{{"rows",new List<Map>()}};
+            var state=NativeState(build,bin);
+            var empty=new Map{{"rows",new List<Map>()},{"state",state}};
+            if(bin=="")return empty;
+            string schema=Path.Combine(NativeDir(bin),"NativeSettings.xml");
+            if(!File.Exists(schema))return empty;
             string root=Path.Combine(Paths.Builds,build,"data","7952987A");
             var xml=new System.Xml.XmlDocument{XmlResolver=null};
             using(var reader=System.Xml.XmlReader.Create(schema,new System.Xml.XmlReaderSettings{DtdProcessing=System.Xml.DtdProcessing.Prohibit,MaxCharactersInDocument=2097152}))xml.Load(reader);
             if(xml.DocumentElement.HasAttribute("data-dir"))throw new IOException("Native Settings: custom data-dir");
-            var rows=new List<Map>();
+            var paths=new Dictionary<string,string>();
+            var lines=new Dictionary<string,string[]>();
+            var hashes=new Dictionary<string,string>();
+            var index=new Dictionary<string,Dictionary<string,int>>();
             foreach(string file in new[]{"settings","menu","controls"}){
                 string path=file=="controls"?Path.Combine(Paths.Builds,build,"controls.ini"):Path.Combine(root,file=="settings"?"settings.ini":"menu_style.ini");
                 if(!File.Exists(path))continue;
-                string hash=TrueKeys.Hash(path);
-                var lines=File.ReadAllLines(path);
+                paths[file]=path;
+                hashes[file]=TrueKeys.Hash(path);
+                string[] body=File.ReadAllLines(path);
+                lines[file]=body;
                 var keys=new Dictionary<string,int>();
-                for(int i=0;i<lines.Length;i++){
-                    int pos=lines[i].IndexOf('=');
-                    if(pos>0)keys[lines[i].Substring(0,pos).Trim()]=i;
+                for(int i=0;i<body.Length;i++){
+                    int pos=body[i].IndexOf('=');
+                    if(pos>0)keys[body[i].Substring(0,pos).Trim()]=i;
                 }
-                foreach(System.Xml.XmlElement row in xml.SelectNodes("//row[@file='"+file+"']")){
-                    string key=row.GetAttribute("key");
-                    if(!Regex.IsMatch(key,@"^\w+$")||!keys.ContainsKey(key)||row.GetAttribute("mode")=="read-only")continue;
-                    int index=keys[key];
-                    string value=lines[index].Substring(lines[index].IndexOf('=')+1).Trim();
-                    var options=new Map();
-                    foreach(System.Xml.XmlElement choice in row.SelectNodes("choice")){
-                        string val=choice.GetAttribute("value");
-                        if(Regex.IsMatch(val,@"\A[a-zA-Z0-9_.+-]{1,64}\z"))options[val]=choice.GetAttribute("label");
-                    }
-                    if(options.Count==0)continue;
-                    if(change!=null&&Field(change,"file")==file&&Field(change,"key")==key){
-                        Builds.RequireGameClosed();
-                        string next=Field(change,"value");
-                        if(!options.ContainsKey(next)||hash!=Field(change,"hash"))throw new IOException("Setting changed. Reload / Configuração alterada. Recarregue.");
-                        lines[index]=key+" = "+next;
-                        string tmp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
-                        try{
-                            File.WriteAllLines(tmp,lines);
-                            if(TrueKeys.Hash(path)!=hash)throw new IOException("File changed / Arquivo alterado");
-                            File.Replace(tmp,path,Path.Combine(Paths.Ensure(Path.Combine(Paths.Backups,"native-settings")),build+"-"+file+".bak"));
-                        }finally{if(File.Exists(tmp))File.Delete(tmp);}
-                        return new Map{{"ok",true}};
-                    }
-                    rows.Add(new Map{{"label",row.GetAttribute("label")},{"section",row.ParentNode.Attributes["label"].Value},{"key",key},{"file",file},{"hash",hash},{"value",value},{"options",options}});
+                index[file]=keys;
+            }
+            var rows=new List<Map>();
+            foreach(System.Xml.XmlElement row in xml.SelectNodes("//row")){
+                string file=row.GetAttribute("file");
+                if(!lines.ContainsKey(file))continue;
+                if(row.GetAttribute("mode")=="read-only")continue;
+                string key=row.GetAttribute("key");
+                if(!Regex.IsMatch(key,@"^\w+$"))continue;
+                bool present=index[file].ContainsKey(key);
+                string value=present?lines[file][index[file][key]].Substring(lines[file][index[file][key]].IndexOf('=')+1).Trim():row.GetAttribute("default");
+                var options=new Map();
+                foreach(System.Xml.XmlElement choice in row.SelectNodes("choice")){
+                    string val=choice.GetAttribute("value");
+                    if(Regex.IsMatch(val,@"\A[a-zA-Z0-9_.+-]{1,64}\z"))options[val]=choice.GetAttribute("label");
                 }
+                if(options.Count==0)continue;
+                if(change!=null&&Field(change,"file")==file&&Field(change,"key")==key){
+                    if(!present)throw new IOException("Setting not in this build / Configuração não existe nesta build.");
+                    Builds.RequireGameClosed();
+                    string next=Field(change,"value");
+                    if(!options.ContainsKey(next)||hashes[file]!=Field(change,"hash"))throw new IOException("Setting changed. Reload / Configuração alterada. Recarregue.");
+                    string path=paths[file];
+                    string[] body=lines[file];
+                    body[index[file][key]]=key+" = "+next;
+                    string tmp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
+                    try{
+                        File.WriteAllLines(tmp,body);
+                        if(TrueKeys.Hash(path)!=hashes[file])throw new IOException("File changed / Arquivo alterado");
+                        File.Replace(tmp,path,Path.Combine(Paths.Ensure(Path.Combine(Paths.Backups,"native-settings")),build+"-"+file+".bak"));
+                    }finally{if(File.Exists(tmp))File.Delete(tmp);}
+                    return new Map{{"ok",true}};
+                }
+                string section=row.ParentNode!=null&&row.ParentNode is System.Xml.XmlElement?((System.Xml.XmlElement)row.ParentNode).GetAttribute("label"):"";
+                string tab=row.ParentNode!=null&&row.ParentNode.ParentNode is System.Xml.XmlElement?((System.Xml.XmlElement)row.ParentNode.ParentNode).GetAttribute("label"):"";
+                rows.Add(new Map{{"label",row.GetAttribute("label")},{"tab",tab},{"section",section},{"key",key},{"file",file},
+                    {"kind",row.GetAttribute("kind")},{"help",row.GetAttribute("help")},{"mode",row.GetAttribute("mode")},
+                    {"available",present},{"hash",hashes[file]},{"value",value},{"options",options}});
             }
             if(change!=null)throw new IOException("Native Settings: unknown setting");
-            return new Map{{"rows",rows}};
+            return new Map{{"rows",rows},{"state",state}};
         }catch(Exception e){return new Map{{"error",e.Message}};}
+    }
+    internal static Map NativeState(string build,string bin){
+        var state=new Map{{"edition",bin==""?"":Vise(bin)?"vise":"scripthook"},{"installed",false},{"active",false},{"reason",""},{"log",""}};
+        if(bin=="")return state;
+        string dir=NativeDir(bin);
+        bool installed=File.Exists(Path.Combine(dir,"NativeSettings.asi"))&&File.Exists(Path.Combine(dir,"NativeSettings.xml"));
+        state["installed"]=installed;
+        if(!installed)return state;
+        string log=Vise(bin)?ViseLog(bin):Path.Combine(bin,"shvi","shvi.log");
+        state["log"]=log;
+        string line=LastLine(log,"[Native Settings]");
+        if(line=="")return state;
+        int at=line.IndexOf("refused",StringComparison.OrdinalIgnoreCase);
+        if(at>=0){
+            state["reason"]=line.Substring(at+7).TrimStart(':',' ','-');
+            return state;
+        }
+        state["active"]=true;
+        return state;
+    }
+    static string ViseLog(string bin){
+        try{
+            var logs=new List<string>();
+            foreach(string dir in new[]{bin,Builds.GameFolder()}){
+                if(dir==""||!Directory.Exists(dir))continue;
+                logs.AddRange(Directory.GetFiles(dir,"*.log",SearchOption.TopDirectoryOnly));
+            }
+            foreach(string path in logs)if(Path.GetFileName(path).IndexOf("vise",StringComparison.OrdinalIgnoreCase)>=0)return path;
+            return logs.Count>0?logs[0]:"";
+        }catch{return "";}
+    }
+    static string LastLine(string path,string marker){
+        try{
+            if(path==""||!File.Exists(path))return "";
+            using(var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite)){
+                long size=stream.Length;
+                int window=(int)Math.Min(size,65536);
+                stream.Seek(size-window,SeekOrigin.Begin);
+                var bytes=new byte[window];
+                int read=stream.Read(bytes,0,window);
+                string text=Encoding.UTF8.GetString(bytes,0,read);
+                string found="";
+                foreach(string line in text.Split('\n'))if(line.IndexOf(marker,StringComparison.OrdinalIgnoreCase)>=0)found=line.Trim();
+                return found;
+            }
+        }catch{return "";}
     }
     internal static Map ActionRequest(Map body){
         try{

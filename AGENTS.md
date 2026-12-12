@@ -33,3 +33,11 @@ O usuário fala português. O produto é um launcher Windows x64 com inglês ini
 - web/keys.js e src/TrueKeys.cs monitoram o perfil. Em src/Mods.cs, a lista de novidades é persistida em state/mods-seen.json. web/app.js consulta as fontes ao abrir e a cada 30 min.
 - O monitor em src/Optimizer.cs é iniciado na janela principal. O modo automático é opcional e exige 3 amostras de pressão durante a partida. Não esvazie memória do jogo ou cache de pipelines. web/appearance.js controla áudio e RAM. Inclua os nove arquivos apple-*.mp3 na distribuição.
 - Testar partidas longas em hardware real antes de fazer afirmações de desempenho. O fluxo de publicação depende da máquina com a chave local.
+
+## Native Settings e mods essenciais
+- A pasta bin de cada build vem do campo `exe` em build.json, e não do nome do executável. Qualquer build registrada recebe os mods padrão; builds sem `exe` válido ficam de fora.
+- O Native Settings tem duas edições com o mesmo XML: ScriptHook VI instala em shvi/plugins; VISE instala na pasta plugins ao lado do larp.exe. A edição é escolhida pela presença de VISE.dll na build ou na pasta do jogo, e apenas uma fica instalada por build (o README do mod exige um provedor por instalação).
+- O mod verifica o título original e recusa a inicialização quando o host executa imagem modificada. O Clancy roda a cópia patchada de cache/images, então nenhuma edição inicializa ali; o menu F10 do próprio Clancy grava os mesmos INI. Não contorne a verificação nem altere o .asi.
+- GET /api/native-settings devolve `state` (installed, active, reason, edition) a partir do log do host, e cada linha traz `available=false` quando a build não tem valor salvo para a chave. Gravação exige a chave existente e o hash atual do arquivo.
+- A aba Ajustes do jogo mostra as abas do XML (Display, Graphics, Controller, UI) com busca, filtro por seção e leitura a cada 2,5 s. Alterações do jogo chegam sem recarregar a página; alterações do launcher exigem o jogo fechado e, para linhas com mode="restart", reinício.
+- Para testar a interface use playwright-core com channel msedge apontando para o servidor headless; o painel só sincroniza com a aba Ajustes do jogo ativa.

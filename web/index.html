@@ -216,7 +216,20 @@
     <section class="view" id="view-game">
       <div class="view-head"><h2>Ajustes do jogo</h2></div>
       <div class="panel"><h3 class="panel-title">GTA VI</h3><div class="game-location"><button class="outline-btn small" id="chooseGame">Pasta do jogo</button><span id="gamePath"></span></div></div>
-      <details class="panel" id="nativeSettings"><summary>Native Settings</summary><div></div></details>
+      <section class="panel" id="nativeSettings">
+        <div class="native-head">
+          <h2 class="panel-title">Native Settings</h2>
+          <span id="nativeBadge" class="native-badge" hidden></span>
+        </div>
+        <p class="muted native-hint" id="nativeHint"></p>
+        <div class="native-tabs" id="nativeTabs" role="tablist"></div>
+        <div class="native-tools">
+          <input id="nativeSearch" class="text-input" type="search" />
+          <select id="nativeSection" class="select"></select>
+          <label class="native-toggle"><input type="checkbox" id="nativeAll" /> <span id="nativeAllText"></span></label>
+        </div>
+        <div id="nativeList" class="native-list"></div>
+      </section>
       <details class="panel" id="gameVideo"><summary>GTA VI · settings.xml</summary><div></div></details>
       <div id="profileHint" class="panel">Instale o Clancy Larp para editar gráficos e controles.</div>
       <details class="panel" data-clancy-profile="graphics">

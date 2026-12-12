@@ -74,49 +74,103 @@
  setInterval(load,8000);setTimeout(load,600);
 })();
 (()=>{
- const panel=document.querySelector('#nativeSettings'),box=panel.querySelector('div');
+ const panel=document.querySelector('#nativeSettings'),list=panel.querySelector('#nativeList'),
+       tabs=panel.querySelector('#nativeTabs'),section=panel.querySelector('#nativeSection'),
+       search=panel.querySelector('#nativeSearch'),allBox=panel.querySelector('#nativeAll'),
+       badge=panel.querySelector('#nativeBadge'),hint=panel.querySelector('#nativeHint');
  const t=(en,pt)=>document.documentElement.lang.startsWith('pt')?pt:en;
- let busy=false,signature='';
+ let rows=[],info=null,build='',tab='',sectionName='',busy=false,signature='';
+ const visible=()=>!document.hidden&&document.querySelector('#view-game').classList.contains('active');
+ function status(){
+   badge.hidden=false;
+   if(!build){badge.textContent=t('No build','Sem build');panel.dataset.state='missing';return}
+   if(!info||!info.installed){badge.textContent=t('Not installed','Não instalado');panel.dataset.state='missing';return}
+   if(info.active){badge.textContent=t('Running in game','Ativo no jogo');panel.dataset.state='active';return}
+   badge.textContent=t('Refused in game','Recusado no jogo');panel.dataset.state='refused';
+ }
+ function notice(){
+   const notes=[];
+   if(!build)notes.push(t('Install a build to edit its graphics settings.','Instale uma build para editar as configurações gráficas.'));
+   else if(!info||!info.installed)notes.push(t('Native Settings is not installed for this build yet. Use Default mods above.','O Native Settings ainda não está instalado nesta build. Use Mods padrão acima.'));
+   else if(!info.active){
+     const edition=info.edition==='vise'?'VISE':'ScriptHook VI';
+     notes.push(t(`Native Settings (${edition}) is installed but the game refused to start it.`,`O Native Settings (${edition}) está instalado, mas o jogo recusou iniciá-lo.`));
+     if(info.reason)notes.push(info.reason);
+     notes.push(t('Clancy runs a patched copy of the title, so the mod rejects it. Clancy has its own in-game menu (F10) over the same files: edits here and there stay in sync.','O Clancy executa uma cópia modificada do título, então o mod a rejeita. O Clancy tem o próprio menu no jogo (F10) sobre os mesmos arquivos: o que você muda aqui e lá fica sincronizado.'));
+   }
+   hint.textContent=notes.join(' ');
+ }
  async function sync(){
-   if(!panel.open||!panel.offsetWidth||busy||document.hidden)return;
+   if(!visible()||busy)return;
    busy=true;
    try{
-     const build=currentPlayableBuild()||'';
+     build=currentPlayableBuild()||'';
      const data=await api('/api/native-settings?build='+encodeURIComponent(build));
      if(data.error)throw Error(data.error);
-     const rows=data.rows||[];
-     const id=build+document.documentElement.lang+JSON.stringify(rows.map(r=>r.hash));
+     info=data.state||null;rows=data.rows||[];
+     const id=[build,document.documentElement.lang,allBox.checked,search.value,JSON.stringify(rows.map(r=>r.value)),JSON.stringify(info)].join('|');
      if(id===signature)return;
-     if(!rows.length){box.textContent=t('Install Native Settings and run a compatible build first.','Instale o Native Settings e inicie uma build compatível primeiro.');signature=id;return}
-     const selected=box.querySelector('select')?.value;
-     box.innerHTML='<p>'+esc(build)+' · '+t('Same files as the game. Close it to edit. Restart to apply.','Mesmos arquivos do jogo. Feche o jogo para editar. Reinicie para aplicar.')+'</p><select class="select"></select><div></div>';
-     const nav=box.querySelector('select'),list=box.querySelector('div');
-     for(const name of new Set(rows.map(r=>r.section)))nav.add(new Option(name,name));
-     if([...nav.options].some(o=>o.value===selected))nav.value=selected;
-     function render(){
-       list.replaceChildren();
-       for(const row of rows.filter(r=>r.section===nav.value)){
-         const label=document.createElement('label');label.className='spec-row';label.textContent=row.label;
-         const field=document.createElement('select');field.className='select';
-         for(const [value,text] of Object.entries(row.options))field.add(new Option(text||value,value));
-         if(!Object.hasOwn(row.options,row.value))field.add(new Option(row.value,row.value));
-         field.value=row.value;
-         field.onchange=async()=>{
-           if(busy){field.value=row.value;return}
-           busy=true;box.inert=true;
-           try{
-             const {file,key,hash}=row;
-             const r=await api('/api/native-settings',{method:'POST',body:{build,file,key,hash,value:field.value}});
-             if(!r.ok)throw Error(r.error||'Native Settings');
-           }catch(e){toast(e.message,'warn')}
-           finally{busy=false;signature='';box.inert=false;sync()}
-         };
-         label.append(field);list.append(label);
-       }
-     }
-     nav.onchange=render;render();signature=id;
-   }catch(e){box.textContent=e.message;signature=''}
+     signature=id;status();notice();draw();
+   }catch(e){hint.textContent=e.message;signature=''}
    finally{busy=false}
  }
- panel.ontoggle=sync;setInterval(sync,2500);
+ function draw(){
+   tabs.replaceChildren();
+   const names=[...new Set(rows.map(r=>r.tab).filter(Boolean))];
+   if(!names.includes(tab))tab=names[0]||'';
+   for(const name of names){
+     const b=document.createElement('button');
+     b.className='native-tab'+(name===tab?' active':'');b.type='button';b.textContent=name;
+     b.onclick=()=>{tab=name;sectionName='';signature='';draw()};
+     tabs.append(b);
+   }
+   const inTab=rows.filter(r=>r.tab===tab);
+   section.replaceChildren();
+   section.add(new Option(t('All sections','Todas as seções'),''));
+   for(const name of new Set(inTab.map(r=>r.section).filter(Boolean)))section.add(new Option(name,name));
+   if([...section.options].some(o=>o.value===sectionName))section.value=sectionName;else sectionName='';
+   const query=search.value.trim().toLowerCase();
+   const shown=inTab.filter(r=>(!sectionName||r.section===sectionName)&&(allBox.checked||r.available)&&(!query||r.label.toLowerCase().includes(query)||r.key.toLowerCase().includes(query)));
+   list.replaceChildren();
+   let group='';
+   for(const row of shown){
+     if(row.section!==group){group=row.section;const h=document.createElement('h3');h.className='native-section';h.textContent=group||t('Settings','Configurações');list.append(h)}
+     const line=document.createElement('label');line.className='native-row'+(row.available?'':' unavailable');
+     const name=document.createElement('span');name.className='native-label';name.textContent=row.label;
+     if(row.help)name.title=row.help;
+     if(row.mode==='restart'){const flag=document.createElement('em');flag.className='native-flag';flag.textContent=t('restart','reiniciar');flag.title=t('Applies after a restart','Aplica ao reiniciar');name.append(' ',flag)}
+     const field=document.createElement('select');field.className='select';
+     for(const [value,text] of Object.entries(row.options))field.add(new Option(text||value,value));
+     if(!Object.hasOwn(row.options,row.value))field.add(new Option(row.value,row.value));
+     field.value=row.value;field.disabled=!row.available;
+     if(!row.available)line.title=t('This build has no saved value for this option.','Esta build não tem valor salvo para esta opção.');
+     field.onchange=async()=>{
+       if(busy){field.value=row.value;return}
+       busy=true;panel.inert=true;
+       try{
+         const r=await api('/api/native-settings',{method:'POST',body:{build,file:row.file,key:row.key,hash:row.hash,value:field.value}});
+         if(!r.ok)throw Error(r.error||'Native Settings');
+         toast(row.mode==='restart'?t('Saved. Restart the game to apply.','Salvo. Reinicie o jogo para aplicar.'):t('Saved.','Salvo.'),'ok');
+       }catch(e){toast(e.message,'warn')}
+       finally{busy=false;signature='';panel.inert=false;sync()}
+     };
+     line.append(name,field);list.append(line);
+   }
+   if(!shown.length){
+     const empty=document.createElement('p');empty.className='muted';
+     if(query)empty.textContent=t('Nothing matches that filter.','Nada corresponde ao filtro.');
+     else if(inTab.length&&!allBox.checked)empty.textContent=t('Every option in this tab has no saved value in this build. Tick the box above to see them.','Todas as opções desta aba não têm valor salvo nesta build. Marque a caixa acima para vê-las.');
+     else empty.textContent=t('No settings available.','Nenhuma configuração disponível.');
+     list.append(empty);
+   }
+ }
+ search.oninput=()=>{signature='';draw()};
+ section.onchange=()=>{sectionName=section.value;signature='';draw()};
+ allBox.onchange=()=>{signature='';draw()};
+ panel.querySelector('#nativeAllText').textContent=t('Show options without a saved value','Mostrar opções sem valor salvo');
+ panel.querySelector('#nativeSearch').placeholder=t('Filter settings','Filtrar configurações');
+ window.addEventListener('haru-ready',sync);
+ window.addEventListener('focus',sync);
+ document.querySelector('#view-game').addEventListener('click',()=>setTimeout(sync,120));
+ setInterval(sync,2500);setTimeout(sync,900);
 })();

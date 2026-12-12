@@ -350,7 +350,7 @@ namespace HaruLauncher
                     {
                         try
                         {
-                            System.Diagnostics.Process.Start("explorer.exe", Paths.Root);
+                            System.Diagnostics.Process.Start("explorer.exe", "\"" + Paths.Root + "\"");
                             return new Dictionary<string, object> { { "ok", true } };
                         }
                         catch (Exception ex)
