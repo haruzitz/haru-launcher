@@ -20,7 +20,7 @@ namespace HaruLauncher
                     : new[]
                     {
                         Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "vodka-custom.exe"),
-                        @"D:\vodka-win64\vodka-custom.exe"
+                        Path.Combine(Paths.Builds, VodkaId, "vodka-custom.exe")
                     };
                 foreach (string path in candidates)
                 {
