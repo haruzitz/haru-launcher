@@ -796,3 +796,10 @@ summary{cursor:pointer}.manage-build{margin-top:12px;color:var(--ink-dim);font-s
 .ramInfo{flex:1 1 230px;font-size:13px}
 .ramInfo output{display:block;margin-top:4px}
 #ramAuto[aria-pressed=true]{color:#53f4d4;border-color:#53f4d4;background:#35edbd13}
+#discordCommunity{display:flex;align-items:center;gap:11px;margin-left:auto;padding:9px 15px;border:1px solid #a9afff70;border-radius:12px;background:linear-gradient(110deg,#494fca,#573e9c);color:white;text-decoration:none;transition:filter .18s}
+#discordCommunity svg{flex:none}
+#discordCommunity strong{display:block;font:700 16px var(--font-head);letter-spacing:1px;text-transform:uppercase}
+#discordCommunity small{display:block;font-size:12px;line-height:1.35;color:#f0efff;margin-top:2px}
+#discordCommunity:hover{filter:brightness(1.15)}
+#discordCommunity:focus-visible{outline:2px solid white;outline-offset:3px}
+@media(max-width:1080px){.topbar{flex-wrap:wrap}}

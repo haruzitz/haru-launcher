@@ -38,7 +38,7 @@
     }).catch(() => toast('Não foi possível salvar as preferências.', 'err'));
   };
   document.addEventListener('click', e => {
-    const button = e.target.closest('button:enabled');
+    const button = e.target.closest('button:enabled, #discordCommunity');
     if (!button || !sound.checked || !e.isTrusted || !window.AudioContext) return;
     audio ||= new AudioContext();
     if (audio.state === 'suspended') audio.resume();
