@@ -20,21 +20,6 @@ namespace HaruLauncher
 {
     public static class Optimizer
     {
-        private static readonly string[] ProtectedProcesses =
-        {
-            "system", "system idle", "registry", "memcompression", "csrss", "smss", "wininit", "services",
-            "lsass", "svchost", "winlogon", "fontdrvhost", "dwm", "sihost", "ctfmon", "explorer",
-            "audiodg", "wmiprvse", "w3wp", "searchindexer", "vmmem", "vmmemwsl", "searchapp",
-            "shellexperiencehost", "startmenuexperiencehost", "runtimebroker", "textinputhost", "systemsettings"
-        };
-
-        private static readonly string[] TrimPriority =
-        {
-            "chrome", "msedge", "firefox", "opera", "brave", "discord", "telegram", "spotify", "steam",
-            "epicgameslauncher", "battle.net", "battlenet", "obs64", "obs32", "photoshop", "premiere",
-            "lightshop", "onedrive", "dropbox", "notion", "slack", "teams", "whatsapp", "zoom"
-        };
-
         // ------------------------------------------------------------------ status
 
         public static Dictionary<string, object> Status()
@@ -162,71 +147,92 @@ namespace HaruLauncher
 
         // ------------------------------------------------------------------ RAM cleanup
 
-        public static Dictionary<string, object> TrimRam(bool includeBrowsers, bool includeLaunchers)
-        {
-            Dictionary<string, object> result = new Dictionary<string, object>();
-            long before = Json.Int(RamInfo()["availableMb"], 0);
-            int trimmed = 0;
-            List<string> names = new List<string>();
+        [DllImport("user32.dll")]
+        private static extern bool IsIconic(IntPtr hwnd);
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetForegroundWindow();
 
-            Process[] processes = Process.GetProcesses();
-            foreach (Process process in processes)
-            {
-                try
-                {
-                    string name = process.ProcessName.ToLowerInvariant();
-                    if (IsProtected(name)) continue;
+        private static readonly object RamLock=new object();
+        private static Timer monitor;
+        private static bool automatic;
+        private static int pressureSamples,trackedPid;
+        private static long startMb,peakMb;
+        private static DateTime lastTrim=DateTime.MinValue;
+        private static Dictionary<string,object> lastResult;
+        private static readonly string[] Candidates={"chrome","firefox","msedge","brave","opera","telegram","notion","slack","whatsapp","steam","epicgameslauncher"};
 
-                    bool match = false;
-                    foreach (string candidate in TrimPriority)
-                    {
-                        if (!name.StartsWith(candidate, StringComparison.OrdinalIgnoreCase)) continue;
-                        match = true;
-                        if (candidate == "chrome" || candidate == "msedge" || candidate == "firefox" ||
-                            candidate == "brave" || candidate == "opera")
-                        {
-                            if (!includeBrowsers) { match = false; break; }
-                        }
-                        else if (candidate == "discord" || candidate == "steam" || candidate == "epicgameslauncher" ||
-                                 candidate == "battle.net" || candidate == "battlenet")
-                        {
-                            if (!includeLaunchers) { match = false; break; }
-                        }
-                        break;
-                    }
-                    if (!match) continue;
-
-                    Native.EmptyWorkingSet(process.Handle);
-                    trimmed++;
-                    names.Add(process.ProcessName);
-                }
-                catch { }
-                finally { process.Dispose(); }
+        internal static void StartMonitor(){
+            lock(RamLock){
+                automatic=Json.Bool(Config.Get("ram.auto",false),false);
+                if(monitor==null)monitor=new Timer(delegate{
+                    try{MemoryPanel("sample",false);}catch(Exception e){Log.Write("ram",e.Message);}
+                },null,15000,15000);
             }
-
-            GC.Collect();
-            GC.WaitForPendingFinalizers();
-            long after = Json.Int(RamInfo()["availableMb"], 0);
-
-            result["ok"] = true;
-            result["trimmed"] = trimmed;
-            result["processes"] = names.ToArray();
-            result["freedMb"] = Math.Max(0, after - before);
-            result["availableBeforeMb"] = before;
-            result["availableAfterMb"] = after;
-            result["message"] = trimmed == 0
-                ? "Nenhum processo em segundo plano elegivel foi encontrado."
-                : trimmed + " processo(s) limpo(s), " + Math.Max(0, after - before) + " MB liberados.";
-            return result;
         }
 
-        private static bool IsProtected(string name)
-        {
-            foreach (string protectedName in ProtectedProcesses)
-            {
-                if (name == protectedName) return true;
+        internal static bool Pressure(long total,long available){
+            return total>0 && available>=0 && available<=Math.Min(2048L,total/10);
+        }
+
+        internal static Dictionary<string,object> MemoryPanel(string action,bool enabled){
+            lock(RamLock){
+                if(action=="auto"){
+                    Config.Set("ram.auto",enabled);
+                    automatic=enabled;
+                    pressureSamples=0;
+                }
+                int pid=Builds.GamePid;
+                long gameMb=0;
+                if(pid>0)try{
+                    using(var game=Process.GetProcessById(pid))gameMb=game.WorkingSet64/1048576;
+                }catch{pid=0;}
+                if(pid!=trackedPid){
+                    trackedPid=pid;
+                    startMb=peakMb=gameMb;
+                    pressureSamples=0;
+                }
+                peakMb=Math.Max(peakMb,gameMb);
+                var ram=RamInfo();
+                long total=(long)ram["totalMb"],free=(long)ram["availableMb"];
+                bool low=Pressure(total,free);
+                if(action=="sample"){
+                    pressureSamples=automatic&&pid>0&&low?Math.Min(3,pressureSamples+1):0;
+                    if(pressureSamples>=3&&(DateTime.UtcNow-lastTrim).TotalMinutes>=10)TrimRam(true,true);
+                }
+                ram["automatic"]=automatic;
+                ram["pressure"]=low;
+                ram["startMb"]=startMb;
+                ram["gameMb"]=gameMb;
+                ram["peakMb"]=peakMb;
+                ram["last"]=lastResult;
+                return ram;
             }
-            return false;
+        }
+
+        public static Dictionary<string,object> TrimRam(bool includeBrowsers,bool includeLaunchers){
+            lock(RamLock){
+                if(lastResult!=null&&(DateTime.UtcNow-lastTrim).TotalSeconds<30)return lastResult;
+                long before=(long)RamInfo()["availableMb"];
+                int trimmed=0;
+                int session;
+                using(var self=Process.GetCurrentProcess())session=self.SessionId;
+                foreach(var p in Process.GetProcesses())using(p)try{
+                    int rank=Array.IndexOf(Candidates,p.ProcessName.ToLowerInvariant());
+                    if(rank<0||p.Id==Builds.GamePid||p.SessionId!=session||p.WorkingSet64<128L*1048576)continue;
+                    if((rank<5&&!includeBrowsers)||(rank>=8&&!includeLaunchers))continue;
+                    IntPtr window=p.MainWindowHandle;
+                    if(window==IntPtr.Zero||window==GetForegroundWindow()||!IsIconic(window))continue;
+                    if(Native.EmptyWorkingSet(p.Handle))trimmed++;
+                }catch(System.ComponentModel.Win32Exception){}catch(InvalidOperationException){}
+                lastTrim=DateTime.UtcNow;
+                pressureSamples=0;
+                long after=(long)RamInfo()["availableMb"];
+                lastResult=new Dictionary<string,object>{
+                    {"ok",true},{"trimmed",trimmed},{"availableBeforeMb",before},{"availableAfterMb",after},
+                    {"at",lastTrim.ToString("o",CultureInfo.InvariantCulture)}
+                };
+                return lastResult;
+            }
         }
 
         public static Dictionary<string, object> SetHighPerformancePower()

@@ -10,11 +10,13 @@ namespace HaruLauncher
 {
     internal static class DiscordPresence
     {
+        internal const string DefaultId = "1581296235757707367";
         private static volatile string client = "";
         internal static void Configure(Dictionary<string,object> prefs)
         {
             string id = Json.Str(Json.Opt(prefs,"discordId"),"").Trim();
             ulong number;
+            if (id.Length == 0) id = DefaultId;
             client = Json.Bool(Json.Opt(prefs,"discord"),false) && id.Length>=17 &&
                 UInt64.TryParse(id,out number) ? id : "";
         }

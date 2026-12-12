@@ -19,7 +19,7 @@
         <small id="brandSub">GTA VI &middot; launcher</small>
       </div>
     </div>
-    <div class="topbar-stats" id="topStats"></div>
+
     <div class="topbar-actions">
       <button class="outline-btn small" id="openPrefs">⚙ Preferências</button>
       <dialog id="prefs">
@@ -27,14 +27,15 @@
         <h2>Preferências</h2>
         <label>Tema<select class="select" id="palette"><option value="vice">Vice City</option><option value="ocean">Oceano</option><option value="night">Meia-noite</option></select></label>
         <label>Sons dos botões<input type="checkbox" id="sounds" checked></label>
+        <label>Mordidas de maçã<input type="checkbox" id="appleSound"></label>
         <label>Animações<input type="checkbox" id="motion" checked></label>
         <label>Discord Rich Presence<input type="checkbox" id="discordEnabled"></label>
-        <label>Application ID<input id="discordId" class="text-input" style="width:205px" maxlength="20" inputmode="numeric" pattern="[0-9]{17,20}" placeholder="Discord Application ID"></label>
+        <details><summary>Discord · Application ID</summary><label>ID<input id="discordId" class="text-input" style="width:205px" maxlength="20" inputmode="numeric" pattern="[0-9]{17,20}" placeholder="Discord Application ID"></label></details>
         <label>Idioma<select id="launcherLanguage" class="select" aria-label="Idioma / Language">
         <option value="pt-BR">Português</option>
         <option value="en" selected>English</option>
-      </select></label></dialog><button class="ghost-btn" id="btnRefreshAll" title="Atualizar builds e mods">Atualizar</button>
-      <button class="ghost-btn" id="btnOpenFolder" title="Abrir pasta do launcher">Pasta</button>
+      </select></label></dialog>
+      <button class="ghost-btn" id="btnOpenFolder" title="Abrir pasta do launcher">Pasta do Haru</button>
     </div>
   </header>
 
@@ -42,19 +43,13 @@
   <nav class="tabstrip" id="tabStrip">
     <button class="tab active" data-view="home"><span>Início</span></button>
     <button class="tab" data-view="builds"><span>Builds</span></button>
-    <button class="tab" data-view="mods"><span>Mods</span></button>
-    <button class="tab" data-view="localmods"><span>Meus mods</span></button>
-    <button class="tab" data-view="migration"><span>Migração</span></button>
+    <button class="tab" data-view="mods"><span>Mods</span> <b id="newModCount" aria-live="polite" hidden></b></button>
     <button class="tab" data-view="saves"><span>Saves</span></button>
-    <button class="tab" data-view="controls"><span>Controles</span></button>
-    <button class="tab" data-view="graphics"><span>Gráficos</span></button>
-    <button class="tab" data-view="optimize"><span>Otimizar</span></button>
+    <button class="tab" data-view="keys"><span>Teclas</span></button>
+    <button class="tab" data-view="game"><span>Ajustes do jogo</span></button>
     <button class="tab" data-view="downloads"><span>Downloads</span></button>
   </nav>
-  <details class="game-console" id="gameConsole">
-    <summary id="gameConsoleTitle">Console do jogo</summary>
-    <pre id="gameConsoleOutput" tabindex="0">Aguardando o jogo.</pre>
-  </details>
+
 
   <!-- ===================== CONTENT ===================== -->
   <main class="content" id="content">
@@ -67,34 +62,33 @@
           <div class="hero-copy">
             <h1>HARU LAUNCHER</h1><div class="signature">Vice City</div>
             <div class="hero-actions">
-              <button class="primary-btn" id="btnWarmupHome" title="Compila os pipelines registrados em segundo plano. Mantenha o Haru aberto.">Pré-compilar pipelines</button>
               <button class="primary-btn" id="btnPlay">Jogar</button>
+              <button class="primary-btn" id="btnWarmupHome" title="Compila os pipelines registrados em segundo plano. Mantenha o Haru aberto.">Pré-compilar pipelines</button>
               <button class="outline-btn" id="btnPlayOnline">Jogar online</button>
               <button class="ghost-btn" id="btnOpenBuilds">Ver builds</button>
             </div>
             <p class="hero-note" id="heroNote">Selecione uma build para jogar.</p>
           </div>
           </div></div>
+      <section id="ramPanel" class="panel">
+        <div><strong id="ramTotal">RAM</strong><meter id="ramMeter" min="0" max="100" value="0" aria-label="RAM"></meter></div>
+        <div class="ramInfo"><span id="ramGame"></span><output id="ramResult" class="muted"></output></div>
+        <button type="button" id="ramTrim" class="outline-btn small">Limpar RAM</button>
+        <button type="button" id="ramAuto" class="outline-btn small" aria-pressed="false" disabled>Auto</button>
+      </section>
+      <section id="essentials" class="panel"></section>
       <div class="cacheGraph" hidden></div>
-      <div class="hero-cards" id="heroCards"></div>
       <div class="panel">
         <h2 class="panel-title">Builds instaladas <span class="muted" style="font-size:12px;letter-spacing:0">— clique para escolher com qual jogar</span></h2>
-        <div class="game-location"><button class="outline-btn small" id="chooseGame">Pasta do jogo</button><span id="gamePath"></span></div>
         <div id="homeBuilds" class="card-grid"></div>
         <p id="gameReadiness" class="muted" aria-live="polite"></p>
       </div>
 
-      <div class="grid-2">
-        <div class="panel">
-          <h2 class="panel-title">Hardware detectado</h2>
-          <div id="hardwareSummary" class="spec-list"></div>
-        </div>
-        <div class="panel">
-          <h2 class="panel-title">Dicas de otimização</h2>
-          <div id="homeTips" class="tip-list"></div>
-        </div>
-      </div>
-    </section>
+      <details class="game-console" id="gameConsole">
+    <summary id="gameConsoleTitle">Console do jogo</summary>
+    <pre id="gameConsoleOutput" tabindex="0">Aguardando o jogo.</pre>
+  </details>
+</section>
 
     <!-- ---------- BUILDS ---------- -->
     <section class="view" id="view-builds">
@@ -115,41 +109,44 @@
             <option value="nvidia">NVIDIA</option>
             <option value="amd">AMD</option>
           </select>
-          <button class="ghost-btn" id="btnRefreshBuilds">Atualizar</button>
+          <button class="ghost-btn" id="btnRefreshBuilds">Recarregar catálogo</button>
           <button class="ghost-btn" id="btnCheckUpdates">Verificar atualizações</button>
         </div>
       </div>
       <div id="buildRecommendation" class="recommendation hidden"></div>
-      <div class="panel">
-        <h3 class="panel-title">Benchmark no seu PC</h3>
+      <details class="panel"><summary>Benchmark no seu PC</summary>
         <p class="muted">Use o mesmo preset e trecho de jogo em cada build. Aguarde os shaders, jogue por pelo menos 60 segundos e volte ao Haru sem fechar o jogo para salvar a medição.</p>
         <div id="benchmarkPanel" class="spec-list"></div>
-      </div>
+      </details>
       <div id="buildGrid" class="build-source-list"></div>
 
-      <div class="panel">
-        <h2 class="panel-title">Atualizações das builds instaladas</h2>
+      <details class="panel"><summary>Atualizações das builds instaladas</summary>
         <p class="muted small-text" style="margin-bottom:10px">
           O launcher confere sozinho a release mais recente de cada build (a cada 20 minutos e na abertura).
           Ao atualizar, os arquivos trocados ficam guardados em <code>backups/builds/</code>.</p>
         <div id="updateList" class="spec-list"></div>
-      </div>
+      </details>
     </section>
 
     <!-- ---------- MODS ---------- -->
     <section class="view" id="view-mods">
+      <details class="panel"><summary>Meus mods</summary><div class="view-tools"><button class="primary-btn small" id="btnImportMod">Importar mod</button></div><div id="localModsGrid" class="card-grid"></div></details>
       <div class="view-head">
         <div>
           <h2>Mods</h2>
-          <p class="muted">Catálogo do PortWatch VI. Instalação em um clique, com desinstalação limpa.</p>
+          <p class="muted" id="modSources">PortWatch VI · GTA6-Mods.fr</p>
         </div>
         <div class="view-tools">
+          <select id="modSource" class="select" aria-label="Fonte dos mods">
+            <option value="">Todas as fontes</option><option value="pw">PortWatch VI</option><option value="fr">GTA6-Mods.fr</option>
+          </select>
           <input id="modFilterSearch" class="text-input" type="search" placeholder="Nome, repositório ou autor" aria-label="Buscar mods por nome, repositório ou autor" />
           <select id="modFilterCategory" class="select">
             <option value="">Todas as categorias</option>
           </select>
           <select id="modFilterState" class="select">
             <option value="">Todos</option>
+            <option value="unseen">Novidades não vistas</option>
             <option value="installed">Instalados</option>
             <option value="available">Disponíveis</option>
           </select>
@@ -158,68 +155,31 @@
             <option value="selected">Compatível com a build selecionada</option>
           </select>
           <select id="modFilterSort" class="select" aria-label="Ordenar mods">
-            <option value="popular">Mais populares</option>
+            <option value="popular">Em alta</option>
+            <option value="updated">Recém-atualizados</option>
+            <option value="new">Mais novos</option>
+            <option value="likes">Mais curtidos</option>
+            <option value="stars">Mais estrelas</option>
             <option value="name">Nome A-Z</option>
           </select>
+          <select id="modFeature" class="select" aria-label="Filtros extras">
+            <option value="">Todos os recursos</option>
+            <option value="release">Com release</option>
+            <option value="active">Ativos nos últimos 60 dias</option>
+            <option value="image">Com captura de tela</option>
+            <option value="dev">Desenvolvedor verificado</option>
+          </select>
+          <button class="ghost-btn small" id="refreshMods">Recarregar catálogo</button>
         </div>
       </div>
+      <div id="modNews" hidden><button class="primary-btn small" id="showNewMods"></button> <button class="ghost-btn small" id="seenMods">Marcar todos como vistos</button></div>
       <div id="installedMods" class="installed-strip"></div>
       <div id="modGrid" class="card-grid"></div>
     </section>
 
     <!-- ---------- MEUS MODS (locais / outras origens) ---------- -->
-    <section class="view" id="view-localmods">
-      <div class="view-head">
-        <div>
-          <h2>Meus mods</h2>
-          <p class="muted">Mods que você fez para uso pessoal ou que vieram de outra fonte.
-            Ficam em <code>mods/local/&lt;id&gt;/</code>, com o conteudo em <code>payload/</code>.</p>
-        </div>
-        <div class="view-tools">
-          <button class="ghost-btn" id="btnScanLocal">Reorganizar pastas</button>
-          <button class="primary-btn small" id="btnImportMod">Importar mod</button>
-        </div>
-      </div>
-      <div id="localModsGrid" class="card-grid"></div>
-    </section>
 
-    <!-- ---------- MIGRACAO ---------- -->
-    <section class="view" id="view-migration">
-      <div class="view-head">
-        <div>
-          <h2>Migração e organização</h2>
-          <p class="muted">Importa o que esta no Haru Launcher (builds, saves, mods e teclas) para a
-            organização nova. Nada e movido ou apagado na origem: a migração so copia.</p>
-        </div>
-        <div class="view-tools">
-          <button class="ghost-btn" id="btnOpenMap">Mapa de pastas</button>
-          <button class="primary-btn small" id="btnRunMigration">Executar migração</button>
-        </div>
-      </div>
 
-      <div class="grid-2">
-        <div class="panel">
-          <h2 class="panel-title">Origens detectadas</h2>
-          <div id="migrationSources" class="spec-list"></div>
-        </div>
-        <div class="panel">
-          <h2 class="panel-title">Plano de migração</h2>
-          <div id="migrationPlan" class="spec-list"></div>
-        </div>
-      </div>
-
-      <div class="panel">
-        <h2 class="panel-title">Organização das pastas</h2>
-        <div id="folderMap" class="map-grid"></div>
-      </div>
-
-      <div class="panel" id="migrationResultPanel" style="display:none">
-        <h2 class="panel-title">Resultado</h2>
-        <div id="migrationResult" class="spec-list"></div>
-      </div>
-    </section>
-
-    <!-- ---------- SAVES ---------- -->
     <section class="view" id="view-saves">
       <div class="view-head">
         <div>
@@ -245,54 +205,13 @@
     </section>
 
     <!-- ---------- CONTROLES ---------- -->
-    <section class="view" id="view-controls">
-      <details class="panel" data-clancy-profile="controls">
-        <summary>Perfil de controles do Clancy Larp</summary>
-        <div data-fields></div>
-        <button class="ghost-btn" type="button" disabled>Salvar perfil</button>
-        <button class="ghost-btn" type="button" data-transfer="import">Importar perfil</button>
-        <button class="ghost-btn" type="button" data-transfer="export">Exportar perfil</button>
-      </details>
-      <div class="view-head">
-        <div>
-          <h2>Esquema de controles</h2>
-          <p class="muted">Clique em uma ação e pressione a tecla, botão do mouse ou controle que quiser usar.</p>
-        </div>
-        <div class="view-tools">
-          <select id="bindContext" class="select">
-            <option value="onfoot">A pé</option>
-            <option value="vehicle">Em veículo</option>
-            <option value="global">Geral</option>
-          </select>
-          <button class="ghost-btn" id="btnImportBinds">Importar atalhos</button>
-          <button class="ghost-btn" id="btnExportBinds">Exportar atalhos</button>
-        </div>
-      </div>
-      <div class="grid-2 controls-grid">
-        <div class="panel">
-          <h2 class="panel-title">Ações</h2>
-          <div id="bindList" class="bind-list"></div>
-        </div>
-        <div class="panel">
-          <h2 class="panel-title">Pré-visualização</h2>
-          <div class="preview-wrap">
-            <div id="keyboardPreview" class="keyboard"></div>
-            <div id="mousePreview" class="mouse"></div>
-            <p class="capture-hint" id="captureHint">Selecione uma ação para configurar.</p>
-          </div>
-        </div>
-      </div>
-
-      <div class="panel">
-        <h2 class="panel-title">Esquemas importados (do launcher antigo)</h2>
-        <p class="muted small-text" style="margin-bottom:10px">
-          Arquivos <code>.ini</code> preservados na migração. Sao os atalhos que você ja usava:
-          sensibilidade, WASD/IJKL, mouse e atalhos de menu.</p>
-        <div id="importedBinds" class="imported-list"></div>
-      </div>
-    </section>
-    <!-- ---------- GRAFICOS ---------- -->
-    <section class="view" id="view-graphics">
+    <section class="view" id="view-keys"><div id="tk"></div></section>
+    <section class="view" id="view-game">
+      <div class="view-head"><h2>Ajustes do jogo</h2></div>
+      <div class="panel"><h3 class="panel-title">GTA VI</h3><div class="game-location"><button class="outline-btn small" id="chooseGame">Pasta do jogo</button><span id="gamePath"></span></div></div>
+      <details class="panel" id="nativeSettings"><summary>Native Settings</summary><div></div></details>
+      <details class="panel" id="gameVideo"><summary>GTA VI · settings.xml</summary><div></div></details>
+      <div id="profileHint" class="panel">Instale o Clancy Larp para editar gráficos e controles.</div>
       <details class="panel" data-clancy-profile="graphics">
         <summary>Perfil gráfico do Clancy Larp</summary>
         <div data-fields></div>
@@ -300,56 +219,15 @@
         <button class="ghost-btn" type="button" data-transfer="import">Importar perfil</button>
         <button class="ghost-btn" type="button" data-transfer="export">Exportar perfil</button>
       </details>
-      <div class="view-head">
-        <div>
-          <h2>Gráficos</h2>
-          <p class="muted">Escolha um preset e aplique antes de entrar no jogo.</p>
-        </div>
-        <div class="view-tools">
-          <select id="graphicsTargetBuild" class="select"></select>
-          <button class="ghost-btn" id="btnImportGraphics">Importar preset</button>
-        </div>
-      </div>
-      <div id="presetGrid" class="card-grid"></div>
+<details class="panel" data-clancy-profile="controls">
+        <summary>Perfil de controles do Clancy Larp</summary>
+        <div data-fields></div>
+        <button class="ghost-btn" type="button" disabled>Salvar perfil</button>
+        <button class="ghost-btn" type="button" data-transfer="import">Importar perfil</button>
+        <button class="ghost-btn" type="button" data-transfer="export">Exportar perfil</button>
+      </details>
+      <details class="panel"><summary>Hardware detectado</summary><div id="hardwareSummary" class="spec-list"></div></details>
     </section>
-
-    <!-- ---------- OTIMIZAR ---------- -->
-    <section class="view" id="view-optimize">
-      <div class="view-head">
-        <div>
-          <h2>Otimização da máquina</h2>
-          <p class="muted">Gerencie a memória e prepare os shaders antes de jogar.</p>
-        </div>
-      </div>
-
-      <div class="grid-2">
-        <div class="panel accent-panel">
-          <h2 class="panel-title">Memória</h2>
-          <div id="ramPanel" class="spec-list"></div>
-          <div class="panel-actions">
-            <button class="primary-btn small" id="btnTrimRam">Limpar RAM</button>
-            <button class="ghost-btn small" id="btnTrimAll">Limpar RAM (tudo)</button>
-          </div>
-        </div>
-
-        <div class="panel accent-panel">
-          <h2 class="panel-title">Pipelines e shaders</h2>
-          <div class="cacheGraph" hidden></div><div id="pipelinePanel" class="spec-list"></div>
-          <div class="panel-actions">
-            <button class="primary-btn small" id="btnWarmup">Pré-compilar pipelines</button>
-            <button class="ghost-btn small" id="btnStopWarmup">Parar</button>
-          </div>
-          <p class="muted small-text">Clancy e LarpCity usam a lista registrada em sessões anteriores. Mantenha o Haru aberto até terminar.</p>
-        </div>
-      </div>
-
-      <div class="panel">
-        <h2 class="panel-title">Dicas para o seu hardware</h2>
-        <div id="optimizeTips" class="tip-list"></div>
-      </div>
-    </section>
-
-    <!-- ---------- DOWNLOADS ---------- -->
     <section class="view" id="view-downloads">
       <div class="view-head">
         <div>
@@ -402,7 +280,7 @@
 </dialog>
 <script src="language.js"></script>
 <script src="appearance.js"></script><script src="app.js"></script>
-<script src="setup.js"></script>
+<script src="keys.js"></script><script src="essentials.js"></script><script src="setup.js"></script>
 </body>
 </html>
 

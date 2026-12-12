@@ -25,3 +25,4 @@
 /libs/*
 !/libs/Microsoft.Web.WebView2.Core.dll
 !/libs/Microsoft.Web.WebView2.WinForms.dll
+!/web/assets/apple-*.mp3

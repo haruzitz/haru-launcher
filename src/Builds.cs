@@ -14,7 +14,8 @@ namespace HaruLauncher
         private static string consoleBuild = "";
         private static int consoleSession;
         private static int? consoleExitCode;
-        private static int gamePid;
+        private static volatile int gamePid;
+        internal static int GamePid { get { return gamePid; } }
 
         internal static void RequireGameClosed()
         {
@@ -635,6 +636,7 @@ namespace HaruLauncher
             try
             {
                 RequireGameClosed();
+                Essentials.BeforeLaunch(buildId,online);
                 if (sharedProfile) Saves.SyncProfile(buildId,true);
                 Graphics.SyncForLaunch(buildId);
                 if (buildId == "clancy")
@@ -648,6 +650,10 @@ namespace HaruLauncher
                 psi.EnvironmentVariables["VICELAUNCH_MODE"] = online ? "online" : "single";
                 psi.EnvironmentVariables["VICELAUNCH_OPTIMIZED"] = "1";
                 if (online) psi.EnvironmentVariables["VICELAUNCH_ONLINE"] = "1";
+                if (File.Exists(Path.Combine(Path.GetDirectoryName(exe),"shvi","plugins","NativeSettings.asi"))){
+                    psi.EnvironmentVariables["LARP_DATA_DIR"]=Path.Combine(workingDirectory,"data");
+                    psi.EnvironmentVariables["LARP_CONTROLS_INI"]=Path.Combine(workingDirectory,"controls.ini");
+                }
                 if (larp)
                 {
                     psi.EnvironmentVariables["LARP_GAME_DIR"] = GameFolder();

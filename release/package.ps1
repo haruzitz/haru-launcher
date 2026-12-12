@@ -20,8 +20,8 @@ if(!(Test-Path .pack/node_modules/terser/bin/terser)){
 if($LASTEXITCODE){throw 'Obfuscation failed'}
 Copy-Item '.pack/obfuscated/Haru Launcher.exe',Microsoft.Web.WebView2.Core.dll,Microsoft.Web.WebView2.WinForms.dll,WebView2Loader.dll,release/WebView2-LICENSE.txt,release/WebView2-NOTICE.txt $stage
 Copy-Item web/index.html,web/style.css "$stage/web"
-Copy-Item web/assets/haru-apple.png,web/assets/vice.png "$stage/web/assets"
-foreach($file in 'app.js','language.js','appearance.js','setup.js'){
+Copy-Item web/assets/apple-*.mp3,web/assets/haru-apple.png,web/assets/vice.png "$stage/web/assets"
+foreach($file in 'app.js','language.js','appearance.js','keys.js','essentials.js','setup.js'){
  node .pack/node_modules/terser/bin/terser "web/$file" -c -m -o "$stage/web/$file"
  if($LASTEXITCODE){throw "Minification failed: $file"}
  node --check "$stage/web/$file"

@@ -50,23 +50,27 @@
   "sem registro": "not recorded",
   "Cache de pipelines": "Pipeline cache"
 }),
-    ['⚙ Preferências','⚙ Preferences'],['Preferências','Preferences'],['Tema','Theme'],['Sons dos botões','Button sounds'],['Animações','Animations'],['Idioma','Language'],['Oceano','Ocean'],['Meia-noite','Midnight'],['Pré-compilar pipelines','Precompile pipelines'],['Compilando…','Compiling…'],
+    ['⚙ Preferências','⚙ Preferences'],['Preferências','Preferences'],['Tema','Theme'],['Limpar RAM','Clean RAM'],['Mordidas de maçã','Apple bite clicks'],['Sons dos botões','Button sounds'],['Animações','Animations'],['Idioma','Language'],['Oceano','Ocean'],['Meia-noite','Midnight'],['Pré-compilar pipelines','Precompile pipelines'],['Compilando…','Compiling…'],
     ['Início', 'Home'], ['Meus mods', 'My mods'], ['Migração', 'Migration'],
     ['Controles', 'Controls'], ['Gráficos', 'Graphics'], ['Otimizar', 'Optimize'],
-    ['Atualizar', 'Refresh'], ['Pasta', 'Folder'], ['Jogar', 'Play'], ['Jogar online', 'Play online'],
+    ['Recarregar catálogo','Refresh catalog'], ['Atualizar', 'Refresh'], ['Pasta', 'Folder'], ['Jogar', 'Play'], ['Jogar online', 'Play online'],
     ['Ver builds', 'Browse builds'], ['Todas', 'All'], ['Todos', 'All'], ['Destaques Haru', 'Haru picks'],
     ['Hardware detectado', 'Detected hardware'], ['Dicas de otimização', 'Optimization tips'],
     ['Repositórios e builds', 'Repositories and builds'], ['Todos os fabricantes', 'All GPU vendors'],
     ['Verificar atualizações', 'Check for updates'], ['Benchmark no seu PC', 'Benchmark on your PC'],
     ['Atualizações das builds instaladas', 'Installed build updates'], ['Todas as categorias', 'All categories'],
     ['Instalados', 'Installed'], ['Instalado', 'Installed'], ['Disponíveis', 'Available'],
-    ['Qualquer compatibilidade', 'Any compatibility'], ['Mais populares', 'Most popular'],
+    ['Qualquer compatibilidade', 'Any compatibility'], ['Novidades não vistas','Unseen mods'], ['Marcar todos como vistos','Mark all as seen'], ['Todas as fontes','All sources'], ['Baixar no site','Download on site'], ['Mais populares', 'Most popular'], ['Em alta','Trending'], ['Recém-atualizados','Recently updated'],
+    ['Mais novos','Newest'], ['Mais curtidos','Most liked'], ['Mais estrelas','Most stars'],
+    ['Todos os recursos','All features'], ['Com release','Has release'], ['Ativos nos últimos 60 dias','Active in the last 60 days'],
+    ['Com captura de tela','Has screenshot'], ['Desenvolvedor verificado','Verified mod developer'],
     ['Compatível com a build selecionada', 'Compatible with the selected build'],
     ['Nome A-Z', 'Name A–Z'], ['Reorganizar pastas', 'Organize folders'], ['Importar mod', 'Import mod'],
     ['Migração e organização', 'Migration and organization'], ['Mapa de pastas', 'Folder map'],
     ['Executar migração', 'Run migration'], ['Origens detectadas', 'Detected sources'],
     ['Plano de migração', 'Migration plan'], ['Organização das pastas', 'Folder layout'], ['Resultado', 'Result'],
     ['Saves e backups', 'Saves and backups'], ['Criar backup', 'Create backup'], ['Arquivos de save', 'Save files'],
+    ['Teclas', 'Key bindings'],
     ['Perfil de controles do Clancy Larp', 'Clancy Larp controls profile'],
     ['Perfil gráfico do Clancy Larp', 'Clancy Larp graphics profile'],
     ['Salvar perfil', 'Save profile'], ['Importar perfil', 'Import profile'], ['Exportar perfil', 'Export profile'],
@@ -382,6 +386,12 @@
   "Migracoes, remocoes e snapshots de seguranca.": "Migration, removal and recovery snapshots.",
   "Log do launcher.": "Launcher logs."
 })) labels.set(key,val);
+  labels.set('Instale o Clancy Larp para editar gráficos e controles.', 'Install Clancy Larp to edit graphics and controls.');
+  labels.set('para adicionar um ZIP ou uma pasta.', 'to add a ZIP file or folder.');
+  labels.set('Gerenciar build','Manage build');
+  labels.set('Ajustes do jogo','Game settings');
+  labels.set('Pasta do Haru','Haru folder');
+  labels.set('Build selecionada','Selected build');
   const lookup = new Map([...labels].map(([k,v])=>[normalized(k),v]));
   function english(value) {
     const direct = labels.get(value) || lookup.get(normalized(value));
@@ -425,7 +435,7 @@
   const originals = new WeakMap();
   function translate(node) {
     if (node.nodeType !== Node.TEXT_NODE || !node.parentElement ||
-        node.parentElement.closest('script, style, pre, code, textarea, #launcherLanguage')) return;
+        node.parentElement.closest('script, style, pre, code, textarea, #nativeSettings, #essentials, #tk, #tkEdit, #gameVideo, #launcherLanguage')) return;
     const previous = originals.get(node);
     const raw = previous && node.data === previous.rendered ? previous.raw : node.data;
     const rendered = raw.replace(/\S[\s\S]*\S|\S/, window.haruText);

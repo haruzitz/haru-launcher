@@ -17,6 +17,8 @@ Switching between GTA VI compatibility builds should not mean setting up your ga
 
 - **Compare before installing.** Browse BuildWatch and PortWatch separately, preserving each site's ranking. Hardware suggestions are estimates. Benchmark results come from measurements.
 - **Keep your progress.** Back up saves and transfer them between supported builds with a backup of the destination. Roll back a managed update when a previous version is available.
+- **Manage memory on Home.** Review available RAM, game usage and the session peak. Optional cleanup only targets supported minimized apps during sustained low memory. It cannot guarantee higher FPS.
+- **Review default mods before Play.** TrueKeys modifies the shared game folder and preserves the original FidelityFX loader. Compatible LARP builds also receive ScriptHook VI, Native Settings and controller icons for offline play. Turn off automatic installation on Home to skip adding missing mods. This does not uninstall existing mods.
 - **Make each build yours.** Filter mods, manage local plugins, export graphics presets and share key bindings. Support depends on the selected build.
 - **Prepare before playing.** Compatible Clancy and LarpCity variants can precompile previously recorded pipelines in a separate Windows desktop. Haru shows the queue progress and elapsed time. Keep Haru open.
 - **Measure the difference.** Benchmark Clancy or import compatible CSV measurements for other builds. Compare FPS, frame times and memory use under the same conditions.
@@ -24,7 +26,7 @@ Switching between GTA VI compatibility builds should not mean setting up your ga
 ### First launch
 
 1. Use 64-bit Windows 10 or 11 with .NET Framework 4.8 and the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/). Download **HaruLauncherSetup.exe** above. Choose a writable folder and keep the desktop shortcut selected if desired.
-2. At **Where is GTA VI installed?**, choose **Browse files** and select **game_scarlett_master.exe**, paste its local folder, or choose **Search this PC**. Search checks common locations on fixed drives. Confirm the path. You can skip this step and return via **Home → Game folder**.
+2. At **Where is GTA VI installed?**, choose **Browse files** and select **game_scarlett_master.exe**, paste its local folder, or choose **Search this PC**. Search checks common locations on fixed drives. Confirm the path. You can skip this step and return via **Game settings → Game folder**.
 3. Open **Builds**, choose a compatible release and install it. Return to **Home**, select it and click **Play**. New builds may need a first session to record a pipeline list.
 4. Open **Preferences** to change the language, theme, sounds and motion. English is the default. Some technical messages and community content may remain in Portuguese.
 
@@ -42,6 +44,8 @@ Troque de build sem reconfigurar o jogo a cada tentativa. Indique onde estão se
 
 - **Escolha sua build.** Compare os rankings do BuildWatch e do PortWatch. A recomendação por hardware é uma estimativa. O benchmark usa medições reais.
 - **Proteja seus saves.** Crie backups, transfira dados entre builds compatíveis com cópia automática do destino e volte à versão anterior quando houver uma atualização gerenciada com backup.
+- **Acompanhe a RAM no Início.** Veja memória disponível, uso do jogo e pico da sessão. A limpeza automática opcional atua em apps minimizados compatíveis quando há pouca memória por um período prolongado. Não há garantia de aumento de FPS.
+- **Revise os mods padrão antes de jogar.** TrueKeys altera a pasta compartilhada do jogo e preserva a DLL original do FidelityFX. Builds LARP compatíveis também recebem ScriptHook VI, Native Settings e ícones para jogar offline. Desative a instalação automática no Início para impedir novas instalações. Isso mantém os mods já instalados.
 - **Personalize.** Filtre mods, gerencie plugins locais e exporte presets gráficos e atalhos. Os recursos variam conforme a build.
 - **Prepare os pipelines.** Versões compatíveis de Clancy e LarpCity podem pré-compilar listas já registradas em uma área de trabalho separada. Acompanhe o progresso da fila e o tempo decorrido. Mantenha o Haru aberto.
 - **Compare resultados.** Rode o benchmark do Clancy ou importe medições CSV compatíveis de outras builds para comparar FPS, estabilidade e memória.
@@ -50,7 +54,7 @@ Troque de build sem reconfigurar o jogo a cada tentativa. Indique onde estão se
 
 1. Use Windows 10 ou 11 de 64 bits com .NET Framework 4.8 e [Microsoft Edge WebView2](https://developer.microsoft.com/microsoft-edge/webview2/). [Baixe o instalador](https://github.com/haruzitz/haru-launcher/releases/latest/download/HaruLauncherSetup.exe), escolha uma pasta com permissão de escrita e mantenha marcada a opção do atalho se quiser.
 2. Na primeira abertura, use **Browse files** e selecione **game_scarlett_master.exe**, cole a pasta ou clique em **Search this PC** para buscar nos locais comuns dos discos locais. Confirme a pasta. Para configurar depois, use **Not now**.
-3. Em **Preferences → Language**, selecione **Português**. Para mudar o caminho, use **Início → Pasta do jogo**.
+3. Em **Preferences → Language**, selecione **Português**. Para mudar o caminho, use **Ajustes do jogo → Pasta do jogo**.
 4. Instale uma build compatível em **Builds**, selecione-a em **Início** e clique em **Jogar**. Uma build nova pode precisar de uma primeira sessão para registrar os pipelines.
 
 ### Atualizações e privacidade

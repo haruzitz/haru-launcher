@@ -22,6 +22,8 @@ $sources = @(
   "$src\Builds.cs",
   "$src\Benchmark.cs",
   "$src\Updates.cs",
+  "$src\Essentials.cs",
+  "$src\TrueKeys.cs",
   "$src\Server.cs",
   "$src\GameSetup.cs",
   "$src\DiscordPresence.cs",

@@ -132,12 +132,17 @@ namespace HaruLauncher
             switch (ctx.Method + " " + p)
             {
                 case "GET /api/ui/preferences":
-                    return Json.Obj(Config.Get("ui.preferences", new Dictionary<string, object>()));
+                    {
+                        var ui = Json.Obj(Config.Get("ui.preferences", new Dictionary<string, object>()));
+                        if (String.IsNullOrWhiteSpace(Json.Str(Json.Opt(ui,"discordId"),""))) ui["discordId"] = DiscordPresence.DefaultId;
+                        return ui;
+                    }
                 case "POST /api/ui/preferences":
                     {
                         string theme = Json.Str(Json.Opt(ctx.Body, "theme"), "");
                         var prefs = new Dictionary<string, object> {
                             { "theme", theme == "ocean" || theme == "night" ? theme : "vice" },
+                            { "apple", Json.Bool(Json.Opt(ctx.Body,"apple"),false) },
                             { "sound", Json.Bool(Json.Opt(ctx.Body, "sound"), true) },
                             { "discord", Json.Bool(Json.Opt(ctx.Body,"discord"),false) },
                             { "discordId", Json.Str(Json.Opt(ctx.Body,"discordId"),"") },
@@ -147,6 +152,14 @@ namespace HaruLauncher
                         DiscordPresence.Configure(prefs);
                         return prefs;
                     }
+                case "GET /api/native-settings": return Essentials.Native(ctx.Query.ContainsKey("build")?ctx.Query["build"]:"",null);
+                case "POST /api/native-settings": return Essentials.Native(Json.Str(Json.Opt(ctx.Body,"build"),""),ctx.Body);
+                case "GET /api/essentials": return Essentials.Status(ctx.Query.ContainsKey("build")?ctx.Query["build"]:"");
+                case "POST /api/essentials": return Essentials.ActionRequest(ctx.Body);
+                case "GET /api/keys": return TrueKeys.Handle(null,false);
+                case "POST /api/keys": return TrueKeys.Handle(ctx.Body,false);
+                case "GET /api/video": return TrueKeys.Handle(null,true);
+                case "POST /api/video": return TrueKeys.Handle(ctx.Body,true);
                 case "GET /api/game/location": return GameSetup.Handle("status","");
                 case "POST /api/game/browse": return GameSetup.Handle("browse","");
                 case "POST /api/game/detect": return GameSetup.Handle("detect","");
@@ -240,10 +253,14 @@ namespace HaruLauncher
                 case "POST /api/downloads/cancel":
                     return new Dictionary<string, object> { { "ok", Downloads.Cancel(Json.Str(Json.Opt(ctx.Body, "id"), "")) } };
 
+                case "GET /api/mods/seen": return Mods.Seen(null);
+                case "POST /api/mods/seen": return Mods.Seen(ctx.Body);
+                case "GET /api/mods/fr": return Mods.France(ctx.Query.ContainsKey("refresh"));
                 case "GET /api/mods":
                     {
                         Dictionary<string, object> payload = new Dictionary<string, object>();
-                        payload["catalog"] = Mods.Catalog(false);
+                        payload["catalog"] = Mods.Catalog(ctx.Query.ContainsKey("refresh"));
+                        payload["offline"] = Mods.Offline;
                         payload["installed"] = Mods.Installed();
                         payload["multiplayer"] = Builds.MultiplayerMods();
                         return payload;
@@ -309,6 +326,8 @@ namespace HaruLauncher
                     return Binds.Export(Json.Str(Json.Opt(ctx.Body, "buildId"), ""));
 
                 case "GET /api/optimizer": return Optimizer.Status();
+                case "GET /api/ram": return Optimizer.MemoryPanel("status",false);
+                case "POST /api/ram/auto": return Optimizer.MemoryPanel("auto",Json.Bool(Json.Opt(ctx.Body,"enabled"),false));
                 case "POST /api/optimizer/trim":
                     return Optimizer.TrimRam(Json.Bool(Json.Opt(ctx.Body, "browsers"), false), Json.Bool(Json.Opt(ctx.Body, "launchers"), false));
                 case "POST /api/optimizer/power": return Optimizer.SetHighPerformancePower();
@@ -548,6 +567,7 @@ namespace HaruLauncher
                 case ".js": return "application/javascript; charset=utf-8";
                 case ".json": return "application/json; charset=utf-8";
                 case ".svg": return "image/svg+xml";
+                case ".mp3": return "audio/mpeg";
                 case ".png": return "image/png";
                 case ".jpg": case ".jpeg": return "image/jpeg";
                 case ".webp": return "image/webp";

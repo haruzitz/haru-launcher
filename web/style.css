@@ -727,3 +727,72 @@ button:disabled {opacity:.48;cursor:not-allowed}
 .game-location{margin:12px 0;color:var(--ink-dim);font-size:13px;overflow-wrap:anywhere}
 
 html[lang="en"] .card.best::before {content:"BEST FOR YOU"}
+[hidden]{display:none!important}
+details.panel>summary,.game-console>summary{cursor:pointer;font:600 16px var(--font-body);color:var(--ink)}
+details.panel[open]>summary{margin-bottom:16px}
+#view-game,#view-saves{max-width:1120px;margin:auto}
+#view-game [data-fields]{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:8px;margin-bottom:14px}
+#view-game [data-fields] input,#view-game [data-fields] select{width:50%}
+#view-mods details .view-tools{margin-bottom:14px}
+.build-card.chosen{border-color:var(--pink);box-shadow:inset 3px 0 var(--pink)}
+#homeBuilds{grid-template-columns:repeat(auto-fit,minmax(min(330px,100%),1fr))}
+#view-home .game-console{margin:16px 0;border:1px solid var(--line);border-radius:12px;padding:10px}
+#view-home .game-console summary{color:var(--ink-dim);font-size:13px}
+.hero-actions #btnPlay{min-width:180px}
+#prefs{max-height:90vh;overflow:auto}
+summary{cursor:pointer}.manage-build{margin-top:12px;color:var(--ink-dim);font-size:13px}.manage-build summary:hover{color:var(--ink)}#gameReadiness:not(:empty){color:var(--warn);margin-top:12px}
+/* Shared keyboard profile */
+#tk,#tkEdit{color:#fff;background:linear-gradient(125deg,#301f3efa,#713962ed 56%,#4d224eb8),url(assets/vice.png) right bottom/cover;border:1px solid #ffffff30;border-radius:17px;padding:clamp(18px,2vw,38px)}
+#tk header,#tk .tkRows button,#tk aside button{display:flex;align-items:center;justify-content:space-between;gap:14px}
+#tk header{margin-bottom:16px}
+#tk header span,#tk footer{font-size:13px;color:#ffdaee}
+#tk h2,#tkEdit h2{font:700 24px var(--font-head);text-transform:uppercase;letter-spacing:1.5px;margin:0}
+.tkGrid{display:grid;grid-template-columns:minmax(195px,25%) minmax(0,1fr);gap:3vw;height:clamp(420px,calc(100vh - 345px),800px)}
+#tk aside,.tkRows{overflow:auto;scrollbar-color:#ffffff66 transparent;padding-right:12px}
+#tk article{display:flex;min-height:0;flex-direction:column}
+#tk article header{margin:0 0 10px}
+#tk article input{max-width:46%}
+#tk aside button,#tk .tkRows button{border:0;border-bottom:1px solid #ffffff26;background:transparent;color:white;width:100%;padding:12px 14px;text-align:left;font:16px var(--font-body);cursor:pointer}
+#tk aside button:after{content:'';border-radius:50%;width:12px;height:12px;border:2px solid #fff5;box-shadow:0 0 0 2px #23162d66}
+#tk aside button[aria-pressed=true],#tk .tkRows button:is(:hover,:focus-visible){background:linear-gradient(95deg,white,#fff9);color:#27142b}
+#tk aside button[aria-pressed=true]:after{background:#fa6198}
+#tk aside button:hover{background-color:#ffffff1a}
+.tkRows span{min-width:0;overflow-wrap:anywhere}
+.tkRows small{display:block;font-size:11px;opacity:.76;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:4px}
+#tk kbd{background:#fff;color:#24192c;font:700 13px var(--font-body);border-radius:5px;box-shadow:0 2px #281b36;padding:4px 10px;max-width:55%;overflow-wrap:anywhere}
+.tkBoard{margin:0 auto 12px;padding:9px;background:#29163780;border:1px solid #fff2;border-radius:12px}
+.tkBoard div{display:flex;justify-content:center;gap:5px;padding:3px}
+#tk .tkBoard kbd{min-width:27px;text-align:center;background:#ffffff19;color:#fff9;padding:3px 6px;font-size:12px}
+#tk .tkBoard .used{background:white;color:#351937}
+#tk .tkBoard .lit{background:#ff639e;color:#210f25}
+#tk footer{padding-top:16px}
+#tkEdit{width:min(510px,94vw);margin:auto;background:#39223f}
+#tkEdit::backdrop{background:#0d0718bb;backdrop-filter:blur(5px)}
+#tkEdit label,#tkEdit input,#tkEdit textarea{display:block;width:100%;margin:14px 0}
+#tkEdit textarea{color:white;background:#170d21;padding:12px}
+#tkEdit p{color:#ffb1cd}
+@media(max-height:730px),(max-width:850px){.tkBoard{display:none}.tkGrid{height:410px}}
+#essentials .essLine{display:flex;align-items:center;gap:12px;flex-wrap:wrap;justify-content:space-between}
+#essentials h2{margin:0;border:0;padding:0}
+#essentials .essItems{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px;margin:14px 0}
+#essentials .essItems>div{background:#080b204f;padding:12px 14px;border-radius:10px;border:1px solid #ffffff15}
+#essentials small{display:block;color:#61e5c4;margin-top:5px}
+#essentials .essNew{color:#ffc079}
+#essentials output{display:block;margin-top:9px}
+#essentials output~div{margin-top:10px;padding:10px;background:#ff678015;border-radius:8px}
+#essentials label{display:flex;gap:8px;align-items:center}
+#essentials input{accent-color:var(--accent)}
+.topbar-actions button[hidden]{display:none}
+.update-row{flex-wrap:wrap}
+.update-row .v{margin-left:auto}
+.update-row .js-update-build{flex-shrink:0}
+#newModCount{margin-left:6px;background:#ff628a;color:#170b21;border-radius:20px;padding:2px 7px;font-size:12px}
+#modNews{margin:10px 0 15px}
+#modNews[hidden],#newModCount[hidden]{display:none}
+#ramPanel{display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding:14px 18px}
+#ramPanel strong{font:600 16px var(--font-head);letter-spacing:1px}
+#ramMeter{display:block;width:155px;height:10px;margin-top:4px}
+#ramMeter::-webkit-meter-optimum-value{background:linear-gradient(90deg,#36dcca,#729bff)}
+.ramInfo{flex:1 1 230px;font-size:13px}
+.ramInfo output{display:block;margin-top:4px}
+#ramAuto[aria-pressed=true]{color:#53f4d4;border-color:#53f4d4;background:#35edbd13}

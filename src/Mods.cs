@@ -15,6 +15,113 @@ namespace HaruLauncher
 
         // ------------------------------------------------------------------ catalog
 
+        private static readonly object FranceLock=new object();
+        private const string FranceApi="https://gta6-mods.fr/en/wp-json/wp/v2/";
+        private static string FranceUrl(object value,bool image){
+            Uri url;
+            if(!Uri.TryCreate(Json.Str(value,""),UriKind.Absolute,out url)||url.Scheme!="https"||
+               !(url.Host=="gta6-mods.fr"||(image&&url.Host=="img.gta6-mods.fr")))return "";
+            return url.AbsoluteUri;
+        }
+        public static Dictionary<string,object> France(bool force){
+            lock(FranceLock){
+                string file=Path.Combine(Paths.Cache,"mods-fr.json");
+                var cached=File.Exists(file)?Json.List(Json.Parse(File.ReadAllText(file))):new List<Dictionary<string,object>>();
+                if(!force&&cached.Count>0&&DateTime.UtcNow-File.GetLastWriteTimeUtc(file)<TimeSpan.FromMinutes(30))
+                    return new Dictionary<string,object>{{"catalog",cached}};
+                try{
+                    var result=new List<Dictionary<string,object>>();
+                    var categories=new Dictionary<string,string>{{"graphiques","graphics"},{"vehicules","vehicles"},{"joueur","player"},{"outils","tools"},{"peintures","paintjobs"},{"armes","weapons"},{"divers","other"}};
+                    for(int page=1;page<=20;page++){
+                        string raw=Net.Get(FranceApi+"mods?per_page=100&_fields=id,date_gmt,modified_gmt,link,title,featured_media,author,class_list&page="+page,15000);
+                        var rows=Json.List(Json.Parse(raw));
+                        if(rows.Count==0){if(page==1||String.IsNullOrEmpty(raw))throw new IOException("GTA6-Mods.fr unavailable");break;}
+                        var ids=new List<string>();
+                        foreach(var row in rows){
+                            int media=Json.Int(Json.Opt(row,"featured_media"),0);
+                            if(media>0)ids.Add(media.ToString());
+                        }
+                        var images=new Dictionary<int,string>();
+                        if(ids.Count>0){
+                            string mediaJson=Net.Get(FranceApi+"media?per_page=100&include="+String.Join(",",ids.ToArray())+"&_fields=id,source_url",15000);
+                            foreach(var img in Json.List(Json.Parse(mediaJson)))images[Json.Int(Json.Opt(img,"id"),0)]=FranceUrl(Json.Opt(img,"source_url"),true);
+                        }
+                        foreach(var row in rows){
+                            string link=FranceUrl(Json.Opt(row,"link"),false);
+                            string title=System.Net.WebUtility.HtmlDecode(Json.Str(Json.PathGetRaw(row,"title.rendered"),"")).Trim();
+                            string category="other";bool skip=false;
+                            foreach(object item in Json.Arr(Json.Opt(row,"class_list"))){
+                                string c=Json.Str(item,"");
+                                if(c.Contains("launcher")||c.Contains("lanceur"))skip=true;
+                                if(c.StartsWith("mod_category-"))category=c.Substring(13);
+                            }
+                            if(skip||title==""||link==""||Regex.IsMatch(title+" "+link,"launcher|lanceur",RegexOptions.IgnoreCase))continue;
+                            if(categories.ContainsKey(category))category=categories[category];
+                            string image;
+                            images.TryGetValue(Json.Int(Json.Opt(row,"featured_media"),0),out image);
+                            string id="fr-"+Json.Int(Json.Opt(row,"id"),0);
+                            if(String.IsNullOrEmpty(image)){
+                                var old=cached.Find(m=>Json.Str(Json.Opt(m,"id"),"")==id);
+                                if(old!=null)image=FranceUrl(Json.Opt(old,"banner"),true);
+                            }
+                            result.Add(new Dictionary<string,object>{
+                                {"id",id},{"name",title},{"category",category},{"siteUrl",link},{"banner",image},{"icon",image},
+                                {"hasImage",!String.IsNullOrEmpty(image)},{"listedAt",Json.Str(Json.Opt(row,"date_gmt"),"")+"Z"},
+                                {"modifiedAt",Json.Str(Json.Opt(row,"modified_gmt"),"")+"Z"}
+                            });
+                        }
+                        if(rows.Count<100)break;
+                    }
+                    if(result.Count==0)throw new IOException("Empty catalog");
+                    Paths.Ensure(Paths.Cache);
+                    File.WriteAllText(file,Json.Serialize(result));
+                    return new Dictionary<string,object>{{"catalog",result}};
+                }catch(Exception e){
+                    Log.Write("mods.fr",e.Message);
+                    return new Dictionary<string,object>{{"catalog",cached},{"offline",true}};
+                }
+            }
+        }
+
+        private static readonly object SeenLock=new object();
+        internal static Dictionary<string,object> Seen(Dictionary<string,object> body){
+            lock(SeenLock){
+                string file=Path.Combine(Paths.Ensure(Paths.State),"mods-seen.json");
+                var seen=new HashSet<string>(StringComparer.Ordinal);
+                bool exists=File.Exists(file);
+                if(exists){
+                    foreach(object id in Json.Arr(Json.Parse(File.ReadAllText(file))))seen.Add(Json.Str(id,""));
+                }
+                int count=seen.Count;
+                if(!exists){
+                    foreach(string source in new[]{"pw","fr"}){
+                        string cache=Path.Combine(Paths.Cache,source=="pw"?"mods-snapshot.json":"mods-fr.json");
+                        if(!File.Exists(cache))continue;
+                        foreach(var item in Json.List(Json.Parse(File.ReadAllText(cache)))){
+                            string id=Json.Str(Json.Opt(item,"id"),"");
+                            if(id!=""&&!IsLauncher(Json.Opt(item,"category")))seen.Add(source+":"+id);
+                        }
+                    }
+                }
+                if(body!=null)foreach(object item in Json.Arr(Json.Opt(body,"ids"))){
+                    string id=Json.Str(item,"");
+                    if(id.Length<=256&&(id.StartsWith("pw:")||id.StartsWith("fr:")))seen.Add(id);
+                }
+                if(count!=seen.Count){
+                    string tmp=file+".tmp";
+                    File.WriteAllText(tmp,Json.Serialize(new List<string>(seen)));
+                    if(exists)File.Replace(tmp,file,null);else File.Move(tmp,file);
+                }
+                return new Dictionary<string,object>{{"ids",new List<string>(seen)}};
+            }
+        }
+
+        internal static volatile bool Offline;
+        private static bool IsLauncher(object category){
+            string value=Json.Str(category,"").Trim().ToLowerInvariant();
+            return value=="launcher"||value=="launchers";
+        }
+
         public static List<Dictionary<string, object>> Catalog(bool force)
         {
             lock (Sync)
@@ -36,9 +143,10 @@ namespace HaruLauncher
                 }
 
                 string raw = Net.Get(HaruLauncher.Catalog.PortWatchModsUrl, 25000);
-                if (mods.Count == 0 && !string.IsNullOrEmpty(raw))
+                object parsed = null;
+                if (!string.IsNullOrEmpty(raw)) try { parsed=Json.Parse(raw); } catch(Exception e){Log.Write("mods.metadata",e.Message);}
+                if (mods.Count == 0 && parsed!=null)
                 {
-                    object parsed = Json.Parse(raw);
                     foreach (Dictionary<string, object> mod in Json.List(Json.PathGetRaw(parsed, "mods")))
                     {
                         Dictionary<string, object> entry = new Dictionary<string, object>();
@@ -51,7 +159,7 @@ namespace HaruLauncher
                         entry["today"] = Json.Int(Json.Opt(mod, "today"), 0);
                         entry["stale"] = Json.Bool(Json.Opt(mod, "stale"), false);
                         entry["works"] = Json.List(Json.Opt(mod, "works"));
-                        entry["also"] = Json.List(Json.Opt(mod, "also"));
+                        entry["also"] = Json.Arr(Json.Opt(mod, "also"));
 
                         Dictionary<string, object> gh = Json.Obj(Json.Opt(mod, "gh"));
                         entry["description"] = Json.Str(Json.Opt(gh, "description"), "");
@@ -74,7 +182,29 @@ namespace HaruLauncher
                     }
                 }
 
-                if (mods.Count == 0) mods = LoadOfflineCatalog();
+                Offline=mods.Count==0;
+                if (Offline) mods = LoadOfflineCatalog();
+                mods.RemoveAll(delegate(Dictionary<string,object> m){
+                    if(IsLauncher(Json.Opt(m,"category")))return true;
+                    foreach(object c in Json.Arr(Json.Opt(m,"also")))if(IsLauncher(c))return true;
+                    return false;
+                });
+                var index=new Dictionary<string,Dictionary<string,object>>();
+                foreach(string group in new[]{"mods","waiting"})
+                    foreach(var row in Json.List(Json.PathGetRaw(parsed,group)))
+                        index[Json.Str(Json.Opt(row,"id"),"")]=row;
+                foreach(var m in mods){
+                    Dictionary<string,object> meta;
+                    if(!index.TryGetValue(Json.Str(Json.Opt(m,"id"),""),out meta))continue;
+                    var gh=Json.Obj(Json.Opt(meta,"gh"));
+                    if(Json.Opt(m,"listedAt")==null)m["listedAt"]=Json.Opt(meta,"listedAt");
+                    m["stars"]=Json.Int(Json.Opt(gh,"stars"),0);
+                    m["pushedAt"]=Json.Str(Json.Opt(gh,"pushedAt"),"");
+                    m["trending"]=Json.Int(Json.Opt(meta,"trending"),0);
+                    m["stale"]=Json.Bool(Json.Opt(meta,"stale"),false);
+                    m["hasRelease"]=Json.Opt(gh,"release")!=null;
+                    m["hasImage"]=Json.Str(Json.Opt(gh,"image"),"").Length>0;
+                }
                 mods.Sort(delegate (Dictionary<string, object> a, Dictionary<string, object> b)
                 {
                     int t = Json.Int(Json.Opt(b, "trending"), 0).CompareTo(Json.Int(Json.Opt(a, "trending"), 0));
@@ -119,8 +249,9 @@ namespace HaruLauncher
             entry["icon"] = Json.Str(Json.Opt(mod, "iconUrl"), "");
             entry["banner"] = Json.Str(Json.Opt(mod, "bannerUrl"), "");
             entry["avatar"] = Json.Str(Json.Opt(mod, "iconUrl"), "");
-            entry["createdAt"] = Json.Int(Json.Opt(mod, "createdAt"), 0);
-            entry["updatedAt"] = Json.Int(Json.Opt(mod, "updatedAt"), 0);
+            entry["createdAt"] = Json.Opt(mod,"createdAt");
+            entry["listedAt"] = Json.Opt(mod,"listedAt");
+            entry["updatedAt"] = Json.Opt(mod,"updatedAt");
 
             List<Dictionary<string, object>> gallery = new List<Dictionary<string, object>>();
             foreach (Dictionary<string, object> image in Json.List(Json.Opt(mod, "gallery")))
@@ -159,7 +290,7 @@ namespace HaruLauncher
                 });
             }
             entry["works"] = works;
-            entry["also"] = Json.List(Json.Opt(mod, "also"));
+            entry["also"] = Json.Arr(Json.Opt(mod, "also"));
 
             List<Dictionary<string, object>> releases = new List<Dictionary<string, object>>();
             foreach (Dictionary<string, object> release in Json.List(Json.Opt(mod, "releases")))
@@ -238,6 +369,7 @@ namespace HaruLauncher
                 return result;
             }
 
+            var previousInstall=InstalledState(id);
             Dictionary<string, object> release = LatestRelease(repo);
             string assetUrl = "";
             string assetName = "";
@@ -251,6 +383,7 @@ namespace HaruLauncher
                 foreach (Dictionary<string, object> asset in assets)
                 {
                     string name = Json.Str(Json.Opt(asset, "name"), "").ToLowerInvariant();
+                    if (name.Contains("source")||name.Contains("linux")||name.Contains("-sdk"))continue;
                     if (name.EndsWith(".zip")) { best = asset; break; }
                     if (best == null && name.EndsWith(".7z")) best = asset;
                 }
@@ -263,6 +396,7 @@ namespace HaruLauncher
 
             if (assetUrl.Length == 0)
             {
+                if(previousInstall!=null&&previousInstall.Count>0){result["error"]="No compatible update package / Sem pacote compatível.";return result;}
                 assetUrl = "https://github.com/" + repo + "/archive/refs/heads/main.zip";
                 assetName = repo.Replace('/', '-') + "-source.zip";
                 version = version.Length > 0 ? version : "main";
@@ -311,7 +445,7 @@ namespace HaruLauncher
                     record["category"] = Json.Str(Json.Opt(source, "category"), "other");
                     record["path"] = modDir;
                     record["installedAt"] = DateTime.Now.ToString("o", CultureInfo.InvariantCulture);
-                    record["enabled"] = true;
+                    record["enabled"] = previousInstall==null||Json.Bool(Json.Opt(previousInstall,"enabled"),true);
                     record["targetBuild"] = targetBuild ?? "";
 
                     bool replaced = false;
@@ -390,6 +524,8 @@ namespace HaruLauncher
                     AddClancyPlugins(desired, Json.Str(Json.Opt(mod, "payload"), ""));
                 }
 
+            if (File.Exists(Path.Combine(buildDir,"bin","haru-essentials.json")) && File.Exists(Path.Combine(buildDir,"bin","dxgi.dll")))
+                desired.Remove("button-icons-dxgi.dll");
             foreach (string name in desired.Keys)
                 if (File.Exists(Path.Combine(destination, name)) && !previous.Contains(name))
                     throw new IOException("Já existe um mod manual com o nome " + name + ". Desative o mod duplicado no Haru.");

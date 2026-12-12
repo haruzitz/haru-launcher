@@ -42,7 +42,7 @@ namespace HaruLauncher
             Controls.Add(_loading);
             _loading.BringToFront();
 
-            Shown += delegate { InitializeWebView(port); AppUpdate.Watch(this); };
+            Shown += delegate { InitializeWebView(port); AppUpdate.Watch(this); Optimizer.StartMonitor(); };
 
             // Se o WebView2 nao responder a tempo, a interface abre no navegador padrao.
             Timer watchdog = new Timer();

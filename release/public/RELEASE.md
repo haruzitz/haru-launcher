@@ -1,13 +1,19 @@
-## 1.0.2
+## Haru Launcher 1.0.3
 
-Compatible builds sync save slots, storage and settings on launch and exit. Replaced data is backed up locally. Build checks now run silently. Pipeline precompilation shows a progress bar and queue counts without a time estimate. Optional Discord Rich Presence requires a Discord application ID and is off by default.
+**English**
 
-Builds compatíveis sincronizam saves, armazenamento e configurações na abertura e no encerramento. Os dados substituídos ficam em backup. A verificação de builds agora é silenciosa. A pré-compilação mostra a barra de progresso e a contagem da fila sem estimar o tempo restante. O Discord Rich Presence é opcional, requer um Application ID e vem desativado.
+- Home now shows available RAM, game memory and peak usage. Manual cleanup targets eligible minimized apps. Optional automatic cleanup runs only during play under sustained pressure. It leaves game memory and pipeline files alone.
+- Enable Apple bite clicks under Preferences for nine different sounds.
+- Browse PortWatch and GTA6-Mods.fr with source filters and persistent unread badges. Update compatible builds directly from their cards.
+- Review default mods on Home before starting. On compatible installations the launcher downloads TrueKeys, ScriptHook VI, Native Settings and Controller Icons from their publishers. Use story mode offline. Disable automatic installation before playing if you prefer to manage mods yourself.
+- Edit shared TrueKeys bindings and supported Native Settings options. Back up your data before changing builds.
 
-[English guide and guia em português](https://github.com/haruzitz/haru-launcher#readme)
+**Português**
 
-Download **HaruLauncherSetup.exe**, choose your installation folder and confirm the game location on first launch. The installer includes the launcher only.
+- A tela inicial mostra a RAM disponível, o uso pelo jogo e o pico da sessão. A limpeza manual atua em aplicativos minimizados compatíveis. A automática é opcional e só atua durante a partida sob pressão persistente de memória. Ambas preservam a memória do jogo e os arquivos de pipelines.
+- Ative Mordidas de maçã nas Preferências para alternar entre nove sons.
+- Explore PortWatch e GTA6-Mods.fr com filtros por fonte e avisos persistentes de novidades. Atualize builds compatíveis diretamente pelo cartão.
+- Confira os mods padrão antes de jogar. Em instalações compatíveis o Haru baixa TrueKeys, ScriptHook VI, Native Settings e Controller Icons das respectivas fontes. Use o modo história offline. Se preferir gerenciar mods manualmente, desative a instalação automática antes de jogar.
+- Edite as teclas compartilhadas do TrueKeys e os ajustes compatíveis do Native Settings. Faça um backup antes de trocar de build.
 
-Baixe **HaruLauncherSetup.exe**, escolha a pasta de instalação e confirme o local do jogo na primeira abertura. O instalador inclui apenas o launcher.
-
-Windows x64 • English / Português • SHA256SUMS
+Audio / Áudio · Apple bite samples adapted from “Biting on Apples Various” by xpmonster.

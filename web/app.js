@@ -141,13 +141,22 @@ document.querySelectorAll('[data-clancy-profile]').forEach(panel => {
     frame_rate: ['30', '40', '60'], upscaler: ['taa', 'fsr', 'dlss'],
     upscaler_mode: ['native', 'quality', 'balanced', 'performance'], frame_generation: ['off', 'on']
   };
+  const dirty = new Set();
+  let busy=false, previous='';
+  editor.addEventListener('input',e=>dirty.add(e.target.name));
+  setInterval(()=>{ if(panel.open && panel.offsetWidth && !document.hidden) accessProfile(false); },2000);
   async function accessProfile(write) {
+    if(busy || (!write && (dirty.size || editor.contains(document.activeElement)))) return;
+    busy=true;
     const body = { kind: panel.dataset.clancyProfile };
-    if (write) body.values = Object.fromEntries([...editor.querySelectorAll('[name]')].map(input => [input.name, input.value]));
-    save.disabled = true;
+    if (write) body.values = Object.fromEntries([...editor.querySelectorAll('[name]')].filter(input=>dirty.has(input.name)).map(input => [input.name, input.value]));
+    if(write) editor.inert=true;
     try {
       const data = await api('/api/builds/clancy-profile', { method: 'POST', body });
       if (!data.ok) { toast(data.error, 'warn'); return; }
+      if(!write && (dirty.size || editor.contains(document.activeElement) || previous===JSON.stringify(data.values))) return;
+      dirty.clear();
+      previous=JSON.stringify(data.values);
       editor.innerHTML = Object.entries(data.values).map(([key, value]) => {
         const options = choices[key];
         const field = options
@@ -160,7 +169,7 @@ document.querySelectorAll('[data-clancy-profile]').forEach(panel => {
     } catch {
       toast('Não foi possível acessar o perfil do Clancy.', 'err');
       save.disabled = !editor.children.length;
-    }
+    } finally { busy=false; editor.inert=false; }
   }
   panel.addEventListener('toggle', () => {
     if (panel.open) accessProfile(false);
@@ -180,7 +189,7 @@ document.querySelectorAll('[data-clancy-profile]').forEach(panel => {
     importProfile('clancy-' + kind, async values => {
       const result = await api('/api/builds/clancy-profile', { method: 'POST', body: { kind, values } });
       if (!result.ok) { toast(result.error, 'err'); return; }
-      await accessProfile(false);
+      dirty.clear(); previous=""; await accessProfile(false);
       toast('Perfil importado.', 'ok');
     });
   };
@@ -203,15 +212,13 @@ tabStrip.addEventListener('click', (e) => {
 });
 
 function loadView(view) {
+  if (view === 'home') refreshReadiness();
   if (view === 'builds') loadBenchmark();
   if (view === 'builds' && (!state.builds.length || Date.now() - state.buildsLoadedAt > 5 * 60 * 1000)) loadBuilds();
-  if (view === 'mods' && !state.mods.length) loadMods();
-  if (view === 'localmods') loadLocalMods();
-  if (view === 'migration') loadMigration();
-  if (view === 'saves' && !state.saves.length) loadSaves();
-  if (view === 'controls' && !state.binds.length) loadBinds();
-  if (view === 'graphics' && !state.presets.length) loadGraphics();
-  if (view === 'optimize') loadOptimizer();
+  if (view === 'mods') { if(state.mods.length)renderMods(); else checkModNews(); }
+  if (view === 'mods') loadLocalMods();
+  if (view === 'saves') loadSaves();
+  if (view === 'game') refreshProfiles();
   if (view === 'downloads') loadDownloads();
 }
 
@@ -221,37 +228,18 @@ async function loadHome() {
   try {
     state.hardware = await api('/api/hardware');
     renderHardwareSummary();
-    renderTopStats();
   } catch (e) { console.error(e); }
-  try {
-    const opt = await api('/api/optimizer');
-    state.optimizer = opt;
-    renderHomeTips(opt.tips || []);
-  } catch (e) {}
   try {
     const status = await api('/api/status');
     state.installedBuilds = status.builds || [];
     state.multiplayer = status.multiplayer || [];
     state.updates = status.updates || state.updates || [];
     renderHeroCards(status);
-    renderHomeBuilds(state.installedBuilds);
+    if (!document.querySelector('#homeBuilds details[open]')) renderHomeBuilds(state.installedBuilds);
     renderHeroNote();
     renderUpdates();
     loadUpdates();
   } catch (e) {}
-}
-
-function renderTopStats() {
-  const box = document.getElementById('topStats');
-  if (!state.hardware) return;
-  const gpu = state.hardware.gpu || {};
-  const ram = state.hardware.ram || {};
-  const cpu = state.hardware.cpu || {};
-  box.innerHTML = `
-    <div class="top-stat"><b>${esc(gpu.name || 'GPU')}</b><span>${Math.round((gpu.vramMb || 0) / 1024)} GB VRAM</span></div>
-    <div class="top-stat"><b>${esc((cpu.name || 'CPU').slice(0, 26))}</b><span>${cpu.threads || 0} threads</span></div>
-    <div class="top-stat"><b>${Math.round((ram.totalMb || 0) / 1024)} GB</b><span>${ram.loadPercent || 0}% em uso</span></div>
-    <div class="top-stat"><b>${esc(state.hardware.tier || '')}</b><span>nivel detectado</span>`;
 }
 
 function renderHardwareSummary() {
@@ -305,7 +293,7 @@ function renderHomeBuilds(builds) {
     else if (up.state === 'ok') updateBadge = `<span class="badge ok">atualizado${up.latest ? ' (' + esc(up.latest) + ')' : ''}</span>`;
     else if (up.state === 'no-repo') updateBadge = '<span class="badge dim">sem repositorio</span>';
 
-    const canUpdate = !!up.updateAvailable && (up.assets || []).length > 0;
+
     const repoRow = up.state === 'no-repo' ? `
       <div class="repo-row">
         <input class="text-input js-repo-input" data-id="${esc(b.id)}" placeholder="https://github.com/dono/repo" />
@@ -313,11 +301,10 @@ function renderHomeBuilds(builds) {
       </div>` : '';
 
     return `
-    <div class="card build-card ${selected ? 'best' : ''}" data-id="${esc(b.id)}" style="cursor:pointer">
+    <div class="card build-card ${selected ? 'chosen' : ''}" data-id="${esc(b.id)}" style="cursor:pointer">
       <div class="card-head">
         <div>
           <div class="card-title">${esc(b.name)}</div>
-          <div class="card-author">${esc(b.exe ? b.exe.split(/[\\/]/).slice(-2).join('/') : 'sem executavel')}</div>
         </div>
         ${selected ? '<span class="badge pink">selecionada</span>' : ''}
       </div>
@@ -328,32 +315,22 @@ function renderHomeBuilds(builds) {
         <span class="badge">${bytes(b.size)}</span>
         ${updateBadge}
       </div>
-      ${up.message ? `<div class="local-path">${esc(up.message)}</div>` : ''}
-      ${b.origin ? `<div class="local-path">${esc(b.origin)}</div>` : ''}
-      ${b.root ? `<div class="local-path">pasta: ${esc(b.root)}</div>` : ''}
+      <details class="manage-build"><summary>Gerenciar build</summary>
       ${repoRow}
       <div class="card-actions">
-        <button class="primary-btn small js-play-selected" data-id="${esc(b.id)}" ${b.exeExists ? '' : 'disabled title="Build sem executavel proprio"'}>Jogar com esta</button>
-        ${canUpdate ? `<button class="primary-btn small js-update-build" data-id="${esc(b.id)}">Atualizar</button>` : ''}
+        ${buildUpdateButton(up)}
         <button class="ghost-btn small js-open-build-folder" data-path="${esc(b.path)}">Abrir pasta</button>
         <button class="ghost-btn small danger js-uninstall-build" data-id="${esc(b.id)}" data-name="${esc(b.name)}" data-path="${esc(b.root || b.path)}" data-size="${b.size || 0}">Desinstalar</button>
-      </div>
+      </div></details>
     </div>`;
   }).join('');
 
   box.querySelectorAll('.build-card').forEach(card => {
     card.onclick = (e) => {
-      if (e.target.closest('button') || e.target.closest('input')) return;
+      if (e.target.closest('button,input,details') || !state.installedBuilds.find(b=>b.id===card.dataset.id)?.exeExists) return;
       state.selectedBuild = card.getAttribute('data-id');
       renderHomeBuilds(state.installedBuilds);
       renderHeroNote();
-    };
-  });
-  box.querySelectorAll('.js-play-selected').forEach(btn => {
-    btn.onclick = (e) => {
-      e.stopPropagation();
-      state.selectedBuild = btn.getAttribute('data-id');
-      launchBuild(state.selectedBuild, false);
     };
   });
   box.querySelectorAll('.js-open-build-folder').forEach(btn => {
@@ -362,19 +339,7 @@ function renderHomeBuilds(builds) {
       await api('/api/open-path', { method: 'POST', body: { path: btn.getAttribute('data-path') } });
     };
   });
-  box.querySelectorAll('.js-update-build').forEach(btn => {
-    btn.onclick = async (e) => {
-      e.stopPropagation();
-      const id = btn.getAttribute('data-id');
-      const up = updateStatusFor(id);
-      const assets = up.assets || [];
-      const zip = assets.find(a => /\.zip$/i.test(a.name)) || assets[0];
-      const res = await api('/api/updates/apply', { method: 'POST', body: { id: id, asset: zip ? zip.name : '' } });
-      if (!res.ok) toast(res.error || 'Nao foi possivel atualizar.', 'err');
-      else toast(res.message || 'Atualizacao iniciada.', 'ok');
-      pollUpdates();
-    };
-  });
+
   box.querySelectorAll('.js-link-repo').forEach(btn => {
     btn.onclick = async (e) => {
       e.stopPropagation();
@@ -413,6 +378,38 @@ function renderHomeBuilds(builds) {
 
 /* --------------------------- atualizacoes --------------------------- */
 
+const applyingBuilds=new Set();
+function buildUpdateButton(u) {
+  const pt=document.documentElement.lang.startsWith('pt');
+  const busy=applyingBuilds.has(u.id)||['downloading','installing'].includes(u.updateState);
+  if(!busy&&!u.updateAvailable)return '';
+  if(!busy&&!u.mainAsset&&!u.assets?.some(a=>/\.zip$/i.test(a.name)))return '';
+  const label=busy?(pt?'Atualizando…':'Updating…'):(pt?'Atualizar':'Update');
+  return `<button type="button" class="primary-btn small js-update-build" data-id="${esc(u.id)}" ${busy?'disabled':''}>${label} ${esc(u.latest||'')}</button>`;
+}
+document.addEventListener('click',async e=>{
+  const btn=e.target.closest('.js-update-build');
+  if(!btn)return;
+  const id=btn.dataset.id;
+  if(applyingBuilds.has(id))return;
+  applyingBuilds.add(id);
+  const lock=()=>document.querySelectorAll('.js-update-build').forEach(b=>{if(b.dataset.id===id)b.disabled=true});
+  lock();
+  try{
+    const asset=updateStatusFor(id).mainAsset||'';
+    const res=await api('/api/updates/apply',{method:'POST',body:{id,asset}});
+    if(!res.ok)throw Error(res.error||'Update failed');
+    toast(res.message||'OK','ok');
+    pollUpdates();
+  }catch(err){toast(err.message,'err')}
+  finally{
+    applyingBuilds.delete(id);
+    await loadUpdates();
+    renderHomeBuilds(state.installedBuilds);
+    window.dispatchEvent(new Event('haru-ready'));
+  }
+});
+
 async function loadUpdates() {
   try {
     const data = await api('/api/updates');
@@ -440,6 +437,10 @@ function pollUpdates() {
 }
 
 function renderUpdates() {
+  document.querySelectorAll('#buildGrid [data-update-slot]').forEach(slot=>{
+    const html=buildUpdateButton(updateStatusFor(slot.dataset.updateSlot));
+    if(slot.dataset.html!==html){slot.dataset.html=html;slot.innerHTML=html||'<button class="ghost-btn small" disabled>Instalado</button>'}
+  });
   const box = document.getElementById('updateList');
   if (!box) return;
   const list = state.updates || [];
@@ -461,11 +462,13 @@ function renderUpdates() {
     <div class="spec-row update-row">
       <span class="k">${esc(u.name || u.id)} ${badge}</span>
       <span class="v">${esc(u.message || '')}</span>
+      ${buildUpdateButton(u)}
     </div>`;
   }).join('');
 }
 
 function renderHeroNote() {
+  updatePlayButtons();
   const selected = currentPlayableBuild();
   warmButtons.forEach(button => button.disabled = warmBusy || warmRunning || !selected);
   if (!warmRunning && selected !== cacheBuild) {
@@ -478,42 +481,37 @@ function renderHeroNote() {
     note.textContent = 'Nenhuma build instalada. Vá em Builds para instalar a recomendada.';
     return;
   }
-  note.textContent = 'Jogando com: ' + build.name + (build.exeExists ? '' : ' (executavel ausente)');
+  note.textContent = 'Build selecionada · ' + build.name + (build.exeExists ? '' : ' (executavel ausente)');
 }
 
 function renderHeroCards(status) {
-  const box = document.getElementById('heroCards');
-  const ram = (status && status.ram) || {};
-  const pipe = (status && status.pipelines) || {};
-  const best = state.recommendation || {};
-  const installed = (status && status.builds) || [];
-  box.innerHTML = `
-    <div class="hero-card"><span>Build recomendada</span><b class="hero-card-value">${esc(best.recommendedName || '—')}</b><span>${best.recommendedScore ? 'compatibilidade ' + best.recommendedScore : 'carregando'}</span></div>
-    <div class="hero-card"><span>Builds instaladas</span><b class="hero-card-value">${installed.length}</b><span>pasta builds</span></div>
-    <div class="hero-card"><span>Memória livre</span><b class="hero-card-value">${Math.round((ram.availableMb || 0) / 1024)} GB</b><span>de ${Math.round((ram.totalMb || 0) / 1024)} GB</span></div>
-    <div class="hero-card"><span>Cache geral</span><b class="hero-card-value">${bytes(pipe.totalSize || 0)}</b><span>${pipe.totalFiles || 0} arquivos</span></div>`;
-
+  const installed = status.builds || [];
+  refreshProfiles();
   const note = document.getElementById('heroNote');
   if (installed.length === 0) {
     note.textContent = 'Vá até Builds para instalar sua primeira build.';
   } else {
     const playable = installed.find(b => b.exeExists);
-    if (!state.selectedBuild || !installed.some(b => b.id === state.selectedBuild)) {
+    if (!state.selectedBuild || !installed.some(b => b.id === state.selectedBuild && b.exeExists)) {
       state.selectedBuild = playable ? playable.id : installed[0].id;
     }
   }
   updatePlayButtons();
 }
 
-function renderHomeTips(tips) {
-  const box = document.getElementById('homeTips');
-  if (!tips.length) { box.innerHTML = '<div class="empty-state">Sem dicas no momento.</div>'; return; }
-  box.innerHTML = tips.slice(0, 4).map(t => `
-    <div class="tip sev-${esc(t.severity)}"><div><b>${esc(t.title)}</b><p>${esc(t.body)}</p></div></div>`).join('');
+function refreshProfiles() {
+  const present = state.installedBuilds.some(b=>b.id==='clancy' && b.exeExists);
+  document.getElementById('profileHint').hidden = present;
+  document.querySelectorAll('[data-clancy-profile]').forEach(panel=>panel.hidden=!present);
 }
 
 function updatePlayButtons() {
   const online = document.getElementById('btnPlayOnline');
+  const ready = state.installedBuilds.some(b=>b.id===state.selectedBuild && b.exeExists);
+  online.hidden = !ready || !state.multiplayer?.length || state.offlineBuild===state.selectedBuild;
+  document.getElementById('btnPlay').hidden = !ready;
+  document.getElementById('btnWarmupHome').hidden = !ready || !state.installedBuilds.some(b=>b.id===state.selectedBuild && b.saveTransfer);
+  document.getElementById('btnOpenBuilds').hidden = ready;
   if (state.multiplayer && state.multiplayer.length) {
     online.disabled = warmRunning;
     online.textContent = 'Jogar online (' + state.multiplayer.length + ' mod)';
@@ -646,7 +644,7 @@ function renderBuilds() {
       </div>
       <div class="card-actions">
         ${isInstalled
-          ? '<button class="ghost-btn small" disabled>Instalado</button>'
+          ? `<span data-update-slot="${esc(build.id)}">${buildUpdateButton(updateStatusFor(build.id))||'<button class="ghost-btn small" disabled>Instalado</button>'}</span>`
           : (canInstallAndPlay(build) ? '<button class="primary-btn small js-install">Instalar e jogar</button>' : build.source === 'portwatch'
             ? '<button class="primary-btn small js-release">Baixar release</button>'
             : '<button class="primary-btn small js-install">Instalar</button>')}
@@ -767,7 +765,7 @@ async function loadBenchmark() {
             method: 'POST', body: action === 'start' ? { id: 'clancy' } : { discard: action === 'discard' }
           });
           if (!result.ok) toast(result.error, 'warn');
-          else if (action === 'start') document.getElementById('gameConsole').open = true;
+
         } catch {
           toast('Não foi possível concluir a operação do benchmark.', 'err');
         } finally {
@@ -809,13 +807,21 @@ async function installBuild(build) {
 }
 
 async function launchBuild(buildId, online) {
+  if (warmRunning || warmBusy) return;
   if (!buildId) { toast('Selecione um build instalado primeiro.', 'warn'); return; }
-  const res = await api('/api/launch', { method: 'POST', body: { buildId: buildId, online: !!online } });
+  if(launchBuild.pending)return;
+  launchBuild.pending=true;
+  const play=document.getElementById('btnPlay'), previous=play.innerHTML;
+  play.disabled=true;
+  play.textContent=document.documentElement.lang.startsWith('pt')?'Preparando…':'Preparing…';
+  let res;
+  try { res=await api('/api/launch', { method: 'POST', body: { buildId, online: !!online } }); }
+  catch(e){toast(e.message,'err');return}
+  finally{launchBuild.pending=false;play.innerHTML=previous;play.disabled=warmRunning;window.dispatchEvent(new Event('haru-ready'))}
   if (!res.ok) toast(res.error || 'Nao foi possivel iniciar o jogo.', 'err');
   else {
     toast('Processo do jogo iniciado.', 'ok');
-    const consolePanel = document.getElementById('gameConsole');
-    consolePanel.open = true;
+
     refreshGameConsole();
   }
 }
@@ -832,7 +838,7 @@ async function refreshReadiness() {
     const checks = [data.game ? 'Arquivos do jogo encontrados' : 'Arquivos do jogo ausentes',
       data.build ? 'Executável encontrado' : 'Executável ausente'];
     if (data.clancy) checks.push(data.directX ? 'DirectX Agility instalado' : 'DirectX Agility ausente');
-    line.textContent = checks.join(' · ');
+    line.textContent = [!data.game && checks[0], !data.build && checks[1], data.clancy && !data.directX && checks[2]].filter(Boolean).join(' · ');
   } catch {
     if (request === readinessRequest) line.textContent = 'Diagnóstico indisponível.';
   }
@@ -906,24 +912,115 @@ function mdToHtml(md) {
 
 /* ------------------------------ mods ------------------------------ */
 
-async function loadMods() {
+let modRequest=0, modSeen=null, lastModCheck=0, modLoading=false, modRetry=false;
+function modIds(m){
+  return m.source==='fr'?['fr:'+m.id]:['pw:'+m.id,...(m.frId?['fr:'+m.frId]:[])];
+}
+function unseen(m){return !!modSeen&&!modIds(m).some(id=>modSeen.has(id))}
+async function remember(ids){
+  if(!ids.length)return;
+  const result=await api('/api/mods/seen',{method:'POST',body:{ids}});
+  if(!Array.isArray(result.ids))throw Error('mods-seen.json');
+  result.ids.forEach(id=>modSeen.add(id));
+}
+function newsBadge(){
+  const n=state.mods.filter(unseen).length;
+  const badge=document.getElementById('newModCount');
+  badge.hidden=!n;badge.textContent=n||'';
+  document.getElementById('modNews').hidden=!n;
+  document.getElementById('showNewMods').textContent=(document.documentElement.lang.startsWith('pt')?'Ver novidades':'View new mods')+' · '+n;
+}
+async function markSeen(mods){
+  try{
+    await remember(mods.flatMap(modIds));
+    newsBadge();
+    if(!state.mods.some(unseen)&&document.getElementById('modFilterState').value==='unseen')document.getElementById('modFilterState').value='';
+    renderMods();
+  }catch(e){toast(e.message,'err')}
+}
+document.getElementById('showNewMods').onclick=()=>{
+  for(const id of ['modSource','modFilterSearch','modFilterCategory','modFilterCompatibility','modFeature'])document.getElementById(id).value='';
+  document.getElementById('modFilterState').value='unseen';
+  document.getElementById('modFilterSort').value='new';
+  renderMods();
+};
+document.getElementById('seenMods').onclick=()=>markSeen(state.mods.filter(unseen));
+function checkModNews(){
+  if(!modLoading&&Date.now()-lastModCheck>=(modRetry?5:30)*60000)loadMods(true);
+}
+setTimeout(checkModNews,1000);
+setInterval(checkModNews,60000);
+window.addEventListener('focus',checkModNews);
+document.getElementById('launcherLanguage').addEventListener('change',()=>setTimeout(newsBadge,0));
+function mergeSources(pw,fr){
+  const key=name=>normalizeModSearch(name).replace(/[^a-z0-9]/g,'');
+  const index=new Map(pw.map(m=>[key(m.name),m]));
+  const result=pw.map(m=>({...m,source:'pw'}));
+  for(const item of fr){
+    const same=index.get(key(item.name))||index.get(key(item.name.split(/ [–—] /)[0]));
+    const existing=same&&result.find(m=>m.id===same.id&&!m.frUrl);
+    if(existing){
+      existing.frId=item.id;
+      existing.frUrl=item.siteUrl;
+      existing.frTitle=item.name;
+      existing.frListed=item.listedAt;
+      existing.frModified=item.modifiedAt;
+      existing.frImage=item.banner;
+      existing.banner ||= item.banner;
+      existing.hasImage ||= item.hasImage;
+    }else result.push({...item,source:'fr',frUrl:item.siteUrl});
+  }
+  return result;
+}
+async function loadMods(force=false) {
+  const request=++modRequest;
+  modLoading=true;
+  if(!modSeen){
+    try{
+      const saved=await api('/api/mods/seen');
+      if(request!==modRequest)return;
+      modSeen=new Set(saved.ids||[]);
+    }catch(e){modRetry=true;modLoading=false;lastModCheck=Date.now();toast(e.message,'err');return}
+  }
+  const info=document.getElementById('modSources');
+  const pt=document.documentElement.lang.startsWith('pt');
+  info.textContent=pt?'Consultando os catálogos…':'Loading catalogs…';
+  const france=api('/api/mods/fr'+(force===true?'?refresh=1':'')).catch(()=>({offline:true,catalog:[]}));
   const grid = document.getElementById('modGrid');
-  grid.classList.add('loading');
+  if(!state.mods.length)grid.classList.add('loading');
   try {
-    const data = await api('/api/mods');
-    state.mods = data.catalog || [];
-    populateModCategories();
+    const data = await api(force===true?'/api/mods?refresh=1':'/api/mods').catch(()=>({catalog:[]}));
+    if(request!==modRequest)return;
+    const pw=data.catalog||[];
     state.multiplayer = data.multiplayer || [];
-    const local = await api('/api/local-mods');
+    const local = await api('/api/local-mods').catch(()=>({mods:[]}));
+    if(request!==modRequest)return;
     state.localMods = local.mods || [];
     state.Workspace = local;
     state.installedMods = state.localMods.filter(m => m.origin === 'catalogo');
-    renderMods();
     updatePlayButtons();
+    const other=await france;
+    if(request!==modRequest)return;
+    const fr=other.catalog||[];
+    const initial=[];
+    for(const [prefix,items] of [['pw:',pw],['fr:',fr]]){
+      if(![...modSeen].some(id=>id.startsWith(prefix)))initial.push(...items.map(m=>prefix+m.id));
+    }
+    const merged=mergeSources(pw,fr);
+    for(const m of merged)if(!unseen(m))initial.push(...modIds(m).filter(id=>!modSeen.has(id)));
+    await remember([...new Set(initial)]);
+    if(request!==modRequest)return;
+    state.mods=merged;
+    modRetry=data.offline||other.offline||!pw.length||!fr.length;
+    info.textContent='PortWatch VI · '+pw.length+(data.offline||!pw.length?' (offline)':'')+' / GTA6-Mods.fr · '+fr.length+(other.offline||!fr.length?' (offline)':'')+' · '+new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
+    newsBadge();
+    populateModCategories();
+    if(document.getElementById('view-mods').classList.contains('active'))renderMods();
   } catch (e) {
-    grid.innerHTML = '<div class="empty-state">Nao foi possivel carregar o catalogo de mods.</div>';
+    modRetry=true;
+    info.textContent=pt?'Falha ao consultar os mods. Nova tentativa em 5 min.':'Mod check failed. Retrying in 5 min.';
   } finally {
-    grid.classList.remove('loading');
+    if(request===modRequest){modLoading=false;lastModCheck=Date.now();grid.classList.remove('loading');}
   }
 }
 
@@ -940,7 +1037,7 @@ function populateModCategories() {
   const select = document.getElementById('modFilterCategory');
   const selected = select.value;
   const categories = Array.from(new Set((state.mods || [])
-    .map(mod => String(mod.category || '').trim().toLowerCase())
+    .flatMap(mod => [mod.category,...(mod.also||[])].filter(c=>typeof c==="string").map(c=>c.trim().toLowerCase()))
     .filter(Boolean))).sort((a, b) => modCategoryLabel(a).localeCompare(modCategoryLabel(b), 'pt-BR'));
   select.innerHTML = '<option value="">Todas as categorias</option>' + categories
     .map(category => `<option value="${esc(category)}">${esc(modCategoryLabel(category))}</option>`).join('');
@@ -1029,12 +1126,24 @@ function renderMods() {
     strip.innerHTML = '<span class="muted">Nenhum mod instalado ainda.</span>';
   }
 
-  let list = state.mods.slice();
-  if (cat) list = list.filter(m => String(m.category || '').trim().toLowerCase() === cat);
+  const source=document.getElementById('modSource').value;
+  let list = state.mods.filter(m=>!source||(source==='fr'?m.frUrl:m.source==='pw'));
+  if(source==='fr')list=list.map(m=>({...m,name:m.frTitle||m.name,banner:m.frImage||m.banner,listedAt:m.frListed||m.listedAt,modifiedAt:m.frModified||m.modifiedAt}));
+  if (cat) list = list.filter(m => [m.category,...(m.also||[])].some(c=>String(c).trim().toLowerCase()===cat));
+  const feature=document.getElementById('modFeature').value;
+  if(feature==='release')list=list.filter(m=>m.hasRelease);
+  if(feature==='active')list=list.filter(m=>m.pushedAt&&!m.stale);
+  if(feature==='image')list=list.filter(m=>m.hasImage);
+  if(feature==='dev')list=list.filter(m=>m.devs?.length);
+  const time=m=>{
+    const raw=sort==='new'?m.listedAt:m.modifiedAt||m.pushedAt;
+    return typeof raw==='number'?raw:Date.parse(raw)||0;
+  };
+  if(stateFilter==='unseen')list=list.filter(unseen);
   if (stateFilter === 'installed') list = list.filter(m => installedIds.includes(m.id));
   if (stateFilter === 'available') list = list.filter(m => !installedIds.includes(m.id));
   if (search) list = list.filter(mod => normalizeModSearch([
-    mod.name, mod.repo, mod.author, mod.summary, mod.description,
+    mod.name, mod.frTitle, mod.repo, mod.author, mod.summary, mod.description,
     ...(Array.isArray(mod.devs) ? mod.devs : []).map(dev => dev.name)
   ].filter(Boolean).join(' ')).includes(search));
   if (compatibilityFilter === 'selected') {
@@ -1048,16 +1157,10 @@ function renderMods() {
   if (sort === 'name') {
     list.sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'pt-BR'));
   } else {
-    const originalOrder = new Map(state.mods.map((mod, index) => [mod.id, index]));
-    list.sort((a, b) => {
-      const metrics = ['trending', 'likes', 'endorsePoints'];
-      for (const key of metrics) {
-        const diff = (Number(b[key]) || 0) - (Number(a[key]) || 0);
-        if (diff) return diff;
-      }
-      return (originalOrder.has(a.id) ? originalOrder.get(a.id) : Number.MAX_SAFE_INTEGER) -
-        (originalOrder.has(b.id) ? originalOrder.get(b.id) : Number.MAX_SAFE_INTEGER);
-    });
+    const trending=(a,b)=>Number(!!a.stale)-Number(!!b.stale)||(b.trending||0)-(a.trending||0)||(b.likes||0)-(a.likes||0)||(b.stars||0)-(a.stars||0);
+    if(sort==='new'||sort==='updated')list.sort((a,b)=>time(b)-time(a));
+    else if(sort==='likes'||sort==='stars')list.sort((a,b)=>(b[sort]||0)-(a[sort]||0)||trending(a,b));
+    else list.sort(trending);
   }
 
   if (!list.length) {
@@ -1069,33 +1172,37 @@ function renderMods() {
 
   grid.innerHTML = list.map(mod => {
     const isInstalled = installedIds.includes(mod.id);
+    const pt=document.documentElement.lang.startsWith('pt');
+    const dateLabel=sort==='new'?(pt?'Adicionado':'Listed'):mod.modifiedAt?(pt?'Página atualizada':'Page updated'):(pt?'Último envio':'Last push');
     const badges = [
+      unseen(mod)?`<span class="badge ok">${pt?'Novo':'New'}</span>`:'',
+      ['new','updated'].includes(sort)?`<span class="badge">${time(mod)?dateLabel+' · '+new Date(time(mod)).toLocaleString(pt?'pt-BR':'en-US',{dateStyle:'short',timeStyle:'short'}):(pt?'Sem data':'Date unavailable')}</span>`:'',
       `<span class="badge pink">${esc(mod.category || 'outros')}</span>`,
       mod.stars ? `<span class="badge">★ ${mod.stars}</span>` : '',
       mod.likes ? `<span class="badge">${mod.likes} likes</span>` : '',
       (mod.works || []).length ? `<span class="badge ok">${mod.works.length} build(s) testado(s)</span>` : '',
       mod.licence ? `<span class="badge dim">${esc(mod.licence)}</span>` : ''
     ].join('');
-    const preview = (mod.summary || mod.description || 'Sem descricao no catalogo.').slice(0, 190);
+    const preview = (mod.summary || mod.description || (mod.source==='fr'?(pt?'Veja as instruções e os arquivos no GTA6-Mods.fr.':'See instructions and files on GTA6-Mods.fr.'):'Sem descricao no catalogo.')).slice(0, 190);
     return `
     <div class="card js-modcard" data-id="${esc(mod.id)}" style="cursor:pointer">
       ${modImageMarkup(mod, 'card')}
       <div class="card-head">
         <div>
           <div class="card-title">${esc(mod.name)}</div>
-          <div class="card-author">${esc(mod.repo || '')}</div>
+          <div class="card-author">${esc(mod.repo || '')} ${mod.source==='fr'?'GTA6-Mods.fr':mod.frUrl?'· PortWatch + GTA6-Mods.fr':'· PortWatch'}</div>
         </div>
         ${isInstalled ? '<span class="badge ok">instalado</span>' : ''}
       </div>
       <div class="chip-row">${badges}</div>
       <p class="card-desc">${esc(preview)}${preview.length >= 190 ? '…' : ''}</p>
       <div class="card-actions">
-        ${isInstalled
+        ${mod.source==='fr' ? `<a class="primary-btn small" href="${esc(mod.siteUrl)}" target="_blank" rel="noopener">Baixar no site</a>` : isInstalled
           ? `<button class="ghost-btn small js-toggle" data-id="${esc(mod.id)}" data-enabled="${mod.enabled === false ? '0' : '1'}">${mod.enabled === false ? 'Ativar' : 'Desativar'}</button>
              <button class="ghost-btn small danger js-remove" data-id="${esc(mod.id)}">Remover</button>`
           : `<button class="primary-btn small js-modinstall" data-id="${esc(mod.id)}">Instalar</button>`}
         <button class="ghost-btn small js-details" data-id="${esc(mod.id)}">Detalhes</button>
-        ${mod.siteUrl ? `<a class="ghost-btn small" href="${esc(mod.siteUrl)}" target="_blank" style="text-decoration:none">Site</a>` : ''}
+        ${mod.source!=='fr' && mod.siteUrl ? `<a class="ghost-btn small" href="${esc(source==='fr'?mod.frUrl:mod.siteUrl)}" target="_blank" style="text-decoration:none">Site</a>` : ''}
       </div>
     </div>`;
   }).join('');
@@ -1106,7 +1213,7 @@ function renderMods() {
     btn.onclick = (e) => { e.stopPropagation(); openModDetail(btn.getAttribute('data-id')); };
   });
   grid.querySelectorAll('.js-modcard').forEach(card => {
-    card.onclick = () => openModDetail(card.getAttribute('data-id'));
+    card.onclick = e => {if(!e.target.closest('a,button'))openModDetail(card.getAttribute('data-id'))};
   });
 
   grid.querySelectorAll('.js-modinstall').forEach(btn => {
@@ -1150,6 +1257,7 @@ function openModDetail(id) {
   const mod = state.mods.find(m => m.id === id);
   if (!mod) return;
   currentMod = mod;
+  if(unseen(mod))markSeen([mod]);
 
   const installedIds = state.installedMods.map(m => m.id);
   const isInstalled = installedIds.includes(mod.id);
@@ -1178,7 +1286,9 @@ function openModDetail(id) {
   `;
   wireModImages(detail);
 
-  document.getElementById('modInstall').textContent = isInstalled ? 'Instalado' : 'Instalar';
+  document.getElementById('modRepo').hidden=!mod.repoUrl;
+  document.getElementById('modSite').hidden=mod.source==='fr';
+  document.getElementById('modInstall').textContent = mod.source==='fr'?'Baixar no site':isInstalled ? 'Instalado' : 'Instalar';
   document.getElementById('modInstall').disabled = isInstalled;
   document.getElementById('modBackdrop').classList.remove('hidden');
 }
@@ -1188,12 +1298,13 @@ document.getElementById('modBackdrop').onclick = (e) => {
   if (e.target.id === 'modBackdrop') document.getElementById('modBackdrop').classList.add('hidden');
 };
 document.getElementById('modSite').onclick = () => {
-  if (currentMod && currentMod.siteUrl) window.open(currentMod.siteUrl, '_blank');
+  if (currentMod && currentMod.siteUrl) window.open(document.getElementById('modSource').value==='fr'&&currentMod.frUrl||currentMod.siteUrl, '_blank');
 };
 document.getElementById('modRepo').onclick = () => {
   if (currentMod && currentMod.repoUrl) window.open(currentMod.repoUrl, '_blank');
 };
 document.getElementById('modInstall').onclick = async () => {
+  if(currentMod?.source==='fr'){window.open(currentMod.siteUrl,'_blank');return}
   if (!currentMod) return;
   const id = currentMod.id;
   const res = await api('/api/mods/install', { method: 'POST', body: { id: id, targetBuild: state.targetBuild } });
@@ -1224,7 +1335,7 @@ function renderLocalMods() {
   if (!mods.length) {
     grid.innerHTML = `<div class="empty-state">
       Nenhum mod local ainda.<br />
-      Use <b>Importar mod</b> para trazer um .zip ou uma pasta, ou rode a migracao para trazer os mods do Haru.
+      Use <b>Importar mod</b> para adicionar um ZIP ou uma pasta.
       <br /><span style="color:var(--ink-faint)">Pasta: ${esc(Workspace.localFolder || '')}</span>
     </div>`;
     return;
@@ -1291,95 +1402,6 @@ document.getElementById('btnImportMod').onclick = async () => {
   loadLocalMods();
 };
 
-document.getElementById('btnScanLocal').onclick = () => {
-  toast('Os mods ficam em mods/local/<id>/ com o conteudo em payload/.', 'ok');
-  loadLocalMods();
-};
-
-/* ------------------------------ migracao ------------------------------ */
-
-async function loadMigration() {
-  try {
-    const sources = await api('/api/migration/sources');
-    renderMigrationSources(sources.sources || []);
-    const plan = await api('/api/migration/plan');
-    renderMigrationPlan(plan.items || []);
-    const map = await api('/api/workspace/map');
-    renderFolderMap(map.folders || []);
-  } catch (e) { console.error(e); }
-}
-
-function renderMigrationSources(sources) {
-  const box = document.getElementById('migrationSources');
-  box.innerHTML = sources.map(s => `
-    <div class="spec-row">
-      <span class="k">${esc(s.name)}<br /><span style="color:var(--ink-faint)">${esc(s.root || 'nao encontrado')}</span></span>
-      <span class="v ${s.detected ? 'good' : 'warn'}">${s.detected ? 'detectado' : 'ausente'}</span>
-    </div>
-    ${s.notes ? `<div class="card-desc" style="padding:0 12px 8px">${esc(s.notes)}</div>` : ''}
-  `).join('');
-}
-
-function renderMigrationPlan(items) {
-  const box = document.getElementById('migrationPlan');
-  if (!items.length) {
-    box.innerHTML = '<div class="empty-state">Nada a migrar: nenhuma origem foi encontrada.</div>';
-    return;
-  }
-  const groups = {};
-  items.forEach(i => { (groups[i.group] = groups[i.group] || []).push(i); });
-  const labels = { saves: 'Saves', mods: 'Mods', config: 'Teclas e perfil', build: 'Builds e graficos', backups: 'Backups' };
-  box.innerHTML = Object.keys(groups).map(g => `
-    <div class="spec-row" style="flex-direction:column;align-items:stretch;gap:6px">
-      <span class="k" style="color:var(--pink-soft);letter-spacing:1.4px">${esc(labels[g] || g)}</span>
-      ${groups[g].map(i => `
-        <div style="display:flex;justify-content:space-between;gap:10px;font-size:12px">
-          <span>${esc(i.kind)}</span>
-          <span style="color:var(--ink-faint)">${bytes(i.bytes)} · ${i.files} arq${i.exists ? ' · ja existe' : ''}</span>
-        </div>`).join('')}
-    </div>`).join('');
-}
-
-function renderFolderMap(folders) {
-  const box = document.getElementById('folderMap');
-  box.innerHTML = folders.map(f => `
-    <div class="map-card">
-      <b>${esc(f.folder)}</b>
-      <p>${esc(f.what)}</p>
-      <div class="map-path">${esc(f.path)}</div>
-      ${(f.inside || []).length ? `<div class="map-inside">${f.inside.map(x => esc(x)).join(' · ')}</div>` : ''}
-    </div>`).join('');
-}
-
-document.getElementById('btnRunMigration').onclick = () => {
-  confirmDialog('Executar migracao',
-    'Vai copiar saves, mods, teclas e configuracoes do Haru Launcher para a organizacao nova. Nada e apagado na origem.',
-    async () => {
-      const res = await api('/api/migration/run', { method: 'POST', body: {} });
-      const panel = document.getElementById('migrationResultPanel');
-      panel.style.display = 'block';
-      const box = document.getElementById('migrationResult');
-      box.innerHTML = `
-        <div class="spec-row"><span class="k">Copiados</span><span class="v good">${res.ok_count}</span></div>
-        <div class="spec-row"><span class="k">Ignorados</span><span class="v">${res.skipped}</span></div>
-        <div class="spec-row"><span class="k">Erros</span><span class="v ${res.failed ? 'bad' : 'good'}">${res.failed}</span></div>
-        <div class="spec-row"><span class="k">Relatorio</span><span class="v accent">${esc(res.reportMd || '')}</span></div>
-        ${(res.items || []).filter(i => i.status === 'erro').map(i => `
-          <div class="spec-row"><span class="k">${esc(i.kind)}</span><span class="v bad">${esc(i.error || 'erro')}</span></div>`).join('')}`;
-      toast(res.failed ? 'Migracao concluida com erros.' : 'Migracao concluida.', res.failed ? 'warn' : 'ok');
-      loadMigration();
-      loadLocalMods();
-    });
-};
-
-document.getElementById('btnOpenMap').onclick = () => {
-  api('/api/workspace/map').then(map => {
-    api('/api/open-path', { method: 'POST', body: { path: map.doc } });
-  });
-};
-
-/* ------------------------------ saves ------------------------------ */
-
 async function loadSaves() {
   renderSaveTransfer();
   try {
@@ -1394,7 +1416,7 @@ async function loadSaves() {
 function renderSaveTransfer() {
   const box = document.getElementById('saveTransfer');
   const builds = state.installedBuilds.filter(build => build.exeExists && build.saveTransfer);
-  if (builds.length < 2) { box.textContent = 'Instale duas builds compatíveis para transferir saves.'; return; }
+  box.hidden = builds.length < 2; if (box.hidden) return;
   const options = builds.map(build => `<option value="${esc(build.id)}">${esc(build.name)}</option>`).join('');
   box.innerHTML = `<label>Origem <select class="select" data-from>${options}</select></label>
     <label>Destino <select class="select" data-to>${options}</select></label>
@@ -1478,284 +1500,6 @@ function renderBackups() {
 }
 
 /* ------------------------------ controls ------------------------------ */
-
-const KEYBOARD_LAYOUT = [
-  ['`', '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '-', '=', { label: 'Backspace', wide: true }],
-  [{ label: 'Tab', wide: true }, 'Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P', '[', ']', { label: '\\', wide: true }],
-  [{ label: 'Caps', wider: true }, 'A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L', ';', "'", { label: 'Enter', wider: true }],
-  [{ label: 'Shift', wider: true }, 'Z', 'X', 'C', 'V', 'B', 'N', 'M', ',', '.', '/', { label: 'Shift', wider: true }],
-  [{ label: 'Ctrl', wide: true }, { label: 'Win', wide: true }, { label: 'Alt', wide: true }, { label: 'Space', space: true }, { label: 'Alt', wide: true }, { label: 'Ctrl', wide: true }],
-  [{ label: 'Insert' }, { label: 'Home' }, { label: 'PgUp' }, { label: 'Delete' }, { label: 'End' }, { label: 'PgDn' },
-  { label: '←' }, { label: '↑' }, { label: '↓' }, { label: '→' }]
-];
-
-async function loadBinds() {
-  try {
-    const data = await api('/api/binds');
-    state.binds = data.actions || [];
-    renderBinds();
-    renderPreview();
-  } catch (e) { console.error(e); }
-  try {
-    const imported = await api('/api/binds/imported');
-    renderImportedBinds(imported.schemes || []);
-  } catch (e) { }
-}
-
-function renderImportedBinds(schemes) {
-  const box = document.getElementById('importedBinds');
-  if (!schemes.length) {
-    box.innerHTML = '<div class="empty-state">Nenhum esquema importado ainda. Rode a migracao na aba Migracao.</div>';
-    return;
-  }
-  box.innerHTML = schemes.map((s, i) => `
-    <details class="imported-item" ${i === 0 ? 'open' : ''}>
-      <summary>
-        <span>${esc(s.name)}</span>
-        <span class="muted">${esc(s.origin || '')}</span>
-        <button class="ghost-btn small js-open-scheme" data-path="${esc(s.path)}">Abrir</button>
-      </summary>
-      <pre class="scheme-body">${esc(s.content)}</pre>
-    </details>`).join('');
-
-  box.querySelectorAll('.js-open-scheme').forEach(btn => {
-    btn.onclick = async (e) => {
-      e.preventDefault();
-      const res = await api('/api/open-path', { method: 'POST', body: { path: btn.getAttribute('data-path') } });
-      if (!res.ok) toast(res.error || 'Nao foi possivel abrir.', 'err');
-    };
-  });
-}
-
-function renderBinds() {
-  const box = document.getElementById('bindList');
-  const ctx = document.getElementById('bindContext').value;
-  const list = state.binds.filter(b => (b.context || 'onfoot') === ctx);
-
-  box.innerHTML = list.map(b => `
-    <div class="bind-row" data-id="${esc(b.id)}">
-      <div class="name">${esc(b.label)}<small>${esc(b.context)}</small></div>
-      <button class="bind-btn js-bind ${b.keyboard ? '' : 'empty'}" data-id="${esc(b.id)}" data-type="keyboard">${esc(b.keyboard || 'vazio')}</button>
-      <button class="bind-btn js-bind ${b.mouse ? '' : 'empty'}" data-id="${esc(b.id)}" data-type="mouse">${esc(b.mouse || 'vazio')}</button>
-      <button class="bind-btn js-bind ${b.gamepad ? '' : 'empty'}" data-id="${esc(b.id)}" data-type="gamepad">${esc(b.gamepad || 'vazio')}</button>
-    </div>`).join('');
-
-  box.querySelectorAll('.js-bind').forEach(btn => {
-    btn.onclick = () => startCapture(btn.getAttribute('data-id'), btn.getAttribute('data-type'));
-  });
-}
-
-function startCapture(id, type) {
-  if (state.capturing) {
-    const prev = document.querySelector('.bind-btn.active');
-    if (prev) prev.classList.remove('active');
-  }
-  state.capturing = { id: id, type: type };
-  const btn = document.querySelector(`.bind-btn[data-id="${id}"][data-type="${type}"]`);
-  if (btn) btn.classList.add('active');
-  document.querySelectorAll('.bind-row').forEach(r => r.classList.remove('capturing'));
-  const row = document.querySelector(`.bind-row[data-id="${id}"]`);
-  if (row) row.classList.add('capturing');
-
-  const hint = document.getElementById('captureHint');
-  hint.classList.add('active');
-  hint.textContent = type === 'keyboard'
-    ? 'Pressione uma tecla (Esc cancela)'
-    : type === 'mouse'
-      ? 'Clique em um botao do mouse (Esc cancela)'
-      : 'Pressione um botao do controle (Esc cancela)';
-}
-
-function keyLabel(code, key) {
-  if (!code) return key;
-  if (code === 'Space') return 'Space';
-  if (code.startsWith('Key')) return code.slice(3);
-  if (code.startsWith('Digit')) return code.slice(5);
-  if (code.startsWith('Arrow')) return code.slice(5).toUpperCase();
-  if (code === 'ControlLeft' || code === 'ControlRight') return 'Ctrl';
-  if (code === 'ShiftLeft' || code === 'ShiftRight') return 'Shift';
-  if (code === 'AltLeft' || code === 'AltRight') return 'Alt';
-  return (key || code).toUpperCase();
-}
-
-document.addEventListener('keydown', (e) => {
-  if (!state.capturing) return;
-  if (e.code === 'Escape') { cancelCapture(); return; }
-  e.preventDefault();
-  const cap = state.capturing;
-  if (cap.type !== 'keyboard' && cap.type !== 'gamepad') return;
-
-  const label = keyLabel(e.code, e.key);
-  applyBinding(cap.id, cap.type, label);
-});
-
-document.addEventListener('mousedown', (e) => {
-  if (!state.capturing || state.capturing.type !== 'mouse') return;
-  e.preventDefault();
-  const names = { 0: 'Left Button', 1: 'Middle Button', 2: 'Right Button' };
-  applyBinding(state.capturing.id, 'mouse', names[e.button] || 'Button ' + e.button);
-});
-
-function cancelCapture() {
-  if (!state.capturing) return;
-  const btn = document.querySelector('.bind-btn.active');
-  if (btn) btn.classList.remove('active');
-  document.querySelectorAll('.bind-row').forEach(r => r.classList.remove('capturing'));
-  const hint = document.getElementById('captureHint');
-  hint.classList.remove('active');
-  hint.textContent = 'Selecione uma acao para recomecar.';
-  state.capturing = null;
-}
-
-function applyBinding(id, type, value) {
-  const action = state.binds.find(b => b.id === id);
-  if (!action) return;
-  action[type === 'keyboard' ? 'keyboard' : type === 'mouse' ? 'mouse' : 'gamepad'] = value;
-  cancelCapture();
-  renderBinds();
-  renderPreview();
-  saveBinds();
-}
-
-async function saveBinds() {
-  await api('/api/binds', { method: 'POST', body: { bindings: state.binds } });
-}
-
-function renderPreview() {
-  const box = document.getElementById('keyboardPreview');
-  const lit = new Set();
-  state.binds.forEach(b => {
-    if (!b.keyboard) return;
-    b.keyboard.split(/[\s,+]+/).filter(Boolean).forEach(k => lit.add(k.toUpperCase()));
-  });
-
-  box.innerHTML = KEYBOARD_LAYOUT.map(row => `
-    <div class="kb-row">${row.map(k => {
-      const spec = typeof k === 'string' ? { label: k } : k;
-      const cls = (spec.space ? 'space ' : spec.wider ? 'wider ' : spec.wide ? 'wide ' : '') +
-        (lit.has(spec.label.toUpperCase()) ? 'lit' : '');
-      return `<div class="key ${cls}">${esc(spec.label)}</div>`;
-    }).join('')}</div>`).join('');
-
-  const mouse = document.getElementById('mousePreview');
-  const mouseLit = { left: false, right: false, wheel: false };
-  state.binds.forEach(b => {
-    if (!b.mouse) return;
-    const m = b.mouse.toLowerCase();
-    if (m.includes('left')) mouseLit.left = true;
-    if (m.includes('right')) mouseLit.right = true;
-    if (m.includes('wheel') || m.includes('scroll')) mouseLit.wheel = true;
-  });
-
-  mouse.innerHTML = `
-    <div class="mouse-body">
-      <div class="mouse-half left ${mouseLit.left ? 'lit' : ''}"></div>
-      <div class="mouse-half right ${mouseLit.right ? 'lit' : ''}"></div>
-      <div class="mouse-wheel ${mouseLit.wheel ? 'lit' : ''}"></div>
-    </div>
-    <div class="mouse-label">mouse</div>`;
-}
-
-/* ------------------------------ graphics ------------------------------ */
-
-async function loadGraphics() {
-  try {
-    const data = await api('/api/graphics');
-    state.presets = data.presets || [];
-    state.suggestedPreset = data.suggested || '';
-    renderPresets();
-    renderBuildSelect();
-  } catch (e) { console.error(e); }
-}
-
-function renderPresets() {
-  const box = document.getElementById('presetGrid');
-  box.innerHTML = state.presets.map(p => {
-    const suggested = p.id === state.suggestedPreset;
-    return `
-    <div class="card ${suggested ? 'best' : ''}">
-      <div class="card-head">
-        <div>
-          <div class="card-title">${esc(p.label)}</div>
-          <div class="card-author">${p.width} x ${p.height} · escala ${p.renderScale}%</div>
-        </div>
-        ${suggested ? '<span class="badge pink">sugerido</span>' : '<span class="badge">preset</span>'}
-      </div>
-      <div class="chip-row">
-        <span class="badge">${esc(p.shadowQuality)} sombras</span>
-        <span class="badge">${esc(p.reflectionQuality)} reflexos</span>
-        <span class="badge">${p.rayTracing ? 'RT ligado' : 'RT desligado'}</span>
-        <span class="badge">${esc(p.upscaler.toUpperCase())}</span>
-        ${p.frameGen !== 'off' ? `<span class="badge ok">frame gen ${esc(p.frameGen)}</span>` : ''}
-        <span class="badge">alvo ${p.targetFps} fps</span>
-      </div>
-      <p class="card-desc">${esc(p.notes)}</p>
-      <div class="card-actions">
-        <button class="primary-btn small js-preset" data-id="${esc(p.id)}">Aplicar</button>
-        <button class="ghost-btn small js-export-preset" data-id="${esc(p.id)}">Exportar preset</button>
-      </div>
-    </div>`;
-  }).join('');
-
-  box.querySelectorAll('.js-preset').forEach(btn => {
-    btn.onclick = async () => {
-      const res = await api('/api/graphics/apply', {
-        method: 'POST',
-        body: { preset: btn.getAttribute('data-id'), buildId: document.getElementById('graphicsTargetBuild').value }
-      });
-      toast(res.ok ? res.message : (res.error || 'Nao foi possivel aplicar.'), res.ok ? 'ok' : 'warn');
-    };
-  });
-  box.querySelectorAll('.js-export-preset').forEach(btn => {
-    btn.onclick = () => exportProfile('graphics-preset', { preset: btn.dataset.id });
-  });
-}
-
-function renderBuildSelect() {
-  const sel = document.getElementById('graphicsTargetBuild');
-  const options = ['<option value="">Sem build (usa a pasta de saves)</option>']
-    .concat(state.installedBuilds.map(b => `<option value="${esc(b.id)}">${esc(b.name)}</option>`));
-  sel.innerHTML = options.join('');
-  if (state.selectedBuild) sel.value = state.selectedBuild;
-}
-
-/* ------------------------------ optimizer ------------------------------ */
-
-async function loadOptimizer() {
-  try {
-    const data = await api('/api/optimizer');
-    state.optimizer = data;
-    renderOptimizer(data);
-    refreshWarmup();
-  } catch (e) { console.error(e); }
-}
-
-function renderOptimizer(data) {
-  const ram = data.ram || {};
-  document.getElementById('ramPanel').innerHTML = `
-    <div class="spec-row"><span class="k">Total</span><span class="v">${Math.round((ram.totalMb || 0) / 1024)} GB</span></div>
-    <div class="spec-row"><span class="k">Em uso</span><span class="v ${ram.loadPercent > 85 ? 'bad' : ram.loadPercent > 70 ? 'warn' : 'good'}">${ram.loadPercent || 0}%</span></div>
-    <div class="spec-row"><span class="k">Livre</span><span class="v accent">${Math.round((ram.availableMb || 0) / 1024)} GB</span></div>
-    <div class="spec-row"><span class="k">Arquivo de paginacao</span><span class="v">${Math.round((ram.pageFileTotalMb || 0) / 1024)} GB</span></div>
-    <div class="spec-row"><span class="k">Plano de energia</span><span class="v ${data.power && data.power.highPerformance ? 'good' : 'warn'}">${data.power && data.power.highPerformance ? 'Alto desempenho' : 'Equilibrado'}</span></div>
-    <div class="spec-row"><span class="k">Game Mode</span><span class="v ${data.gameMode ? 'good' : 'warn'}">${data.gameMode ? 'Ligado' : 'Desligado'}</span></div>`;
-
-  renderPipelinePanel(data.pipelines || {});
-  document.getElementById('optimizeTips').innerHTML = (data.tips || []).map(t => `
-    <div class="tip sev-${esc(t.severity)}"><div><b>${esc(t.title)}</b><p>${esc(t.body)}</p></div></div>`).join('');
-}
-
-function renderPipelinePanel(pipe, warm = {}) {
-  document.getElementById('pipelinePanel').innerHTML = `
-    <div class="spec-row"><span class="k">Cache de pipelines</span><span class="v accent">${bytes(pipe.totalSize || 0)}</span></div>
-    <div class="spec-row"><span class="k">Arquivos</span><span class="v">${pipe.totalFiles || 0}</span></div>
-    <div class="spec-row"><span class="k">Pré-compilação</span><span class="v ${warm.running ? 'warn' : ''}">${esc(warm.status || 'aguardando')}${warm.running ? ' · ' + Math.floor(warm.elapsedSeconds || 0) + ' s' : ''}</span></div>
-    <div class="spec-row"><span class="k">Última gravação no cache</span><span class="v">${pipe.lastActivity ? new Date(pipe.lastActivity).toLocaleString('pt-BR') : 'sem registro'}</span></div>
-    ${(pipe.folders || []).slice(0, 3).map(f => `<div class="spec-row"><span class="k" title="${esc(f.path)}">${esc(f.path.split(/[\\/]/).slice(-2).join('/'))}</span><span class="v">${bytes(f.size)}</span></div>`).join('')}`;
-
-}
-
-/* ------------------------------ downloads ------------------------------ */
 
 async function loadDownloads() {
   try {
@@ -1866,13 +1610,6 @@ document.getElementById('btnOpenBuilds').onclick = () => {
   if (tab) tab.click();
 };
 
-document.getElementById('btnRefreshAll').onclick = async () => {
-  toast('Atualizando trackers...');
-  await loadBuilds(true);
-  await loadMods();
-  toast('Atualizado.', 'ok');
-};
-
 document.getElementById('btnRefreshBuilds').onclick = () => loadBuilds(true);
 document.getElementById('btnCheckUpdates').onclick = () => checkUpdates();
 
@@ -1882,10 +1619,13 @@ document.getElementById('btnOpenFolder').onclick = async () => {
 };
 
 document.getElementById('buildFilterVendor').onchange = renderBuilds;
+document.getElementById('modSource').onchange = renderMods;
 document.getElementById('modFilterCategory').onchange = renderMods;
 document.getElementById('modFilterState').onchange = renderMods;
 document.getElementById('modFilterCompatibility').onchange = renderMods;
 document.getElementById('modFilterSort').onchange = renderMods;
+document.getElementById('modFeature').onchange = renderMods;
+document.getElementById('refreshMods').onclick = ()=>loadMods(true);
 document.getElementById('modFilterSearch').oninput = renderMods;
 document.querySelectorAll('[data-build-source]').forEach(btn => {
   btn.onclick = () => {
@@ -1893,38 +1633,6 @@ document.querySelectorAll('[data-build-source]').forEach(btn => {
     renderBuilds();
   };
 });
-document.getElementById('bindContext').onchange = renderBinds;
-
-document.getElementById('btnExportBinds').onclick = async () => {
-  try {
-    const data = await api('/api/binds');
-    exportProfile('bindings', data.actions || []);
-  } catch { toast('Não foi possível exportar os atalhos.', 'err'); }
-};
-document.getElementById('btnImportBinds').onclick = () => importProfile('bindings', async bindings => {
-  if (!Array.isArray(bindings) || !bindings.length || bindings.length > 100) throw new Error();
-  const keys = ['keyboard', 'mouse', 'gamepad'];
-  if (bindings.some(row => !row || typeof row.id !== 'string' || keys.some(key => typeof row[key] !== 'string' || row[key].length > 80))) throw new Error();
-  const ids = new Set(state.binds.map(action => action.id));
-  if (bindings.some(row => !ids.has(row.id)) || new Set(bindings.map(row => row.id)).size !== bindings.length) throw new Error();
-  const imported = new Map(bindings.map(row => [row.id, row]));
-  const merged = state.binds.map(row => {
-    const replacement = imported.get(row.id);
-    return replacement ? { id: row.id, keyboard: replacement.keyboard, mouse: replacement.mouse, gamepad: replacement.gamepad } : row;
-  });
-  const result = await api('/api/binds', { method: 'POST', body: { bindings: merged } });
-  if (!result.ok) throw new Error();
-  await loadBinds();
-  toast('Atalhos importados.', 'ok');
-});
-document.getElementById('btnImportGraphics').onclick = () => importProfile('graphics-preset', async data => {
-  if (!state.presets.some(item => item.id === data.preset)) throw new Error();
-  const result = await api('/api/graphics/apply', {
-    method: 'POST', body: { preset: data.preset, buildId: document.getElementById('graphicsTargetBuild').value }
-  });
-  toast(result.ok ? result.message : result.error, result.ok ? 'ok' : 'err');
-});
-
 document.getElementById('btnBackupSaves').onclick = async () => {
   const ids = [...document.querySelectorAll('.save-check:checked')].map(el => el.value);
   const label = document.getElementById('saveBackupLabel').value || 'backup';
@@ -1933,19 +1641,7 @@ document.getElementById('btnBackupSaves').onclick = async () => {
   if (res.ok) loadSaves();
 };
 
-document.getElementById('btnTrimRam').onclick = async () => {
-  const res = await api('/api/optimizer/trim', { method: 'POST', body: { browsers: false, launchers: false } });
-  toast(res.message, res.ok ? 'ok' : 'err');
-  loadOptimizer();
-};
-
-document.getElementById('btnTrimAll').onclick = async () => {
-  const res = await api('/api/optimizer/trim', { method: 'POST', body: { browsers: true, launchers: true } });
-  toast(res.message, res.ok ? 'ok' : 'err');
-  loadOptimizer();
-};
-
-const warmButtons = ['btnWarmup', 'btnWarmupHome'].map(id => document.getElementById(id));
+const warmButtons = ['btnWarmupHome'].map(id => document.getElementById(id));
 let warmRunning = false;
 let warmBusy = false;
 let warmStatusRequest = false, warmTimer;
@@ -1965,9 +1661,6 @@ async function refreshWarmup() {
       button.disabled = warmBusy || warmRunning || !id;
       button.textContent = warmRunning ? 'Compilando…' : 'Pré-compilar pipelines';
     });
-    document.getElementById('btnStopWarmup').disabled = !warmRunning;
-    if (result.pipelines) renderPipelinePanel(result.pipelines, result);
-    else document.getElementById('pipelinePanel').textContent = '';
   } catch (e) { console.error(e); }
   finally { warmStatusRequest = false; clearTimeout(warmTimer); if (warmRunning) warmTimer = setTimeout(refreshWarmup, 1500); }
 }
@@ -1987,11 +1680,9 @@ async function startWarmup() {
   finally { warmBusy = false; await refreshWarmup(); }
 }
 warmButtons.forEach(button => { button.onclick = startWarmup; });
-setInterval(() => {
-  if (!warmRunning && document.querySelector('#view-optimize.active')) refreshWarmup();
-}, 4000);
 
-document.getElementById('btnStopWarmup').onclick = async () => {
+
+async function stopPrecompile() {
   try {
     const res = await api('/api/optimizer/warmup/stop', { method: 'POST' });
     toast(res.ok ? res.message : res.error, res.ok ? 'ok' : 'err');
@@ -2006,7 +1697,5 @@ document.getElementById('btnStopWarmup').onclick = async () => {
   refreshReadiness();
   refreshWarmup();
   await loadBuilds();
-  await loadMods();
-  await loadLocalMods();
   setInterval(loadHome, 20000);
 })();
