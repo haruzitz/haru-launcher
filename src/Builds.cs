@@ -9,6 +9,18 @@ namespace HaruLauncher
 {
     public static class Builds
     {
+        internal const string VodkaId = "vodka-custom";
+        internal static string VodkaExe
+        {
+            get
+            {
+                string path = Environment.GetEnvironmentVariable("LARP_HARU_VODKA") ?? @"D:\vodka-win64\vodka-custom.exe";
+                return File.Exists(path) && Path.IsPathRooted(path) &&
+                    string.Equals(Path.GetFileName(path), "vodka-custom.exe", StringComparison.OrdinalIgnoreCase)
+                    ? Path.GetFullPath(path) : "";
+            }
+        }
+
         private static readonly object ConsoleLock = new object();
         private static readonly Queue<string> ConsoleLines = new Queue<string>();
         private static string consoleBuild = "";
@@ -28,7 +40,7 @@ namespace HaruLauncher
                 }
                 catch (ArgumentException) { }
             }
-            foreach (string name in new[] { "clancy", "larp" })
+            foreach (string name in new[] { "clancy", "larp", "vodka", VodkaId })
                 foreach (var game in Process.GetProcessesByName(name))
                     using (game)
                         if (!game.HasExited) throw new IOException("Feche o jogo antes de continuar.");
@@ -176,12 +188,24 @@ namespace HaruLauncher
         public static List<Dictionary<string, object>> Installed()
         {
             List<Dictionary<string, object>> result = new List<Dictionary<string, object>>();
+            string custom = VodkaExe;
+            if (custom.Length != 0)
+            {
+                string profile = Workspace.BuildFolder(VodkaId);
+                result.Add(new Dictionary<string, object>
+                {
+                    { "id", VodkaId }, { "name", "VODKA Custom" }, { "external", true },
+                    { "path", profile }, { "root", profile }, { "size", new FileInfo(custom).Length },
+                    { "exe", custom }, { "exeExists", true }, { "saveTransfer", false },
+                    { "saveCount", CountFiles(Path.Combine(profile, "data", "7952987A", "saves")) }
+                });
+            }
             if (!Directory.Exists(Paths.Builds)) return result;
 
             foreach (string dir in Directory.GetDirectories(Paths.Builds))
             {
                 string id = Path.GetFileName(dir);
-                if (id.StartsWith("_", StringComparison.Ordinal)) continue;
+                if (string.Equals(id, VodkaId, StringComparison.OrdinalIgnoreCase) || id.StartsWith("_", StringComparison.Ordinal)) continue;
                 Dictionary<string, object> manifest = new Dictionary<string, object>();
                 string manifestPath = Path.Combine(dir, "build.json");
                 if (File.Exists(manifestPath))
@@ -421,6 +445,8 @@ namespace HaruLauncher
             Dictionary<string, object> result = new Dictionary<string, object>();
             result["ok"] = false;
 
+            if (string.Equals(buildId, VodkaId, StringComparison.OrdinalIgnoreCase))
+                return new Dictionary<string, object> { { "ok", false }, { "error", "External build / Build externa." } };
             string registry = Workspace.BuildFolder(buildId);
             string manifest = Workspace.BuildManifest(buildId);
 
@@ -595,6 +621,52 @@ namespace HaruLauncher
             lock (Updates.FilesLock) return LaunchLocked(buildId, online, extraArgs, metricsFile);
         }
 
+        internal static void ConfigureVodka(ProcessStartInfo psi, Dictionary<string, object> hardware)
+        {
+            string bin = Path.GetDirectoryName(psi.FileName);
+            string profile = Workspace.BuildFolder(VodkaId);
+            var env = psi.EnvironmentVariables;
+            env["LARP_GAME_DIR"] = GameFolder();
+            env["LARP_DATA_DIR"] = Path.Combine(profile, "data");
+            env["LARP_CACHE_DIR"] = Path.Combine(profile, "cache");
+            env["LARP_CONTROLS_INI"] = Path.Combine(profile, "controls.ini");
+            if (env["LARP_HARU_AUTO"] == "0") return;
+
+            string name = Json.Str(Json.PathGetRaw(hardware, "gpu.name"), "");
+            int mb = Json.Int(Json.PathGetRaw(hardware, "gpu.vramMb"), 0);
+            bool rtx = Hardware.VendorOf(name) == "nvidia" && name.IndexOf("RTX", StringComparison.OrdinalIgnoreCase) >= 0;
+            foreach (string key in new[] { "DLSS_INT8", "DLSS_INT8_DIR", "DLSS_INT8_FG", "DLSS_PATH", "MFG_UNLOCKER", "STREAMLINE_DIR" })
+                env.Remove("LARP_" + key);
+            if (rtx)
+            {
+                env["LARP_DLSS_PATH"] = Path.Combine(bin, "dlss");
+                string dir = Path.Combine(bin, "dlss-int8");
+                if (File.Exists(Path.Combine(dir, "dlssg_sm86.dll")))
+                {
+                    env["LARP_DLSS_INT8"] = "auto-int8";
+                    env["LARP_DLSS_INT8_DIR"] = dir;
+                    env["LARP_DLSS_INT8_FG"] = "0";
+                }
+            }
+            env["LARP_UPSCALER"] = rtx ? "dlss" : "fsr";
+            env["LARP_FSR_PATH"] = Path.Combine(bin, "fsr");
+            env["LARP_XESS_PATH"] = Path.Combine(bin, "xess");
+            env["LARP_XESS_FG"] = "2";
+            env["LARP_FRAME_GENERATOR"] = "xess";
+            env["LARP_FRAME_GENERATION"] = "2x";
+            env["LARP_KEPT_MIPS_MB"] = mb >= 12000 ? "2560" : mb >= 8000 ? "1024" : "256";
+            env["LARP_VRS"] = "1";
+            env["LARP_PRELOAD_NO_DEPTH"] = "auto";
+            env["LARP_HIDE_PIPELINE_BANNER"] = "1";
+            env["LARP_PROMPTS"] = "xbox";
+            string bindings = Path.Combine(bin, "bindings.ini");
+            if (File.Exists(bindings))
+            {
+                env["LARP_MNK"] = "1";
+                env["LARP_MNK_BINDINGS"] = bindings;
+            }
+        }
+
         private static Dictionary<string, object> LaunchLocked(string buildId, bool online, string extraArgs, string metricsFile)
         {
             Dictionary<string, object> result = new Dictionary<string, object>();
@@ -617,20 +689,21 @@ namespace HaruLauncher
             string arguments = extraArgs ?? "";
             string workingDirectory = Path.GetDirectoryName(exe);
             bool sharedProfile = buildId == "clancy" || buildId == "kaique" || larp || buildId == "larpcity";
-            if (buildId == "clancy" || larp)
+            bool vodka = buildId == VodkaId;
+            if (buildId == "clancy" || larp || vodka)
             {
                 string gameFolder = GameFolder();
                 string gameExe = Path.Combine(gameFolder, "game_scarlett_master.exe");
                 if (gameFolder.Length == 0 || !File.Exists(gameExe))
                 {
-                    result["error"] = "Selecione a pasta do jogo com game_scarlett_master.exe antes de iniciar o Clancy.";
+                    result["error"] = "Selecione a pasta do jogo com game_scarlett_master.exe antes de iniciar.";
                     return result;
                 }
                 string expectedExe = Path.Combine(Paths.Builds, buildId, "bin", larp ? "larp.exe" : "clancy.exe");
-                if (File.Exists(expectedExe)) exe = expectedExe;
-                arguments = "run \"" + gameExe.Replace("\"", "\\\"") + "\" --execute --console series-x" +
+                if (!vodka && File.Exists(expectedExe)) exe = expectedExe;
+                arguments = "run \"" + gameExe.Replace("\"", "\\\"") + "\" --execute --console " + (vodka ? "series-s" : "series-x") +
                     (string.IsNullOrWhiteSpace(extraArgs) ? "" : " " + extraArgs);
-                workingDirectory = Path.Combine(Paths.Builds, buildId);
+                if (!vodka) workingDirectory = Path.Combine(Paths.Builds, buildId);
             }
 
             try
@@ -638,7 +711,7 @@ namespace HaruLauncher
                 RequireGameClosed();
                 Essentials.BeforeLaunch(buildId,online);
                 if (sharedProfile) Saves.SyncProfile(buildId,true);
-                Graphics.SyncForLaunch(buildId);
+                if (!vodka) Graphics.SyncForLaunch(buildId);
                 if (buildId == "clancy")
                     Mods.SyncClancyPlugins(workingDirectory);
                 ProcessStartInfo psi = new ProcessStartInfo(exe);
@@ -650,7 +723,8 @@ namespace HaruLauncher
                 psi.EnvironmentVariables["VICELAUNCH_MODE"] = online ? "online" : "single";
                 psi.EnvironmentVariables["VICELAUNCH_OPTIMIZED"] = "1";
                 if (online) psi.EnvironmentVariables["VICELAUNCH_ONLINE"] = "1";
-                if (File.Exists(Path.Combine(Path.GetDirectoryName(exe),"shvi","plugins","NativeSettings.asi"))){
+                if (vodka) ConfigureVodka(psi, Hardware.Report());
+                else if (File.Exists(Path.Combine(Path.GetDirectoryName(exe),"shvi","plugins","NativeSettings.asi"))){
                     psi.EnvironmentVariables["LARP_DATA_DIR"]=Path.Combine(workingDirectory,"data");
                     psi.EnvironmentVariables["LARP_CONTROLS_INI"]=Path.Combine(workingDirectory,"controls.ini");
                 }

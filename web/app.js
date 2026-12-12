@@ -315,7 +315,7 @@ function renderHomeBuilds(builds) {
         <span class="badge">${bytes(b.size)}</span>
         ${updateBadge}
       </div>
-      <details class="manage-build"><summary>Gerenciar build</summary>
+      <details class="manage-build" ${b.external?'hidden':''}><summary>Gerenciar build</summary>
       ${repoRow}
       <div class="card-actions">
         ${buildUpdateButton(up)}

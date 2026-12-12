@@ -152,7 +152,7 @@ internal static class Essentials {
         bool vise=Vise(bin);
         var m=Read(bin);
         var items=new List<Map>();
-        foreach(var p in baseline){
+        if(build!=Builds.VodkaId)foreach(var p in baseline){
             string v=Installed(bin,m,p.Id);
             Package next;
             lock(gate)latest.TryGetValue(p.Id,out next);
@@ -216,17 +216,18 @@ internal static class Essentials {
         if(p.Id=="icons")m["style"]=style;
     }
     internal static void BeforeLaunch(string id,bool online){
-        string bin=Bin(id);
+        string bin=id==Builds.VodkaId?Path.GetDirectoryName(Builds.VodkaExe):Bin(id);
         if(online){
             bool host=bin!=""&&(File.Exists(Path.Combine(bin,"shvi","ScriptHookVI.dll"))||File.Exists(Path.Combine(NativeDir(bin),"NativeSettings.asi")));
             if(host)throw new IOException("Native Settings / ScriptHook VI: offline only · somente modo história.");
             return;
         }
-        if(Json.Bool(Config.Get("essentials.auto",true),true))Apply(id,false,"");
+        if(id!=Builds.VodkaId && Json.Bool(Config.Get("essentials.auto",true),true))Apply(id,false,"");
     }
     internal static void Apply(string id,bool update,string style){
         lock(Updates.FilesLock){
             Builds.RequireGameClosed();
+            if(id==Builds.VodkaId)throw new IOException("External build / Build externa.");
             string bin=Bin(id);
             var m=Read(bin);
             if(style=="")style=Field(m,"style");
