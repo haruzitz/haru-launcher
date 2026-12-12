@@ -14,10 +14,21 @@ namespace HaruLauncher
         {
             get
             {
-                string path = Environment.GetEnvironmentVariable("LARP_HARU_VODKA") ?? @"D:\vodka-win64\vodka-custom.exe";
-                return File.Exists(path) && Path.IsPathRooted(path) &&
-                    string.Equals(Path.GetFileName(path), "vodka-custom.exe", StringComparison.OrdinalIgnoreCase)
-                    ? Path.GetFullPath(path) : "";
+                string envPath = Environment.GetEnvironmentVariable("LARP_HARU_VODKA");
+                string[] candidates = !string.IsNullOrEmpty(envPath)
+                    ? new[] { envPath }
+                    : new[]
+                    {
+                        Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "vodka-custom.exe"),
+                        @"D:\vodka-win64\vodka-custom.exe"
+                    };
+                foreach (string path in candidates)
+                {
+                    if (!string.IsNullOrEmpty(path) && File.Exists(path) && Path.IsPathRooted(path) &&
+                        string.Equals(Path.GetFileName(path), "vodka-custom.exe", StringComparison.OrdinalIgnoreCase))
+                        return Path.GetFullPath(path);
+                }
+                return "";
             }
         }
 
