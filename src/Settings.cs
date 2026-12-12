@@ -104,8 +104,9 @@ namespace HaruLauncher
 
         internal static Dictionary<string, object> ReadShared()
         {
-            string latest = "";
-            DateTime modified = DateTime.MinValue;
+            string latest = Path.Combine(Paths.Saves,"shared","7952987A","settings.ini");
+            if (!File.Exists(latest)) latest = "";
+            DateTime modified = latest.Length == 0 ? DateTime.MinValue : File.GetLastWriteTimeUtc(latest);
             foreach (string id in new[] { "clancy", "kaique", "larpcity" })
             {
                 string file = NativeProfile(id);
@@ -128,7 +129,7 @@ namespace HaruLauncher
 
         internal static void SyncForLaunch(string id)
         {
-            if (id != "clancy" && id != "kaique" && id != "larpcity") return;
+            if (id != "clancy" && id != "kaique" && id != "larpcity" && !File.Exists(Path.Combine(Workspace.BuildFolder(id),"bin","larp.exe"))) return;
             Dictionary<string, object> values = ReadShared();
             if (values.Count == 0) return;
             string file = NativeProfile(id);

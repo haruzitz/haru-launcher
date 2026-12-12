@@ -615,6 +615,7 @@ namespace HaruLauncher
             }
             string arguments = extraArgs ?? "";
             string workingDirectory = Path.GetDirectoryName(exe);
+            bool sharedProfile = buildId == "clancy" || buildId == "kaique" || larp || buildId == "larpcity";
             if (buildId == "clancy" || larp)
             {
                 string gameFolder = GameFolder();
@@ -634,6 +635,7 @@ namespace HaruLauncher
             try
             {
                 RequireGameClosed();
+                if (sharedProfile) Saves.SyncProfile(buildId,true);
                 Graphics.SyncForLaunch(buildId);
                 if (buildId == "clancy")
                     Mods.SyncClancyPlugins(workingDirectory);
@@ -706,7 +708,13 @@ namespace HaruLauncher
                             if (session == consoleSession) consoleExitCode = exitCode;
                             WriteConsole(session, "Processo encerrado · código " + exitCode);
                         }
-                        lock (Updates.FilesLock) { if (gamePid == pid) gamePid = 0; }
+                        lock (Updates.FilesLock) {
+                            if (gamePid == pid) {
+                                gamePid = 0;
+                                try { if (sharedProfile) Saves.SyncProfile(buildId,false); }
+                                catch (Exception ex) { Log.Write("saves.sync",ex.Message); WriteConsole(session,ex.Message); }
+                            }
+                        }
                     }
                 });
                 result["ok"] = true;

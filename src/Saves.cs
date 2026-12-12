@@ -86,6 +86,106 @@ namespace HaruLauncher
             }
         }
 
+        // A save container is one unit. Never mix a manifest with another version's blobs.
+        private static void CheckLocal(string path)
+        {
+            if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("Linked profile path: " + path);
+        }
+
+        private static IEnumerable<string> ProfileFiles(string root)
+        {
+            CheckLocal(root);
+            foreach (var file in Directory.GetFiles(root)) { CheckLocal(file); yield return file; }
+            foreach (var sub in Directory.GetDirectories(root))
+                foreach (var file in ProfileFiles(sub)) yield return file;
+        }
+
+        private static void MergeProfile(string source, string target, string archive)
+        {
+            if (!Directory.Exists(source)) return;
+            CheckLocal(source);
+            CheckLocal(Paths.Ensure(target));
+            foreach (string part in new[] { "saves", "storage", "menu_style.ini" })
+            {
+                string path = Path.Combine(source,part);
+                if (Directory.Exists(path)) {
+                    var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (string file in ProfileFiles(path).ToArray()) {
+                        if (part=="storage") {
+                            MergeItem(source,target,archive,file,false);
+                            continue;
+                        }
+                        if (!Path.GetFileName(file).Equals("manifest",StringComparison.OrdinalIgnoreCase)) continue;
+                        string version = Path.GetDirectoryName(file);
+                        if (!System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(version),@"^v\d+$") ||
+                            !File.Exists(Path.Combine(version,"0")) || new FileInfo(file).Length==0) continue;
+                        string slot = Path.GetDirectoryName(version);
+                        if (!Path.GetFileName(slot).Contains("~") || !seen.Add(slot)) continue;
+                        MergeItem(source,target,archive,slot,true);
+                    }
+                } else if (File.Exists(path)) MergeItem(source,target,archive,path,false);
+            }
+        }
+
+        private static void MergeItem(string root,string target,string archive,string input,bool folder)
+        {
+            CheckLocal(input);
+            string relative=input.Substring(root.Length+1);
+            string output=Path.Combine(target,relative);
+            string parent=target;
+            foreach(string component in (Path.GetDirectoryName(relative) ?? "").Split(new[]{Path.DirectorySeparatorChar},StringSplitOptions.RemoveEmptyEntries)) {
+                parent=Path.Combine(parent,component);
+                CheckLocal(Paths.Ensure(parent));
+            }
+            bool exists=folder?Directory.Exists(output):File.Exists(output);
+            if (exists) {
+                CheckLocal(output);
+                DateTime incoming=folder?ProfileFiles(input).Select(File.GetLastWriteTimeUtc).Max():File.GetLastWriteTimeUtc(input);
+                DateTime current=folder?ProfileFiles(output).Select(File.GetLastWriteTimeUtc).DefaultIfEmpty().Max():File.GetLastWriteTimeUtc(output);
+                if (incoming<=current) return;
+            }
+            string stage=Path.Combine(archive,Guid.NewGuid().ToString("N"));
+            Paths.Ensure(archive);
+            if (folder) CopyProfileVerified(input,stage);
+            else File.Copy(input,stage);
+            string backup=Path.Combine(archive,relative);
+            if (exists) Paths.Ensure(Path.GetDirectoryName(backup));
+            if (!folder) {
+                if (exists) File.Replace(stage,output,backup);
+                else File.Move(stage,output);
+                return;
+            }
+            if (exists) Directory.Move(output,backup);
+            try { Directory.Move(stage,output); }
+            catch { if (exists) Directory.Move(backup,output); throw; }
+        }
+
+        internal static void SyncProfile(string id,bool before)
+        {
+            string shared=Path.Combine(Paths.Saves,"shared","7952987A");
+            string backup=Path.Combine(Paths.Backups,"sync",DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fff")+"-"+Guid.NewGuid().ToString("N"));
+            foreach(string dir in Directory.GetDirectories(Paths.Builds)) {
+                string name=Path.GetFileName(dir);
+                if (name.StartsWith("_") || (!before && name!=id)) continue;
+                if(name!=id && !File.Exists(Path.Combine(dir,"bin","clancy.exe")) && !File.Exists(Path.Combine(dir,"bin","larp.exe"))) continue;
+                CheckLocal(dir);
+                string data=Path.Combine(dir,"data","7952987A");
+                if (Directory.Exists(Path.Combine(dir,"data"))) CheckLocal(Path.Combine(dir,"data"));
+                MergeProfile(data,shared,Path.Combine(backup,name));
+                string ini=Path.Combine(data,"settings.ini");
+                if (File.Exists(ini)) MergeItem(data,Paths.Ensure(shared),Path.Combine(backup,name+"-graphics"),ini,false);
+                string keys=Path.Combine(dir,"controls.ini");
+                if (File.Exists(keys)) MergeItem(dir,Paths.Ensure(shared),Path.Combine(backup,name+"-keys"),keys,false);
+            }
+            if (!before) return;
+            string build=Workspace.BuildFolder(id);
+            string active=Path.Combine(build,"data","7952987A");
+            MergeProfile(shared,active,Path.Combine(backup,"active-"+id));
+            string controls=Path.Combine(shared,"controls.ini");
+            if (File.Exists(controls)) MergeItem(shared,build,Path.Combine(backup,"controls-"+id),controls,false);
+        }
+
         private static string TransferRoot(string id)
         {
             if (!Builds.Installed().Any(build => Json.Str(Json.Opt(build, "id"), "") == id &&
@@ -381,3 +481,4 @@ namespace HaruLauncher
         }
     }
 }
+
