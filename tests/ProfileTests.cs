@@ -39,6 +39,40 @@ class ProfileTests
         Console.WriteLine("{0}: {1} MiB, {2}, XeSS FG x2, INT8={3}, mips={4}", gpu, mb, upscaler, int8, mips);
     }
 
+    static Map Native(Map change)
+    {
+        return (Map)typeof(Builds).Assembly.GetType("HaruLauncher.Essentials")
+            .GetMethod("Native", BindingFlags.Static | BindingFlags.NonPublic)
+            .Invoke(null, new object[] { Id, change });
+    }
+
+    static void NativeSettings()
+    {
+        Environment.SetEnvironmentVariable("LARP_HARU_F10", null);
+        string ini = Path.Combine(Paths.Builds, Id, "data", "7952987A", "settings.ini");
+        Touch(ini);
+        File.WriteAllText(ini, "[picture]\ndraw_scale = 50%\ndraw_scale = 80% ; F10\nupscaler_mode = ultra quality\n[untested]\nvrs_enabled = on\n");
+        var data = Native(null);
+        var state = (Map)data["state"];
+        Check((string)state["edition"] == "f10" && (string)state["reason"] == "", "F10 unavailable without ASI");
+        var rows = (System.Collections.Generic.List<Map>)data["rows"];
+        var draw = rows.Find(row => (string)row["key"] == "draw_scale");
+        Check(rows.Count == 109 && (string)draw["value"] == "80%" && (bool)draw["available"], "native schema");
+        Check(((Map)rows.Find(r => (string)r["key"] == "upscaler_mode")["options"]).ContainsKey("ultra quality"), "spaced choice");
+        var change = new Map { { "file", "settings" }, { "key", "draw_scale" }, { "hash", draw["hash"] }, { "value", "99%" } };
+        Check(Native(change).ContainsKey("error"), "invalid value");
+        change["value"] = "70%";
+        Check((bool)Native(change)["ok"] && File.ReadAllText(ini).Contains("draw_scale = 70% ; F10"), "save");
+        Check(Native(change).ContainsKey("error"), "stale hash");
+        change["hash"] = ((System.Collections.Generic.List<Map>)Native(null)["rows"])[0]["hash"];
+        change["key"] = "motion_blur";
+        change["value"] = "off";
+        Check(Native(change).ContainsKey("error"), "missing key");
+        Environment.SetEnvironmentVariable("LARP_HARU_F10", "0");
+        Check(((System.Collections.Generic.List<Map>)Native(null)["rows"]).Count == 0, "F10 opt-out");
+        Console.WriteLine("F10: 109 settings, no ASI, valid edit, rejected invalid/missing/stale writes");
+    }
+
     static int Main()
     {
         try { Run(); return 0; }
@@ -65,6 +99,7 @@ class ProfileTests
         Profile(exe, "AMD Radeon RX 7600", 8192, "fsr", "1024", false);
         var hw = Hardware.Report();
         Console.WriteLine("Hardware: {0} / {1} MiB", Json.PathGetRaw(hw, "gpu.name"), Json.PathGetRaw(hw, "gpu.vramMb"));
+        NativeSettings();
         Environment.SetEnvironmentVariable("LARP_HARU_VODKA", "0");
         Check(Builds.Installed().Count == 1 && (string)Builds.Installed()[0]["id"] == "clancy", "official catalog");
     }

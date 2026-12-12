@@ -97,7 +97,94 @@ namespace HaruLauncher
         internal static readonly string[] SharedKeys =
             { "resolution", "frame_rate", "upscaler", "upscaler_mode", "frame_generation" };
 
-        private static string NativeProfile(string id)
+        // VODKA 0.6.0 F10 choices (larp-game/settings.rs), excluding launch-only and INI-only options.
+        internal static void VodkaSchema(XmlDocument xml)
+        {
+            xml.LoadXml("<settings><tab label='F10'><section label='picture'/><section label='untested'/></tab></settings>");
+            XmlNode picture = xml.DocumentElement.FirstChild.FirstChild;
+            XmlNode untested = picture.NextSibling;
+            Choices(picture, "display_mode", "borderless|windowed");
+            Choices(picture, "hdr ray_reconstruction depth_of_field first_person vignette aim_vignette dark_edges", "off|on");
+            Choices(picture, "heat_haze motion_blur", "off|on");
+            Choices(picture, "frame_rate", "20|30|40|60");
+            Choices(picture, "upscaler", "off|dlss|fsr|xess");
+            Choices(picture, "upscaler_mode", "native|ultra quality|quality|balanced|performance|ultra performance");
+            Choices(picture, "upscaler_sharpening", "off|0.1|0.2|0.3|0.4|0.5|0.6|0.7|0.8|0.9|1");
+            Choices(picture, "upscaler_sharpener", "rcas|cas");
+            Choices(picture, "frame_generation", "off|2x|3x|4x");
+            Choices(picture, "frame_generator", "dlss|fsr|xess");
+            Choices(picture, "reflex", "off|on|boost");
+            Choices(picture, "texture_detail", "full|1 level down|2 levels down");
+            Choices(picture, "draw_scale", "20%|30%|40%|50%|60%|70%|80%|90%|100%|125%|150%");
+            Choices(picture, "crowd_density traffic_density", "0%|10%|25%|40%|50%|65%|75%|85%|100%|125%|150%");
+            Choices(picture, "scaling_mode", "1/1|1/2|2/3|3/4|4/5|5/6|7/8|9/10|11/12|14/15|29/30");
+            Choices(picture, "taa", "0|1|2");
+            Choices(picture, "motion_blur_limit", "4|8|12|16|24|32");
+            Choices(picture, "motion_blur_scale", "0.25|0.5|0.75|1|1.5|2");
+            Choices(picture, "gamma", "0|1|2|3|4|5|6|7|8|9|10|11|12|13|14|15|16|17|18|19|20|21|22|23|24|25|26|27|28|29|30");
+            Choices(picture, "sync_interval", "1|2|3|4");
+            Choices(untested, "desired_fps", "30|40|60");
+            Choices(untested, "directional_shadow_quality global_illumination_quality lighting_quality", "low|medium|high|ultra");
+            Choices(untested, "local_shadow_quality mirror_quality particle_quality reflection_quality", "low|medium|high|ultra");
+            Choices(untested, "subsurface_scatter_quality tessellation texture_quality volumetrics_quality", "low|medium|high|ultra");
+            Choices(untested, "water_quality alpha_transmission bvh_quality decal_quality deepsurface_quality", "low|medium|high|ultra");
+            Choices(untested, "fur_display_quality hair_gpu_memory_budget hair_simulation_quality", "low|medium|high|ultra");
+            Choices(untested, "texture_streaming_quality ped_max_texture_quality ped_prop_max_texture_quality", "low|medium|high|ultra");
+            Choices(untested, "pom_quality rt_directional_shadows rt_local_shadows shadow_alpha_shadow_quality", "low|medium|high|ultra");
+            Choices(untested, "shadow_grass_shadows shadow_soft_shadows tree_quality imposter_quality", "low|medium|high|ultra");
+            Choices(untested, "vehicle_max_texture_quality volumetrics_lighting_quality water_lighting_quality", "low|medium|high|ultra");
+            Choices(untested, "water_simulation_quality water_surface_wave_sim_quality water_tessellation_quality", "low|medium|high|ultra");
+            Choices(untested, "weapon_max_texture_quality timecycle_quality", "low|medium|high|ultra");
+            Choices(untested, "graphics_quality_preset decoration_resolution_shift", "0|1|2|3");
+            Choices(untested, "directional_screen_space_shadow_quality world_height_shadow_quality", "0|1|2|3");
+            Choices(untested, "async_compute_enabled damage_models_enabled rt_lod_light_shadows rt_dynamic_shadows", "off|on");
+            Choices(untested, "shadow_alpha_tinted_shadows shadow_long_shadows shadow_particle_shadows", "off|on");
+            Choices(untested, "transfer_queues_enabled tree_tessellation_enabled", "off|on");
+            Choices(untested, "volumetrics_raymarch_resolution_unclamped water_reflection_ssr map_msaa vrs_enabled", "off|on");
+            Choices(untested, "grass_lod lod_scale tex_lod_scale_global tex_lod_scale_mat_low", "0.25|0.5|0.75|1|1.5|2|4");
+            Choices(untested, "tex_lod_scale_buildings tex_lod_scale_objects tex_lod_scale_hd", "0.25|0.5|0.75|1|1.5|2|4");
+            Choices(untested, "tex_lod_scale_orphan_hd", "0.25|0.5|0.75|1|1.5|2|4");
+            Choices(untested, "tex_lod_scale_mat_high", "0.0625|0.125|0.1875|0.25|0.375|0.5|1");
+            Choices(untested, "tex_lod_scale_mat_med", "0.125|0.25|0.375|0.5|0.75|1|2");
+            Choices(untested, "tex_lod_scale_lod", "0.5|1|1.5|2|3|4|8");
+            Choices(untested, "tex_lod_scale_slod1", "1|2|3|4|6|8|16");
+            Choices(untested, "tex_lod_scale_slod2", "2|4|6|8|12|16|32");
+            Choices(untested, "tex_lod_scale_slod3", "4|8|12|16|24|32|64");
+            Choices(untested, "tex_lod_scale_slod4", "8|16|24|32|48|64|128");
+            Choices(untested, "small_cull_threshold", "0|0.5|1|2|4");
+            Choices(untested, "max_tex_upgrades_per_frame", "1|2|5|10|20|40");
+            Choices(untested, "lens_flares_screen_res_div_exponent", "0|1|2|3|4");
+            Choices(untested, "sharpen_intensity", "0|0.25|0.5|0.75|1|1.25|1.5|2");
+            Choices(untested, "ssro_sample_count", "1|2|4|8");
+            Choices(untested, "vehicle_lod_bias", "-1|-0.5|0|0.5|1");
+            Choices(untested, "vehicle_hd_count", "0|1|2|3|4|6|8");
+            Choices(untested, "water_reflection_res_x", "256|512|1024|2048");
+            Choices(untested, "water_reflection_res_y", "128|256|512|1024");
+            Choices(untested, "manual_mip_bias", "-2|-1|-0.5|0|0.5|1");
+        }
+
+        private static void Choices(XmlNode section, string keys, string values)
+        {
+            var xml = section.OwnerDocument;
+            foreach (string key in keys.Split(' '))
+            {
+                var row = xml.CreateElement("row");
+                row.SetAttribute("file", "settings");
+                row.SetAttribute("key", key);
+                row.SetAttribute("label", key.Replace('_', ' '));
+                row.SetAttribute("default", "default");
+                row.SetAttribute("mode", "restart");
+                foreach (string value in ("default|" + values).Split('|'))
+                {
+                    var choice = xml.CreateElement("choice");
+                    choice.SetAttribute("value", value);
+                    row.AppendChild(choice);
+                }
+                section.AppendChild(row);
+            }
+        }
+
+        internal static string NativeProfile(string id)
         {
             return Path.Combine(Workspace.BuildFolder(id), "data", "7952987A", "settings.ini");
         }

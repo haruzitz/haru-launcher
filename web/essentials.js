@@ -84,6 +84,7 @@
  function status(){
    badge.hidden=false;
    if(!build){badge.textContent=t('No build','Sem build');panel.dataset.state='missing';return}
+   if(info?.edition==='f10'){badge.textContent='VODKA · F10';panel.dataset.state=info.ready?'active':'missing';return}
    if(!info||!info.installed){badge.textContent=t('Not installed','Não instalado');panel.dataset.state='missing';return}
    if(info.active){badge.textContent=t('Running in game','Ativo no jogo');panel.dataset.state='active';return}
    badge.textContent=t('Refused in game','Recusado no jogo');panel.dataset.state='refused';
@@ -91,6 +92,10 @@
  function notice(){
    const notes=[];
    if(!build)notes.push(t('Install a build to edit its graphics settings.','Instale uma build para editar as configurações gráficas.'));
+   else if(info?.edition==='f10'){
+     notes.push(info.ready?t('F10 and Haru use the same settings.ini. Close the game before editing.','F10 e Haru usam o mesmo settings.ini. Feche o jogo antes de editar.'):t('Launch VODKA once to create settings.ini.','Inicie o VODKA uma vez para criar o settings.ini.'));
+     if(info.auto)notes.push(t('The GPU profile overrides upscaling and frame generation. Set LARP_HARU_AUTO=0 to use the saved values.','O perfil da GPU tem prioridade sobre o upscaler e a geração de quadros. Use LARP_HARU_AUTO=0 para aplicar os valores salvos.'));
+   }
    else if(!info||!info.installed)notes.push(t('Native Settings is not installed for this build yet. Use Default mods above.','O Native Settings ainda não está instalado nesta build. Use Mods padrão acima.'));
    else if(!info.active){
      const edition=info.edition==='vise'?'VISE':'ScriptHook VI';
@@ -104,11 +109,12 @@
    if(!visible()||busy)return;
    busy=true;
    try{
-     build=currentPlayableBuild()||'';
-     const data=await api('/api/native-settings?build='+encodeURIComponent(build));
+     const selected=currentPlayableBuild()||'';
+     const data=await api('/api/native-settings?build='+encodeURIComponent(selected));
+     if(selected!==(currentPlayableBuild()||''))return;
      if(data.error)throw Error(data.error);
-     info=data.state||null;rows=data.rows||[];
-     const id=[build,document.documentElement.lang,allBox.checked,search.value,JSON.stringify(rows.map(r=>r.value)),JSON.stringify(info)].join('|');
+     build=selected;info=data.state||null;rows=data.rows||[];
+     const id=[build,document.documentElement.lang,allBox.checked,search.value,JSON.stringify(rows.map(r=>[r.value,r.available,r.hash])),JSON.stringify(info)].join('|');
      if(id===signature)return;
      signature=id;status();notice();draw();
    }catch(e){hint.textContent=e.message;signature=''}

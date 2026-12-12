@@ -281,18 +281,22 @@ internal static class Essentials {
             string bin=Bin(build);
             var state=NativeState(build,bin);
             var empty=new Map{{"rows",new List<Map>()},{"state",state}};
-            if(bin=="")return empty;
-            string schema=Path.Combine(NativeDir(bin),"NativeSettings.xml");
-            if(!File.Exists(schema))return empty;
-            string root=Path.Combine(Paths.Builds,build,"data","7952987A");
+            bool f10=Field(state,"edition")=="f10";
             var xml=new System.Xml.XmlDocument{XmlResolver=null};
-            using(var reader=System.Xml.XmlReader.Create(schema,new System.Xml.XmlReaderSettings{DtdProcessing=System.Xml.DtdProcessing.Prohibit,MaxCharactersInDocument=2097152}))xml.Load(reader);
-            if(xml.DocumentElement.HasAttribute("data-dir"))throw new IOException("Native Settings: custom data-dir");
+            if(f10)Graphics.VodkaSchema(xml);
+            else{
+                if(bin=="")return empty;
+                string schema=Path.Combine(NativeDir(bin),"NativeSettings.xml");
+                if(!File.Exists(schema))return empty;
+                using(var reader=System.Xml.XmlReader.Create(schema,new System.Xml.XmlReaderSettings{DtdProcessing=System.Xml.DtdProcessing.Prohibit,MaxCharactersInDocument=2097152}))xml.Load(reader);
+                if(xml.DocumentElement.HasAttribute("data-dir"))throw new IOException("Native Settings: custom data-dir");
+            }
+            string root=Path.Combine(Paths.Builds,build,"data","7952987A");
             var paths=new Dictionary<string,string>();
             var lines=new Dictionary<string,string[]>();
             var hashes=new Dictionary<string,string>();
             var index=new Dictionary<string,Dictionary<string,int>>();
-            foreach(string file in new[]{"settings","menu","controls"}){
+            foreach(string file in f10?new[]{"settings"}:new[]{"settings","menu","controls"}){
                 string path=file=="controls"?Path.Combine(Paths.Builds,build,"controls.ini"):Path.Combine(root,file=="settings"?"settings.ini":"menu_style.ini");
                 if(!File.Exists(path))continue;
                 paths[file]=path;
@@ -315,10 +319,11 @@ internal static class Essentials {
                 if(!Regex.IsMatch(key,@"^\w+$"))continue;
                 bool present=index[file].ContainsKey(key);
                 string value=present?lines[file][index[file][key]].Substring(lines[file][index[file][key]].IndexOf('=')+1).Trim():row.GetAttribute("default");
+                if(f10)value=value.Split(';','#')[0].Trim();
                 var options=new Map();
                 foreach(System.Xml.XmlElement choice in row.SelectNodes("choice")){
                     string val=choice.GetAttribute("value");
-                    if(Regex.IsMatch(val,@"\A[a-zA-Z0-9_.+-]{1,64}\z"))options[val]=choice.GetAttribute("label");
+                    if(f10||Regex.IsMatch(val,@"\A[a-zA-Z0-9_.+-]{1,64}\z"))options[val]=choice.GetAttribute("label");
                 }
                 if(options.Count==0)continue;
                 if(change!=null&&Field(change,"file")==file&&Field(change,"key")==key){
@@ -328,7 +333,9 @@ internal static class Essentials {
                     if(!options.ContainsKey(next)||hashes[file]!=Field(change,"hash"))throw new IOException("Setting changed. Reload / Configuração alterada. Recarregue.");
                     string path=paths[file];
                     string[] body=lines[file];
-                    body[index[file][key]]=key+" = "+next;
+                    int line=index[file][key];
+                    int comment=f10?body[line].IndexOfAny(new[]{';','#'}):-1;
+                    body[line]=key+" = "+next+(comment<0?"":" "+body[line].Substring(comment));
                     string tmp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
                     try{
                         File.WriteAllLines(tmp,body);
@@ -348,6 +355,9 @@ internal static class Essentials {
         }catch(Exception e){return new Map{{"error",e.Message}};}
     }
     internal static Map NativeState(string build,string bin){
+        if(build==Builds.VodkaId && Builds.VodkaExe!="" && Environment.GetEnvironmentVariable("LARP_HARU_F10")!="0")
+            return new Map{{"edition","f10"},{"installed",false},{"active",false},{"reason",""},{"log",""},
+                {"ready",File.Exists(Graphics.NativeProfile(build))},{"auto",Environment.GetEnvironmentVariable("LARP_HARU_AUTO")!="0"}};
         var state=new Map{{"edition",bin==""?"":Vise(bin)?"vise":"scripthook"},{"installed",false},{"active",false},{"reason",""},{"log",""}};
         if(bin=="")return state;
         string dir=NativeDir(bin);
