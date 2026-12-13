@@ -1,13 +1,17 @@
-## Six Apples (Haru Launcher) 1.0.7
+## Six Apples (Haru Launcher) 1.0.8
 
 **English**
 
-Six Apples 2.0 brings real-time bidirectional Live Sync across every installed port: save files, graphics settings, TrueKeys controls, and installed mods stay linked automatically when installing new builds or playing across ports.
+Six Apples 1.0.8 ships the brand-new 60 fps **Codex (`gpt-6.3-astra`)** cinematic intro animation alongside major pipeline pre-compilation accuracy and UX upgrades:
 
-This release also enables one-click compiled Windows release downloads and automatic SHA-256-verified runtime setup (D3D12, FSR, XeSS, SDL3, plus DLSS/Streamline/MFG on NVIDIA RTX) for GitHub-hosted ports, adds background/offline pipeline & shader precompilation for VODKA, introduces hardware-aware visual Graphics presets (`Quality`, `Balanced`, `Performance`) with live F10/Native Settings integration, adds 4 ready Save presets with ASAV progress detection and multi-player profiles, refreshes Home with a 60fps intro and `Bebas Neue` + `Inter` typography, removes external manual-only mod links in favor of automatic PortWatch toggles, and updates the Discord invite (`https://discord.gg/YRrU96Wbh9`).
+- **New 60 fps Intro Video:** Seamless 16-frame animated Jason intro with locked Vice City neon lighting, synced bite Foley audio, and clean typography (`1280×720`, 60 fps).
+- **Accurate Pipeline Pre-Compilation & Auto-Finish:** Strips ANSI terminal color codes when reading live `vodka.exe` / `larp.exe` logs (reporting the true total queue count instead of mid-warmup snapshots) and automatically detects `startup queue drained` so background compilation completes cleanly and releases memory right away.
+- **Top-of-Home Ready Banner:** Moved the pipeline progress bar directly below the main Hero panel so you see percentage progress without scrolling, with a highlighted **`READY TO PLAY`** banner, completion alert, and **`Play now`** button as soon as shaders finish.
 
 **Português**
 
-O Six Apples 2.0 traz sincronização em tempo real bidirecional (Live Sync) entre todos os ports instalados: saves, configurações gráficas, teclas (TrueKeys) e mods permanecem vinculados automaticamente ao instalar novos ports ou alternar entre eles.
+O Six Apples 1.0.8 traz o novo vídeo de abertura cinematográfico em 60 fps gerado com o **Codex (`gpt-6.3-astra`)** junto de correções importantes na pré-compilação de pipelines:
 
-Esta versão também habilita a instalação em 1 clique de releases Windows compiladas para todos os ports hospedados no GitHub com download automático e verificado dos runtimes (AMD e NVIDIA RTX), adiciona pré-compilação de shaders/pipelines em segundo plano para o VODKA, traz presets visuais de Gráficos (`Qualidade`, `Equilíbrio`, `Desempenho`) com análise do seu PC e integração com o menu F10/Native Settings, inclui 4 saves prontos com leitura de progresso ASAV e perfis de jogadores, renova a tela inicial com vídeo de abertura em 60fps e tipografia `Bebas Neue` + `Inter`, corrige o toggle dos mods via PortWatch e atualiza o botão do Discord (`https://discord.gg/YRrU96Wbh9`).
+- **Nova Abertura em 60 fps:** Animação fluida em 16 quadros base com iluminação neon de Vice City, mordida sincronizada em estéreo e título limpo (`1280×720`, 60 fps).
+- **Métricas Reais e Finalização Automática na Pré-compilação:** Corrige a leitura de logs com códigos de cor ANSI no `vodka.exe` (exibindo o total real da fila sem travar em números parciais) e reconhece automaticamente `startup queue drained` para finalizar o processo em segundo plano e liberar RAM na hora certa.
+- **Barra de Progresso no Topo do Início:** A barra agora aparece logo abaixo do painel principal de Jogar, mostra `100%` corretamente, exibe o alerta **`✓ PRONTO PARA JOGAR`**, notificação na tela e botão direto **`▶ Jogar agora`**.
