@@ -743,7 +743,9 @@ button:disabled {opacity:.48;cursor:not-allowed}
 #prefs h2 {margin-bottom:20px}
 #prefs label {display:flex;align-items:center;justify-content:space-between;padding:14px 0;border-top:1px solid var(--line)}
 #prefs input {width:22px;height:22px;accent-color:var(--pink);cursor:pointer}
-.cacheGraph:not([hidden]) {display:grid;grid-template-columns:auto minmax(80px,1fr) auto;align-items:center;gap:18px;background:var(--bg-0);border:1px solid var(--line);border-radius:12px;padding:16px;margin:12px 0;color:var(--ink-dim);font-size:12px}
+.cacheGraph:not([hidden]) {display:grid;grid-template-columns:auto minmax(80px,1fr) auto;align-items:center;gap:18px;background:linear-gradient(120deg,rgba(20,16,34,0.96),rgba(13,18,30,0.96));border:1px solid var(--line);border-radius:14px;padding:16px 20px;margin:14px 0 18px;color:var(--ink-dim);font-size:12px;box-shadow:0 10px 28px rgba(0,0,0,0.35)}
+.cacheGraph.is-ready:not([hidden]) {border-color:rgba(45,226,166,0.65);background:linear-gradient(120deg,rgba(14,42,36,0.92),rgba(16,22,36,0.95));}
+.cacheGraph.is-ready strong {color:#5ef2c2;font-size:14px;letter-spacing:0.4px;}
 .cacheGraph b {display:block;color:var(--teal);font-size:24px}
 .cacheGraph svg {display:block;width:100%;height:66px;color:var(--teal);overflow:visible;background:repeating-linear-gradient(transparent 0 15px,var(--line) 15px 16px);margin-bottom:5px}
 @keyframes enterHaru {from {opacity:0;transform:translateY(6px)}}

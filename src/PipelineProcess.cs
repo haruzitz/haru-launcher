@@ -93,7 +93,7 @@ namespace HaruLauncher
                     }, IntPtr.Zero);
                 }
             }
-            else if ((DateTime.UtcNow - closeRequestedUtc).TotalSeconds >= 6.0)
+            else if ((DateTime.UtcNow - closeRequestedUtc).TotalSeconds >= 3.0)
             {
                 TerminateProcess(process, 0);
             }
@@ -118,6 +118,7 @@ namespace HaruLauncher
                 env[(string)item.Key]=(string)item.Value;
             env[envPrefix+"NO_MODS"]="1";
             env[envPrefix+"LOG"]="info";
+            env["NO_COLOR"]="1";
             env[envPrefix+"GAME_DIR"]=game;
             env[envPrefix+"DATA_DIR"]=Path.Combine(root,"data");
             env[envPrefix+"CACHE_DIR"]=Path.Combine(root,"cache");

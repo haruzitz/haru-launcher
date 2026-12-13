@@ -88,26 +88,43 @@ function showCache(result, id, wasRunning) {
   const fmt = n => n.toLocaleString(en?'en-US':'pt-BR');
   const known = total > 0 && pending <= total;
   const ratio = known ? (total-pending)/total : 0;
+  const ready = !result.running && result.confirmed;
+  if (wasRunning && ready && typeof toast === 'function') {
+    toast(en ? 'Shaders & pipelines ready! Click PLAY to start.' : 'Pré-compilação concluída! Tudo pronto — já pode clicar em JOGAR.', 'ok');
+  }
   for (const graph of document.querySelectorAll('.cacheGraph')) {
     if (graph.hidden) {
       graph.innerHTML = '<div><strong></strong><b></b><span></span></div><div><progress style="width:100%;accent-color:var(--teal)" max="1"></progress><div></div></div><button class="outline-btn small"></button>';
-      graph.querySelector('button').onclick = () => stopPrecompile();
       graph.hidden = false;
     }
+    graph.classList.toggle('is-ready', Boolean(ready));
     const bar = graph.querySelector('progress');
     bar.setAttribute('aria-label',en?'Pipeline queue':'Fila de pipelines');
     if (known) bar.value = ratio;
     else if (result.running) bar.removeAttribute('value');
     else bar.value = 0;
-    graph.querySelector('strong').textContent = cacheBuild + ' · ' + status;
-    graph.querySelector('b').textContent = known && (pending || result.confirmed) ? (Math.floor(ratio*1000)/10).toLocaleString(en?'en-US':'pt-BR')+'%' : '—';
+    graph.querySelector('strong').textContent = ready
+      ? (en ? ('✓ READY TO PLAY · ' + cacheBuild) : ('✓ PRONTO PARA JOGAR · ' + cacheBuild))
+      : (cacheBuild + ' · ' + status);
+    graph.querySelector('b').textContent = known && (result.running || pending || result.confirmed) ? (Math.floor(ratio*1000)/10).toLocaleString(en?'en-US':'pt-BR')+'%' : '—';
     graph.querySelector('span').textContent = (en?'Elapsed ':'Decorrido ') + duration(result.elapsedSeconds);
     const progress = known ? fmt(total-pending)+' / '+fmt(total)+' pipelines' :
       (pending ? fmt(pending)+(en?' pending':' pendentes') : (en?'No counter yet':'Sem contagem disponível'));
     bar.nextElementSibling.textContent = progress;
     const stop = graph.querySelector('button');
-    stop.hidden = !result.running || !graph.closest('#view-home');
-    stop.textContent = en ? 'Stop' : 'Parar';
+    if (result.running && graph.closest('#view-home')) {
+      stop.hidden = false;
+      stop.className = 'outline-btn small';
+      stop.textContent = en ? 'Stop' : 'Parar';
+      stop.onclick = () => stopPrecompile();
+    } else if (ready && graph.closest('#view-home')) {
+      stop.hidden = false;
+      stop.className = 'primary-btn small';
+      stop.textContent = en ? '▶ Play now' : '▶ Jogar agora';
+      stop.onclick = () => launchBuild(cacheBuild, false);
+    } else {
+      stop.hidden = true;
+    }
   }
 }
 (()=>{

@@ -349,22 +349,29 @@ namespace HaruLauncher
 
         private static readonly object WarmSync = new object();
         private static PipelineProcess compiler;
+        private static Timer warmWatchTimer;
         private static string warmupBuild = "", warmStatus = "aguardando";
         private static int planned, pending, madeCount;
         private static long offset;
-        private static bool canceled, flushed, stopAfterFlush;
+        private static bool canceled, flushed, stopAfterFlush, queuedHasTotal;
         private static readonly Stopwatch timer = new Stopwatch();
+        private static readonly Regex AnsiCodes = new Regex(@"\x1b\[[0-9;]*[A-Za-z]");
+        private static readonly Regex DrainMade = new Regex(@"\bmade=(\d+)");
         private static readonly Regex QueueCount = new Regex(@"\blisted=\d+\s+queued=(\d+)");
         private static readonly Regex Remaining = new Regex(@"\((\d+) being made\)");
         private static readonly Regex MadePipelines = new Regex(@"\bpipelines=(\d+)");
         private static readonly Regex ShaderScan = new Regex(@"unique shaders:\s*(\d+),\s*processed:\s*(\d+)");
         private static readonly Regex ShaderPrepared = new Regex(@"prepared\s+(\d+)/(\d+)\s+shaders");
 
-        internal static void PipelineLine(string line)
+        internal static void PipelineLine(string rawLine)
         {
+            if (string.IsNullOrEmpty(rawLine)) return;
+            string line = AnsiCodes.Replace(rawLine, "");
             Match queue = QueueCount.Match(line);
             if (queue.Success && int.TryParse(queue.Groups[1].Value, out planned))
             {
+                queuedHasTotal = planned > 0;
+                madeCount = 0;
                 pending = planned;
                 warmStatus = planned > 0 ? "compilando" : "fila vazia";
             }
@@ -373,15 +380,21 @@ namespace HaruLauncher
             if (made.Success && int.TryParse(made.Groups[1].Value, out mCount))
             {
                 madeCount = mCount;
-                if (pending > 0 && madeCount + pending > planned) planned = madeCount + pending;
+                if (!queuedHasTotal && pending > 0 && madeCount + pending > planned) planned = madeCount + pending;
             }
             Match left = Remaining.Match(line);
             int count;
             if (left.Success && int.TryParse(left.Groups[1].Value, out count))
             {
                 pending = count;
-                if (madeCount + count > planned) planned = madeCount + count;
+                if (!queuedHasTotal && madeCount + count > planned) planned = madeCount + count;
                 warmStatus = count > 0 ? "compilando" : "finalizando";
+                if (count == 0 && planned > 0 && compiler != null && !compiler.SelfExits && timer.Elapsed.TotalSeconds > 5.0)
+                {
+                    flushed = true;
+                    stopAfterFlush = true;
+                    try { compiler.RequestGracefulStop(); } catch { }
+                }
             }
             Match scan = ShaderScan.Match(line);
             int uniq, proc;
@@ -401,15 +414,21 @@ namespace HaruLauncher
                 warmStatus = "finalizando";
             }
             if (line.Contains("pipelines: preload done, leaving") ||
+                line.Contains("pipelines: startup queue drained") ||
                 line.Contains("every queued pipeline was made") ||
                 line.Contains("host pipelines: all made"))
             {
+                Match dm = DrainMade.Match(line);
+                int drainedTotal;
+                if (dm.Success && int.TryParse(dm.Groups[1].Value, out drainedTotal) && drainedTotal > planned)
+                    planned = drainedTotal;
                 flushed = true;
                 pending = 0;
                 if (compiler != null && !compiler.SelfExits)
                 {
                     stopAfterFlush = true;
                     warmStatus = "finalizando";
+                    try { compiler.RequestGracefulStop(); } catch { }
                 }
             }
             if (line.Contains("pipeline warm manifest: saved") && stopAfterFlush && compiler != null && !compiler.Done)
@@ -448,6 +467,11 @@ namespace HaruLauncher
             }
             if (!ended) return;
             timer.Stop();
+            if (warmWatchTimer != null)
+            {
+                try { warmWatchTimer.Dispose(); } catch { }
+                warmWatchTimer = null;
+            }
             int exit = compiler.ExitCode;
             compiler.Dispose();
             compiler = null;
@@ -517,11 +541,23 @@ namespace HaruLauncher
                     Builds.PreparePortDependencies(buildId, root, exe);
                     Graphics.SyncForLaunch(buildId);
                     offset = planned = pending = madeCount = 0;
-                    canceled = flushed = stopAfterFlush = false;
+                    canceled = flushed = stopAfterFlush = queuedHasTotal = false;
                     compiler = PipelineProcess.Start(exe, buildId, root, game, prefix, selfExits, usePrepareCli);
                     warmupBuild = buildId;
                     timer.Restart();
                     warmStatus = "iniciando";
+                    if (warmWatchTimer != null)
+                    {
+                        try { warmWatchTimer.Dispose(); } catch { }
+                        warmWatchTimer = null;
+                    }
+                    warmWatchTimer = new Timer(delegate
+                    {
+                        lock (WarmSync)
+                        {
+                            try { PollCompiler(); } catch { }
+                        }
+                    }, null, 1000, 1000);
                     return new Dictionary<string, object> {
                         { "ok", true },
                         { "message", usePrepareCli

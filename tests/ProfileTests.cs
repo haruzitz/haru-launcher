@@ -224,6 +224,17 @@ class ProfileTests
         ws = Optimizer.WarmupState();
         Check((int)ws["queued"] == 18936 && (int)ws["pending"] == 0 && (string)ws["status"] == "finalizando", "prepare-shaders completion parsed");
 
+        // Regression test for ANSI SGR sequences in real vodka.exe logs + startup queue drained completion
+        pipeLine.Invoke(null, new object[] { "\x1b[2m2026-12-13T16:19:08Z\x1b[0m INFO pipelines: those of the title's creations in earlier runs are queued \x1b[3mlisted\x1b[0m\x1b[2m=\x1b[0m83487 \x1b[3mqueued\x1b[0m\x1b[2m=\x1b[0m83487" });
+        ws = Optimizer.WarmupState();
+        Check((int)ws["queued"] == 83487 && (int)ws["pending"] == 83487, "ANSI queued=83487 parsed cleanly");
+        pipeLine.Invoke(null, new object[] { "INFO larp_gpu::host: 38.4 fps, (31584 being made)" });
+        ws = Optimizer.WarmupState();
+        Check((int)ws["queued"] == 83487 && (int)ws["pending"] == 31584, "being made does not overwrite larger queued=83487");
+        pipeLine.Invoke(null, new object[] { "INFO larp_gpu::pipeline::make: pipelines: startup queue drained, switching to steady workers \x1b[3mmade\x1b[0m\x1b[2m=\x1b[0m83487" });
+        ws = Optimizer.WarmupState();
+        Check((int)ws["queued"] == 83487 && (int)ws["pending"] == 0, "startup queue drained marks pending=0");
+
         Console.WriteLine("Native toggle, future LARP profile, duplicate protection, universal port install, VODKA warmup and LiveSync passed");
     }
 }
