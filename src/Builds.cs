@@ -373,8 +373,15 @@ namespace HaruLauncher
             lock (SizeCache)
             {
                 object[] cached;
-                if (SizeCache.TryGetValue(dir, out cached) && DateTime.Now - (DateTime)cached[0] < TimeSpan.FromMinutes(5))
-                    return (long)cached[1];
+                if (SizeCache.TryGetValue(dir, out cached))
+                {
+                    if (gamePid != 0 || DateTime.Now - (DateTime)cached[0] < TimeSpan.FromMinutes(5))
+                        return (long)cached[1];
+                }
+                else if (gamePid != 0)
+                {
+                    return 0L;
+                }
             }
             long size = Net.DirSize(dir);
             lock (SizeCache) { SizeCache[dir] = new object[] { DateTime.Now, size }; }
@@ -891,9 +898,43 @@ namespace HaruLauncher
                 env["LARP_FRAME_GENERATOR"] = "fsr";
                 env["LARP_FRAME_GENERATION"] = "2x";
             }
-            env["LARP_KEPT_MIPS_MB"] = mb >= 12000 ? "2560" : mb >= 8000 ? "1024" : "256";
+            if (isExternalCustom)
+            {
+                env["LARP_KEPT_MIPS_MB"] = mb >= 12000 ? "2560" : mb >= 8000 ? "1024" : "256";
+            }
+            else
+            {
+                env["LARP_KEPT_MIPS_MB"] = mb >= 16000 ? "2560" : mb >= 11500 ? "1536" : mb >= 9500 ? "512" : mb >= 7000 ? "256" : "128";
+            }
             env["LARP_VRS"] = "1";
             env["LARP_PRELOAD_NO_DEPTH"] = "auto";
+            if (!isExternalCustom)
+            {
+                int ramMb = Json.Int(Json.PathGetRaw(hardware, "ram.totalMb"), 16384);
+                if (Optimizer.IsAutoEnabled)
+                {
+                    env["LARP_DRIVER_CACHE_TRIM"] = "1";
+                    env["LARP_ARENA_KEEP"] = (Optimizer.Mode == "aggressive" || (mb > 0 && mb < 10000) || ramMb < 24000) ? "0" : "128";
+                    env["LARP_BG_ECORES"] = "1";
+                    env["LARP_DSTORAGE_CACHE_GB"] = "12";
+                }
+                else
+                {
+                    env.Remove("LARP_DRIVER_CACHE_TRIM");
+                    env.Remove("LARP_ARENA_KEEP");
+                    env.Remove("LARP_BG_ECORES");
+                    env.Remove("LARP_DSTORAGE_CACHE_GB");
+                }
+                try
+                {
+                    string sharedRes = Json.Str(Json.Opt(Graphics.ReadShared(), "resolution"), "");
+                    if (Regex.IsMatch(sharedRes, @"^\d{3,5}x\d{3,5}$"))
+                        env["LARP_RESOLUTION"] = sharedRes;
+                    else
+                        env.Remove("LARP_RESOLUTION");
+                }
+                catch { env.Remove("LARP_RESOLUTION"); }
+            }
             if (isExternalCustom)
             {
                 env["LARP_HIDE_PIPELINE_BANNER"] = "1";
@@ -952,6 +993,8 @@ namespace HaruLauncher
                 PreparePortDependencies(buildId, buildRoot, exe);
             }
 
+            Dictionary<string, object> hwReport = Hardware.Report();
+            string budgetArgs = "";
             if (larpCli)
             {
                 if (buildId == "clancy" || larp)
@@ -967,6 +1010,8 @@ namespace HaruLauncher
                     (string.IsNullOrWhiteSpace(extraArgs) ? "" : " " + extraArgs);
                 if (!externalVodka)
                 {
+                    budgetArgs = Optimizer.BuildLaunchBudgetArgs(exe, arguments, hwReport);
+                    if (budgetArgs.Length > 0) arguments += budgetArgs;
                     // For vodka.exe, shader-replace sits next to vodka.exe in bin/, while LARP_DATA_DIR points to buildRoot/data
                     workingDirectory = catalogVodka ? Path.GetDirectoryName(exe) : buildRoot;
                 }
@@ -987,6 +1032,7 @@ namespace HaruLauncher
                 Saves.SyncProfile(buildId,true);
                 if (!externalVodka) Graphics.SyncForLaunch(buildId);
                 if (!externalVodka) LiveSync.SyncModsToAllBuilds("pre-launch");
+                Optimizer.PrepareForLaunch(buildId);
                 ProcessStartInfo psi = new ProcessStartInfo(exe);
                 psi.WorkingDirectory = workingDirectory;
                 psi.UseShellExecute = false;
@@ -997,8 +1043,8 @@ namespace HaruLauncher
                 psi.EnvironmentVariables["VICELAUNCH_OPTIMIZED"] = "1";
                 psi.EnvironmentVariables["GTA6_GAME_DIR"] = gameFolder;
                 if (online) psi.EnvironmentVariables["VICELAUNCH_ONLINE"] = "1";
-                if (externalVodka) ConfigureVodka(psi, Hardware.Report());
-                else if (catalogVodka) ConfigureVodkaForProfile(psi, Hardware.Report(), buildRoot);
+                if (externalVodka) ConfigureVodka(psi, hwReport);
+                else if (catalogVodka) ConfigureVodkaForProfile(psi, hwReport, buildRoot);
                 else if (File.Exists(Path.Combine(Path.GetDirectoryName(exe),"shvi","plugins","NativeSettings.asi"))){
                     psi.EnvironmentVariables["LARP_DATA_DIR"]=Path.Combine(buildRoot,"data");
                     psi.EnvironmentVariables["LARP_CONTROLS_INI"]=Path.Combine(buildRoot,"controls.ini");
@@ -1021,6 +1067,19 @@ namespace HaruLauncher
                     psi.EnvironmentVariables["CLANCY_FSR_PATH"] = Path.Combine(Paths.Builds, "clancy", "bin", "fsr");
                     if (metricsFile.Length > 0) psi.EnvironmentVariables["CLANCY_METRICS"] = metricsFile;
                 }
+                if ((string.Equals(buildId, "clancy", StringComparison.OrdinalIgnoreCase) || (larpCli && !externalVodka && !catalogVodka)) && Optimizer.IsAutoEnabled)
+                {
+                    int vramMb = Json.Int(Json.PathGetRaw(hwReport, "gpu.vramMb"), 0);
+                    psi.EnvironmentVariables["CLANCY_SPARE_TRIM"] = "1";
+                    psi.EnvironmentVariables["CLANCY_ALLOCATOR"] = "mimalloc";
+                    psi.EnvironmentVariables["CLANCY_MIMALLOC_PURGE_DELAY"] = "100";
+                    psi.EnvironmentVariables["CLANCY_DSTORAGE_CACHE_GB"] = "12";
+                    if (vramMb > 0 && vramMb < 9500)
+                    {
+                        psi.EnvironmentVariables["CLANCY_KEEP_DRAWN_PIPELINES"] = "0";
+                        psi.EnvironmentVariables["CLANCY_KEEP_GRAPHICS_PIPELINES"] = "0";
+                    }
+                }
 
                 psi.CreateNoWindow = true;
                 psi.RedirectStandardOutput = true;
@@ -1041,8 +1100,9 @@ namespace HaruLauncher
                         if (!process.Start()) throw new InvalidOperationException("Não foi possível iniciar o processo.");
                         pid = process.Id;
                         gamePid = pid;
+                        Optimizer.NotifyGameStarted(pid, buildId);
                         if (String.IsNullOrEmpty(metricsFile)) DiscordPresence.Start(pid, online);
-                        WriteConsole(session, "Processo iniciado · PID " + pid);
+                        WriteConsole(session, "Processo iniciado · PID " + pid + (budgetArgs.Length > 0 ? " · VRAM Guard:" + budgetArgs : ""));
                         process.BeginOutputReadLine();
                         process.BeginErrorReadLine();
                     }
@@ -1068,6 +1128,7 @@ namespace HaruLauncher
                         lock (Updates.FilesLock) {
                             if (gamePid == pid) {
                                 gamePid = 0;
+                                Optimizer.NotifyGameExited(pid);
                                 try { Saves.SyncProfile(buildId,false); }
                                 catch (Exception ex) { Log.Write("saves.sync",ex.Message); WriteConsole(session,ex.Message); }
                             }

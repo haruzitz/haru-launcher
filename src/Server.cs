@@ -407,6 +407,8 @@ namespace HaruLauncher
                 case "POST /api/optimizer/trim":
                     return Optimizer.TrimRam(Json.Bool(Json.Opt(ctx.Body, "browsers"), false), Json.Bool(Json.Opt(ctx.Body, "launchers"), false));
                 case "POST /api/optimizer/power": return Optimizer.SetHighPerformancePower();
+                case "POST /api/optimizer/mode": return Optimizer.SetMode(Json.Str(Json.Opt(ctx.Body, "mode"), "smart"));
+                case "POST /api/optimizer/clean-temp": return Optimizer.CleanTempCaches(Json.Bool(Json.Opt(ctx.Body, "includeDstorage"), false));
                 case "GET /api/optimizer/warmup":
                     {
                         var state = Optimizer.WarmupState();

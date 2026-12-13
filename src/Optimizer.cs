@@ -9,10 +9,70 @@ using System.Text.RegularExpressions;
 
 namespace HaruLauncher
 {
+    [StructLayout(LayoutKind.Sequential)]
+    public struct LUID
+    {
+        public uint LowPart;
+        public int HighPart;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct TOKEN_PRIVILEGES_SINGLE
+    {
+        public uint PrivilegeCount;
+        public uint LuidLow;
+        public int LuidHigh;
+        public uint Attributes;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct PROCESS_POWER_THROTTLING_STATE
+    {
+        public uint Version;
+        public uint ControlMask;
+        public uint StateMask;
+    }
+
     public static class Native
     {
-        [DllImport("psapi.dll", SetLastError = true)]
+        [DllImport("psapi.dll", EntryPoint = "EmptyWorkingSet", SetLastError = true)]
         public static extern bool EmptyWorkingSet(IntPtr hProcess);
+
+        [DllImport("kernel32.dll", EntryPoint = "OpenProcess", SetLastError = true)]
+        public static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, int dwProcessId);
+
+        [DllImport("kernel32.dll", EntryPoint = "CloseHandle", SetLastError = true)]
+        public static extern bool CloseHandle(IntPtr hObject);
+
+        [DllImport("kernel32.dll", EntryPoint = "SetSystemFileCacheSize", SetLastError = true)]
+        public static extern bool SetSystemFileCacheSize(IntPtr MinimumFileCacheSize, IntPtr MaximumFileCacheSize, int Flags);
+
+        [DllImport("kernel32.dll", EntryPoint = "SetProcessInformation", SetLastError = true)]
+        public static extern bool SetProcessInformation(IntPtr hProcess, int ProcessInformationClass, ref PROCESS_POWER_THROTTLING_STATE ProcessInformation, int ProcessInformationSize);
+
+        [DllImport("ntdll.dll", EntryPoint = "NtSetSystemInformation")]
+        public static extern int NtSetSystemInformation(int SystemInformationClass, ref int SystemInformation, int SystemInformationLength);
+
+        [DllImport("advapi32.dll", EntryPoint = "OpenProcessToken", SetLastError = true)]
+        public static extern bool OpenProcessToken(IntPtr ProcessHandle, uint DesiredAccess, out IntPtr TokenHandle);
+
+        [DllImport("advapi32.dll", EntryPoint = "LookupPrivilegeValueW", CharSet = CharSet.Unicode, SetLastError = true)]
+        public static extern bool LookupPrivilegeValue(string lpSystemName, string lpName, out LUID lpLuid);
+
+        [DllImport("advapi32.dll", EntryPoint = "AdjustTokenPrivileges", SetLastError = true)]
+        public static extern bool AdjustTokenPrivileges(IntPtr TokenHandle, bool DisableAllPrivileges, ref TOKEN_PRIVILEGES_SINGLE NewState, int BufferLength, IntPtr PreviousState, IntPtr ReturnLength);
+
+        [DllImport("user32.dll", EntryPoint = "GetForegroundWindow")]
+        public static extern IntPtr GetForegroundWindow();
+
+        [DllImport("user32.dll", EntryPoint = "GetWindowThreadProcessId", SetLastError = true)]
+        public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+        [DllImport("winmm.dll", EntryPoint = "timeBeginPeriod")]
+        public static extern uint timeBeginPeriod(uint uPeriod);
+
+        [DllImport("winmm.dll", EntryPoint = "timeEndPeriod")]
+        public static extern uint timeEndPeriod(uint uPeriod);
     }
 }
 
@@ -25,13 +85,20 @@ namespace HaruLauncher
         public static Dictionary<string, object> Status()
         {
             Dictionary<string, object> status = new Dictionary<string, object>();
-            status["ram"] = RamInfo();
-            status["processes"] = TopProcesses(8);
+            Dictionary<string, object> hw = Hardware.Report();
+            Dictionary<string, object> ramPanel = MemoryPanel("status", false);
+            status["ram"] = ramPanel;
+            status["processes"] = TopProcesses(10);
             status["power"] = PowerPlan();
             status["gameMode"] = GameModeEnabled();
             status["pipelines"] = PipelineStatus(null);
             status["tips"] = Tips();
             status["virtualMemory"] = VirtualMemory();
+            status["mode"] = Mode;
+            status["automatic"] = IsAutoEnabled;
+            status["vramGuard"] = RecommendedVramGuard(hw);
+            status["session"] = SessionSnapshot();
+            status["tempCache"] = TempCacheSummary();
             return status;
         }
 
@@ -50,6 +117,32 @@ namespace HaruLauncher
             return ram;
         }
 
+        private static string ClassifyProcess(string lowerName, int pid, out string note)
+        {
+            if ((pid > 0 && pid == Builds.GamePid) || Array.IndexOf(GameRunnerNames, lowerName) >= 0)
+            {
+                note = "Jogo ativo (nunca tocado)";
+                return "game";
+            }
+            if (lowerName == "discord")
+            {
+                note = "Voz & Discord abertos (trim seguro)";
+                return "protected";
+            }
+            if (Array.IndexOf(CoreProtectedNames, lowerName) >= 0)
+            {
+                note = "Sistema / Áudio / Driver";
+                return "protected";
+            }
+            if (lowerName == "msedgewebview2" || lowerName == "haru launcher")
+            {
+                note = "Six Apples (EcoQoS no jogo)";
+                return "optimizable";
+            }
+            note = "2º plano (reduz RAM sem fechar)";
+            return "optimizable";
+        }
+
         public static List<Dictionary<string, object>> TopProcesses(int count)
         {
             List<Dictionary<string, object>> list = new List<Dictionary<string, object>>();
@@ -61,11 +154,19 @@ namespace HaruLauncher
                 {
                     try
                     {
+                        long wsMb = process.WorkingSet64 / (1024 * 1024);
+                        long privMb = process.PrivateMemorySize64 / (1024 * 1024);
+                        if (wsMb < 12 && privMb < 12) continue;
+                        string lower = process.ProcessName.ToLowerInvariant();
+                        string note;
+                        string role = ClassifyProcess(lower, process.Id, out note);
                         Dictionary<string, object> entry = new Dictionary<string, object>();
                         entry["name"] = process.ProcessName;
                         entry["pid"] = process.Id;
-                        entry["workingSetMb"] = process.WorkingSet64 / (1024 * 1024);
-                        entry["privateMb"] = process.PrivateMemorySize64 / (1024 * 1024);
+                        entry["workingSetMb"] = wsMb;
+                        entry["privateMb"] = privMb;
+                        entry["status"] = role;
+                        entry["note"] = note;
                         collected.Add(entry);
                     }
                     catch { }
@@ -73,6 +174,8 @@ namespace HaruLauncher
                 }
                 collected.Sort(delegate (Dictionary<string, object> a, Dictionary<string, object> b)
                 {
+                    int cmp = Json.Int(Json.Opt(b, "workingSetMb"), 0).CompareTo(Json.Int(Json.Opt(a, "workingSetMb"), 0));
+                    if (cmp != 0) return cmp;
                     return Json.Int(Json.Opt(b, "privateMb"), 0).CompareTo(Json.Int(Json.Opt(a, "privateMb"), 0));
                 });
                 for (int i = 0; i < collected.Count && list.Count < count; i++) list.Add(collected[i]);
@@ -96,9 +199,13 @@ namespace HaruLauncher
                 {
                     string output = process.StandardOutput.ReadToEnd();
                     process.WaitForExit(5000);
+                    string lower = output.ToLowerInvariant();
                     plan["active"] = output.Trim();
-                    plan["highPerformance"] = output.ToLowerInvariant().Contains("alto desempenho") ||
-                                             output.ToLowerInvariant().Contains("high performance");
+                    plan["highPerformance"] = lower.Contains("alto desempenho") ||
+                                             lower.Contains("high performance") ||
+                                             lower.Contains("desempenho máximo") ||
+                                             lower.Contains("desempenho maximo") ||
+                                             lower.Contains("ultimate performance");
                 }
             }
             catch { }
@@ -145,94 +252,709 @@ namespace HaruLauncher
             return vm;
         }
 
-        // ------------------------------------------------------------------ RAM cleanup
+        // ------------------------------------------------------------------ Smart RAM Cleaner & Long-Session Optimizer
 
-        [DllImport("user32.dll")]
-        private static extern bool IsIconic(IntPtr hwnd);
-        [DllImport("user32.dll")]
-        private static extern IntPtr GetForegroundWindow();
+        private const uint PROCESS_SET_QUOTA = 0x0100;
+        private const uint PROCESS_SET_INFORMATION = 0x0200;
+        private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+        private const uint TOKEN_ADJUST_PRIVILEGES = 0x0020;
+        private const uint TOKEN_QUERY = 0x0008;
+        private const uint SE_PRIVILEGE_ENABLED = 0x00000002;
+        private const int ProcessPowerThrottling = 4;
+        private const uint PROCESS_POWER_THROTTLING_CURRENT_VERSION = 1;
+        private const uint PROCESS_POWER_THROTTLING_EXECUTION_SPEED = 0x1;
+        private const int SystemMemoryListInformation = 80;
+        private const int MemoryFlushModifiedList = 3;
+        private const int MemoryPurgeStandbyList = 4;
+        private const int MemoryPurgeLowPriorityStandbyList = 5;
 
-        private static readonly object RamLock=new object();
+        private static readonly string[] CoreProtectedNames = {
+            "system", "idle", "registry", "memory compression", "smss", "csrss", "wininit",
+            "services", "lsass", "winlogon", "fontdrvhost", "dwm", "audiodg", "sihost",
+            "amdrsserv", "amdow", "atieclxx", "nvdisplay.container", "nvcontainer",
+            "rtkauduservice64", "igfxem", "ctfmon", "securityhealthservice", "msmpeng"
+        };
+
+        private static readonly string[] GameRunnerNames = {
+            "vodka", "vodka-custom", "clancy", "larp", "larp-amd", "larp-xmem", "minixs",
+            "victory", "revictory", "victory-xmem", "victory-bogdy", "jaxe", "miranda",
+            "vesper", "justcity", "darner", "mandy", "oceandrive", "cnf", "sherex",
+            "donnie", "gta6", "gta6-win64", "game_scarlett_master"
+        };
+
+        private static readonly object RamLock = new object();
+        private static readonly Dictionary<string, bool> BudgetBinaryCache = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        private static readonly Dictionary<string, object[]> PipelineCache = new Dictionary<string, object[]>(StringComparer.OrdinalIgnoreCase);
         private static Timer monitor;
-        private static bool automatic;
-        private static int pressureSamples,trackedPid;
-        private static long startMb,peakMb;
-        private static DateTime lastTrim=DateTime.MinValue;
-        private static Dictionary<string,object> lastResult;
-        private static readonly string[] Candidates={"chrome","firefox","msedge","brave","opera","telegram","notion","slack","whatsapp","steam","epicgameslauncher"};
+        private static bool automatic = true;
+        private static bool privilegesAttempted;
+        private static bool timer1msActive;
+        private static bool launcherEcoActive;
+        private static int pressureSamples, trackedPid, sessionSweeps;
+        private static long startMb, peakMb, lastSweepGameMb, sessionReclaimedMb;
+        private static DateTime lastTrim = DateTime.MinValue;
+        private static DateTime sessionStartUtc = DateTime.MinValue;
+        private static DateTime lastPeriodicSweepUtc = DateTime.MinValue;
+        private static string lastSweepReason = "";
+        private static Dictionary<string, object> lastResult;
 
-        internal static void StartMonitor(){
-            lock(RamLock){
-                automatic=Json.Bool(Config.Get("ram.auto",false),false);
-                if(monitor==null)monitor=new Timer(delegate{
-                    try{MemoryPanel("sample",false);}catch(Exception e){Log.Write("ram",e.Message);}
-                },null,15000,15000);
+        public static bool IsAutoEnabled
+        {
+            get { return Json.Bool(Config.Get("ram.auto.v2", true), true); }
+        }
+
+        public static string Mode
+        {
+            get
+            {
+                string m = Json.Str(Config.Get("optimizer.mode", "smart"), "smart").ToLowerInvariant();
+                if (m == "aggressive" || m == "conservative" || m == "smart") return m;
+                return "smart";
             }
         }
 
-        internal static bool Pressure(long total,long available){
-            return total>0 && available>=0 && available<=Math.Min(2048L,total/10);
+        public static Dictionary<string, object> SetMode(string mode)
+        {
+            lock (RamLock)
+            {
+                string clean = (mode ?? "").Trim().ToLowerInvariant();
+                if (clean != "aggressive" && clean != "conservative" && clean != "smart") clean = "smart";
+                Config.Set("optimizer.mode", clean);
+                LiveSync.Bump("optimizer", "Modo do otimizador alterado para " + clean);
+                return new Dictionary<string, object>
+                {
+                    { "ok", true },
+                    { "mode", clean },
+                    { "vramGuard", RecommendedVramGuard(Hardware.Report()) },
+                    { "message", "Perfil '" + clean + "' salvo e aplicado nas otimizações de sessão." }
+                };
+            }
         }
 
-        internal static Dictionary<string,object> MemoryPanel(string action,bool enabled){
-            lock(RamLock){
-                if(action=="auto"){
-                    Config.Set("ram.auto",enabled);
-                    automatic=enabled;
-                    pressureSamples=0;
+        internal static void StartMonitor()
+        {
+            lock (RamLock)
+            {
+                automatic = IsAutoEnabled;
+                TryEnableMemoryPrivileges();
+                if (monitor == null)
+                {
+                    monitor = new Timer(delegate
+                    {
+                        try { MemoryPanel("sample", false); }
+                        catch (Exception e) { Log.Write("ram", e.Message); }
+                    }, null, 10000, 10000);
                 }
-                int pid=Builds.GamePid;
-                long gameMb=0;
-                if(pid>0)try{
-                    using(var game=Process.GetProcessById(pid))gameMb=game.WorkingSet64/1048576;
-                }catch{pid=0;}
-                if(pid!=trackedPid){
-                    trackedPid=pid;
-                    startMb=peakMb=gameMb;
-                    pressureSamples=0;
+            }
+        }
+
+        internal static bool Pressure(long total, long available)
+        {
+            return total > 0 && available >= 0 && available <= Math.Min(3072L, Math.Max(2048L, total / 8));
+        }
+
+        private static void TryEnableMemoryPrivileges()
+        {
+            if (privilegesAttempted) return;
+            privilegesAttempted = true;
+            IntPtr token = IntPtr.Zero;
+            try
+            {
+                using (Process self = Process.GetCurrentProcess())
+                {
+                    if (!Native.OpenProcessToken(self.Handle, TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, out token) || token == IntPtr.Zero)
+                        return;
+                    string[] privs = { "SeIncreaseQuotaPrivilege", "SeProfileSingleProcessPrivilege" };
+                    foreach (string name in privs)
+                    {
+                        LUID luid;
+                        if (Native.LookupPrivilegeValue(null, name, out luid))
+                        {
+                            TOKEN_PRIVILEGES_SINGLE tp = new TOKEN_PRIVILEGES_SINGLE();
+                            tp.PrivilegeCount = 1;
+                            tp.LuidLow = luid.LowPart;
+                            tp.LuidHigh = luid.HighPart;
+                            tp.Attributes = SE_PRIVILEGE_ENABLED;
+                            Native.AdjustTokenPrivileges(token, false, ref tp, Marshal.SizeOf(typeof(TOKEN_PRIVILEGES_SINGLE)), IntPtr.Zero, IntPtr.Zero);
+                        }
+                    }
                 }
-                peakMb=Math.Max(peakMb,gameMb);
-                var ram=RamInfo();
-                long total=(long)ram["totalMb"],free=(long)ram["availableMb"];
-                bool low=Pressure(total,free);
-                if(action=="sample"){
-                    pressureSamples=automatic&&pid>0&&low?Math.Min(3,pressureSamples+1):0;
-                    if(pressureSamples>=3&&(DateTime.UtcNow-lastTrim).TotalMinutes>=10)TrimRam(true,true);
+            }
+            catch { }
+            finally
+            {
+                if (token != IntPtr.Zero)
+                {
+                    try { Native.CloseHandle(token); } catch { }
                 }
-                ram["automatic"]=automatic;
-                ram["pressure"]=low;
-                ram["startMb"]=startMb;
-                ram["gameMb"]=gameMb;
-                ram["peakMb"]=peakMb;
-                ram["last"]=lastResult;
+            }
+        }
+
+        private static void SetHighResTimer(bool enable)
+        {
+            try
+            {
+                if (enable && !timer1msActive)
+                {
+                    if (Native.timeBeginPeriod(1) == 0) timer1msActive = true;
+                }
+                else if (!enable && timer1msActive)
+                {
+                    Native.timeEndPeriod(1);
+                    timer1msActive = false;
+                }
+            }
+            catch { }
+        }
+
+        private static void BoostGameProcess(int pid)
+        {
+            if (pid <= 0) return;
+            try
+            {
+                using (Process game = Process.GetProcessById(pid))
+                {
+                    if (game.HasExited) return;
+                    try { game.PriorityClass = ProcessPriorityClass.AboveNormal; } catch { }
+                    try { game.PriorityBoostEnabled = true; } catch { }
+                }
+                IntPtr h = Native.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_INFORMATION, false, pid);
+                if (h != IntPtr.Zero)
+                {
+                    try
+                    {
+                        PROCESS_POWER_THROTTLING_STATE state = new PROCESS_POWER_THROTTLING_STATE();
+                        state.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
+                        state.ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED;
+                        state.StateMask = 0; // HighQoS: disable power throttling for the game
+                        Native.SetProcessInformation(h, ProcessPowerThrottling, ref state, Marshal.SizeOf(typeof(PROCESS_POWER_THROTTLING_STATE)));
+                    }
+                    finally { Native.CloseHandle(h); }
+                }
+            }
+            catch { }
+        }
+
+        private static void SetLauncherEcoMode(bool enable)
+        {
+            try
+            {
+                int selfId;
+                int selfSession;
+                using (Process self = Process.GetCurrentProcess())
+                {
+                    selfId = self.Id;
+                    selfSession = self.SessionId;
+                    try
+                    {
+                        self.PriorityClass = enable ? ProcessPriorityClass.BelowNormal : ProcessPriorityClass.Normal;
+                    }
+                    catch { }
+                }
+                string launcherMarker = Path.Combine(Paths.State, "webview");
+                foreach (Process p in Process.GetProcessesByName("msedgewebview2"))
+                {
+                    using (p)
+                    {
+                        try
+                        {
+                            if (p.SessionId != selfSession || p.Id == selfId) continue;
+                            string modPath = "";
+                            try { modPath = p.MainModule != null ? (p.MainModule.FileName ?? "") : ""; } catch { }
+                            if (modPath.Length > 0 && modPath.IndexOf("Discord", StringComparison.OrdinalIgnoreCase) >= 0) continue;
+                            try { p.PriorityClass = enable ? ProcessPriorityClass.BelowNormal : ProcessPriorityClass.Normal; } catch { }
+                            IntPtr h = Native.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_INFORMATION | PROCESS_SET_QUOTA, false, p.Id);
+                            if (h != IntPtr.Zero)
+                            {
+                                try
+                                {
+                                    PROCESS_POWER_THROTTLING_STATE state = new PROCESS_POWER_THROTTLING_STATE();
+                                    state.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
+                                    state.ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED;
+                                    state.StateMask = enable ? PROCESS_POWER_THROTTLING_EXECUTION_SPEED : 0u;
+                                    Native.SetProcessInformation(h, ProcessPowerThrottling, ref state, Marshal.SizeOf(typeof(PROCESS_POWER_THROTTLING_STATE)));
+                                    if (enable && Directory.Exists(launcherMarker)) Native.EmptyWorkingSet(h);
+                                }
+                                finally { Native.CloseHandle(h); }
+                            }
+                        }
+                        catch { }
+                    }
+                }
+                launcherEcoActive = enable;
+            }
+            catch { launcherEcoActive = false; }
+        }
+
+        public static void PrepareForLaunch(string buildId)
+        {
+            if (!IsAutoEnabled) return;
+            try
+            {
+                lock (RamLock)
+                {
+                    if ((DateTime.UtcNow - lastTrim).TotalSeconds > 10)
+                    {
+                        TrimRamCore(false, "pre-launch", true);
+                    }
+                }
+            }
+            catch (Exception ex) { Log.Write("optimizer.prelaunch", ex.Message); }
+        }
+
+        public static void NotifyGameStarted(int pid, string buildId)
+        {
+            lock (RamLock)
+            {
+                trackedPid = pid;
+                sessionSweeps = 0;
+                sessionReclaimedMb = 0;
+                lastSweepGameMb = 0;
+                lastSweepReason = "início da sessão";
+                sessionStartUtc = DateTime.UtcNow;
+                lastPeriodicSweepUtc = DateTime.UtcNow;
+                pressureSamples = 0;
+
+                if (IsAutoEnabled)
+                {
+                    BoostGameProcess(pid);
+                    SetHighResTimer(true);
+                    SetLauncherEcoMode(true);
+                }
+            }
+        }
+
+        public static void NotifyGameExited(int pid)
+        {
+            lock (RamLock)
+            {
+                if (pid <= 0 || trackedPid == pid)
+                {
+                    trackedPid = 0;
+                    sessionStartUtc = DateTime.MinValue;
+                    lastSweepGameMb = 0;
+                    pressureSamples = 0;
+                    SetHighResTimer(false);
+                    SetLauncherEcoMode(false);
+                }
+            }
+        }
+
+        private static Dictionary<string, object> SessionSnapshot()
+        {
+            Dictionary<string, object> s = new Dictionary<string, object>();
+            bool active = trackedPid > 0 && Builds.GamePid > 0;
+            double mins = active && sessionStartUtc != DateTime.MinValue
+                ? Math.Round((DateTime.UtcNow - sessionStartUtc).TotalMinutes, 1)
+                : 0;
+            s["active"] = active;
+            s["sweeps"] = sessionSweeps;
+            s["reclaimedMb"] = sessionReclaimedMb;
+            s["timer1ms"] = timer1msActive;
+            s["ecoMode"] = launcherEcoActive;
+            s["lastReason"] = lastSweepReason;
+            s["minutes"] = mins;
+            return s;
+        }
+
+        internal static Dictionary<string, object> MemoryPanel(string action, bool enabled)
+        {
+            lock (RamLock)
+            {
+                if (action == "auto")
+                {
+                    Config.Set("ram.auto.v2", enabled);
+                    Config.Set("ram.auto", enabled);
+                    automatic = enabled;
+                    pressureSamples = 0;
+                    if (trackedPid > 0 && Builds.GamePid > 0)
+                    {
+                        if (enabled)
+                        {
+                            BoostGameProcess(trackedPid);
+                            SetHighResTimer(true);
+                            SetLauncherEcoMode(true);
+                        }
+                        else
+                        {
+                            SetHighResTimer(false);
+                            SetLauncherEcoMode(false);
+                        }
+                    }
+                    LiveSync.Bump("optimizer", enabled ? "Otimizador automático anti-lag ativado" : "Otimizador automático desativado");
+                }
+                else
+                {
+                    automatic = IsAutoEnabled;
+                }
+
+                int pid = Builds.GamePid;
+                long gameMb = 0;
+                long gamePrivateMb = 0;
+                if (pid > 0)
+                {
+                    try
+                    {
+                        using (Process game = Process.GetProcessById(pid))
+                        {
+                            if (!game.HasExited)
+                            {
+                                gameMb = game.WorkingSet64 / 1048576L;
+                                gamePrivateMb = game.PrivateMemorySize64 / 1048576L;
+                            }
+                            else
+                            {
+                                pid = 0;
+                            }
+                        }
+                    }
+                    catch { pid = 0; }
+                }
+
+                if (pid != trackedPid)
+                {
+                    if (pid > 0)
+                    {
+                        trackedPid = pid;
+                        startMb = peakMb = gameMb;
+                        sessionStartUtc = DateTime.UtcNow;
+                        lastPeriodicSweepUtc = DateTime.UtcNow;
+                        lastSweepGameMb = Math.Max(gameMb, gamePrivateMb);
+                        sessionSweeps = 0;
+                        sessionReclaimedMb = 0;
+                        pressureSamples = 0;
+                        if (automatic)
+                        {
+                            BoostGameProcess(pid);
+                            SetHighResTimer(true);
+                            SetLauncherEcoMode(true);
+                        }
+                    }
+                    else if (trackedPid != 0)
+                    {
+                        NotifyGameExited(trackedPid);
+                        startMb = peakMb = 0;
+                    }
+                }
+
+                peakMb = Math.Max(peakMb, gameMb);
+                Dictionary<string, object> ram = RamInfo();
+                long total = (long)ram["totalMb"], free = (long)ram["availableMb"];
+                int load = (int)ram["loadPercent"];
+                bool low = Pressure(total, free);
+
+                if (action == "sample" && automatic && pid > 0)
+                {
+                    long gameFootprintMb = Math.Max(gameMb, gamePrivateMb);
+                    if (lastSweepGameMb <= 0 && gameFootprintMb > 0) lastSweepGameMb = gameFootprintMb;
+
+                    string m = Mode;
+                    long growthTriggerMb = m == "aggressive" ? 550L : m == "conservative" ? 1400L : 850L;
+                    int loadTriggerPct = m == "aggressive" ? 68 : m == "conservative" ? 84 : 75;
+                    double periodicMin = m == "aggressive" ? 2.5 : m == "conservative" ? 8.0 : 4.0;
+
+                    if ((DateTime.UtcNow - lastTrim).TotalSeconds >= 75)
+                    {
+                        string triggerReason = null;
+                        if (lastSweepGameMb > 0 && (gameFootprintMb - lastSweepGameMb) >= growthTriggerMb)
+                        {
+                            triggerReason = "crescimento de pipelines/streaming";
+                        }
+                        else if (low || load >= loadTriggerPct)
+                        {
+                            pressureSamples++;
+                            if (pressureSamples >= 2) triggerReason = "pressão de RAM";
+                        }
+                        else
+                        {
+                            pressureSamples = 0;
+                            if (lastPeriodicSweepUtc != DateTime.MinValue &&
+                                (DateTime.UtcNow - lastPeriodicSweepUtc).TotalMinutes >= periodicMin)
+                            {
+                                triggerReason = "manutenção preventiva de sessão";
+                            }
+                        }
+
+                        if (!string.IsNullOrEmpty(triggerReason))
+                        {
+                            TrimRamCore(false, triggerReason, false);
+                            lastSweepGameMb = gameFootprintMb;
+                            lastPeriodicSweepUtc = DateTime.UtcNow;
+                            pressureSamples = 0;
+                        }
+                    }
+                }
+
+                ram["automatic"] = automatic;
+                ram["mode"] = Mode;
+                ram["pressure"] = low;
+                ram["startMb"] = startMb;
+                ram["gameMb"] = gameMb;
+                ram["peakMb"] = peakMb;
+                ram["session"] = SessionSnapshot();
+                ram["vramGuard"] = RecommendedVramGuard(Hardware.Report());
+                ram["last"] = lastResult;
                 return ram;
             }
         }
 
-        public static Dictionary<string,object> TrimRam(bool includeBrowsers,bool includeLaunchers){
-            lock(RamLock){
-                if(lastResult!=null&&(DateTime.UtcNow-lastTrim).TotalSeconds<30)return lastResult;
-                long before=(long)RamInfo()["availableMb"];
-                int trimmed=0;
-                int session;
-                using(var self=Process.GetCurrentProcess())session=self.SessionId;
-                foreach(var p in Process.GetProcesses())using(p)try{
-                    int rank=Array.IndexOf(Candidates,p.ProcessName.ToLowerInvariant());
-                    if(rank<0||p.Id==Builds.GamePid||p.SessionId!=session||p.WorkingSet64<128L*1048576)continue;
-                    if((rank<5&&!includeBrowsers)||(rank>=8&&!includeLaunchers))continue;
-                    IntPtr window=p.MainWindowHandle;
-                    if(window==IntPtr.Zero||window==GetForegroundWindow()||!IsIconic(window))continue;
-                    if(Native.EmptyWorkingSet(p.Handle))trimmed++;
-                }catch(System.ComponentModel.Win32Exception){}catch(InvalidOperationException){}
-                lastTrim=DateTime.UtcNow;
-                pressureSamples=0;
-                long after=(long)RamInfo()["availableMb"];
-                lastResult=new Dictionary<string,object>{
-                    {"ok",true},{"trimmed",trimmed},{"availableBeforeMb",before},{"availableAfterMb",after},
-                    {"at",lastTrim.ToString("o",CultureInfo.InvariantCulture)}
+        public static Dictionary<string, object> TrimRam(bool includeBrowsers, bool includeLaunchers)
+        {
+            return TrimRamCore(true, "manual", false);
+        }
+
+        private static Dictionary<string, object> TrimRamCore(bool manual, string reason, bool bypassCooldown)
+        {
+            lock (RamLock)
+            {
+                double cooldown = manual ? 3.0 : 75.0;
+                if (!bypassCooldown && lastResult != null && (DateTime.UtcNow - lastTrim).TotalSeconds < cooldown)
+                {
+                    return lastResult;
+                }
+
+                TryEnableMemoryPrivileges();
+                Dictionary<string, object> beforeRam = RamInfo();
+                long beforeAvail = (long)beforeRam["availableMb"];
+                int loadBefore = (int)beforeRam["loadPercent"];
+
+                int selfId;
+                int selfSession;
+                using (Process self = Process.GetCurrentProcess())
+                {
+                    selfId = self.Id;
+                    selfSession = self.SessionId;
+                }
+
+                int fgPid = 0;
+                try
+                {
+                    IntPtr fgHwnd = Native.GetForegroundWindow();
+                    if (fgHwnd != IntPtr.Zero)
+                    {
+                        uint pidOut;
+                        Native.GetWindowThreadProcessId(fgHwnd, out pidOut);
+                        fgPid = (int)pidOut;
+                    }
+                }
+                catch { }
+
+                int trimmed = 0;
+                long workingSetReclaimedMb = 0;
+                bool discordRunning = false;
+
+                foreach (Process p in Process.GetProcesses())
+                {
+                    using (p)
+                    {
+                        try
+                        {
+                            string lower = p.ProcessName.ToLowerInvariant();
+                            if (lower == "discord") discordRunning = true;
+
+                            if (p.Id == selfId || p.Id == Builds.GamePid || p.SessionId != selfSession) continue;
+                            if (Array.IndexOf(CoreProtectedNames, lower) >= 0) continue;
+                            if (Array.IndexOf(GameRunnerNames, lower) >= 0) continue;
+                            if (fgPid > 0 && p.Id == fgPid && fgPid != selfId) continue;
+
+                            long wsBefore = p.WorkingSet64;
+                            if (wsBefore < 16L * 1048576L) continue;
+
+                            IntPtr h = Native.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_QUOTA, false, p.Id);
+                            if (h == IntPtr.Zero) continue;
+                            bool ok = false;
+                            try
+                            {
+                                ok = Native.EmptyWorkingSet(h);
+                            }
+                            finally
+                            {
+                                Native.CloseHandle(h);
+                            }
+
+                            if (ok)
+                            {
+                                trimmed++;
+                                try
+                                {
+                                    p.Refresh();
+                                    long wsAfter = p.WorkingSet64;
+                                    if (wsBefore > wsAfter)
+                                    {
+                                        workingSetReclaimedMb += (wsBefore - wsAfter) / 1048576L;
+                                    }
+                                }
+                                catch { }
+                            }
+                        }
+                        catch (System.ComponentModel.Win32Exception) { }
+                        catch (InvalidOperationException) { }
+                    }
+                }
+
+                try
+                {
+                    GC.Collect();
+                    GC.WaitForPendingFinalizers();
+                    GC.Collect();
+                    using (Process self = Process.GetCurrentProcess())
+                    {
+                        long selfBefore = self.WorkingSet64;
+                        if (Native.EmptyWorkingSet(self.Handle))
+                        {
+                            trimmed++;
+                            self.Refresh();
+                            if (selfBefore > self.WorkingSet64)
+                                workingSetReclaimedMb += (selfBefore - self.WorkingSet64) / 1048576L;
+                        }
+                    }
+                }
+                catch { }
+
+                bool fileCacheFlushed = false;
+                bool standbyPurged = false;
+                try
+                {
+                    fileCacheFlushed = Native.SetSystemFileCacheSize(new IntPtr(-1), new IntPtr(-1), 0);
+                }
+                catch { }
+                try
+                {
+                    int flushMod = MemoryFlushModifiedList;
+                    Native.NtSetSystemInformation(SystemMemoryListInformation, ref flushMod, 4);
+                    int purgeLow = MemoryPurgeLowPriorityStandbyList;
+                    int stLow = Native.NtSetSystemInformation(SystemMemoryListInformation, ref purgeLow, 4);
+                    if (stLow == 0) standbyPurged = true;
+                    if (manual || loadBefore >= 78)
+                    {
+                        int purgeStandby = MemoryPurgeStandbyList;
+                        int stFull = Native.NtSetSystemInformation(SystemMemoryListInformation, ref purgeStandby, 4);
+                        if (stFull == 0) standbyPurged = true;
+                    }
+                }
+                catch { }
+
+                lastTrim = DateTime.UtcNow;
+                pressureSamples = 0;
+                long afterAvail = (long)RamInfo()["availableMb"];
+                long freedAvail = Math.Max(0L, afterAvail - beforeAvail);
+                long effectiveReclaimed = Math.Max(workingSetReclaimedMb, freedAvail);
+
+                lastSweepReason = reason ?? "manual";
+                if (Builds.GamePid > 0)
+                {
+                    sessionSweeps++;
+                    sessionReclaimedMb += effectiveReclaimed;
+                }
+
+                string msg = string.Format(
+                    CultureInfo.InvariantCulture,
+                    "{0} MB recuperados em {1} processos (Discord e jogo intactos).",
+                    effectiveReclaimed, trimmed);
+
+                lastResult = new Dictionary<string, object>
+                {
+                    { "ok", true },
+                    { "trimmed", trimmed },
+                    { "reclaimedMb", effectiveReclaimed },
+                    { "workingSetReclaimedMb", workingSetReclaimedMb },
+                    { "freedAvailMb", freedAvail },
+                    { "availableBeforeMb", beforeAvail },
+                    { "availableAfterMb", afterAvail },
+                    { "fileCacheFlushed", fileCacheFlushed },
+                    { "standbyPurged", standbyPurged },
+                    { "discordSafe", true },
+                    { "discordRunning", discordRunning },
+                    { "reason", lastSweepReason },
+                    { "at", lastTrim.ToString("o", CultureInfo.InvariantCulture) },
+                    { "message", msg }
                 };
                 return lastResult;
             }
+        }
+
+        public static Dictionary<string, object> RecommendedVramGuard(Dictionary<string, object> hardware)
+        {
+            int vramMb = Json.Int(Json.PathGetRaw(hardware, "gpu.vramMb"), 0);
+            string mode = Mode;
+            bool enabled = IsAutoEnabled && mode != "conservative";
+            int cardBudgetMb = 0;
+            int streamBudgetMb = 0;
+            int keptMipsMb = vramMb >= 16000 ? 2560 : vramMb >= 11500 ? 1536 : vramMb >= 9500 ? 512 : vramMb >= 7000 ? 256 : 128;
+            int arenaKeepMb = (enabled && (mode == "aggressive" || vramMb < 10000)) ? 0 : 128;
+
+            if (enabled && vramMb > 0)
+            {
+                if (vramMb <= 6600)
+                {
+                    cardBudgetMb = Math.Max(3200, vramMb - 850);
+                    streamBudgetMb = 1350;
+                }
+                else if (vramMb <= 8700)
+                {
+                    cardBudgetMb = vramMb - (mode == "aggressive" ? 1200 : 1024);
+                    streamBudgetMb = mode == "aggressive" ? 1650 : 1850;
+                }
+                else if (vramMb <= 12800)
+                {
+                    cardBudgetMb = vramMb - 1100;
+                    streamBudgetMb = mode == "aggressive" ? 2500 : 0;
+                }
+            }
+
+            return new Dictionary<string, object>
+            {
+                { "enabled", enabled },
+                { "mode", mode },
+                { "vramMb", vramMb },
+                { "cardBudgetMb", cardBudgetMb },
+                { "streamBudgetMb", streamBudgetMb },
+                { "keptMipsMb", keptMipsMb },
+                { "arenaKeepMb", arenaKeepMb },
+                { "driverCacheTrim", enabled },
+                { "spareTrim", enabled }
+            };
+        }
+
+        internal static bool SupportsMemoryBudgetArgs(string exePath)
+        {
+            if (string.IsNullOrEmpty(exePath) || !File.Exists(exePath)) return false;
+            try
+            {
+                FileInfo fi = new FileInfo(exePath);
+                if (fi.Length > 100L * 1024L * 1024L) return false;
+                string key = fi.FullName + "|" + fi.LastWriteTimeUtc.Ticks;
+                lock (RamLock)
+                {
+                    bool cached;
+                    if (BudgetBinaryCache.TryGetValue(key, out cached)) return cached;
+                }
+                string ascii = System.Text.Encoding.GetEncoding(28591).GetString(File.ReadAllBytes(exePath));
+                bool supported = ascii.Contains("--card-budget") && ascii.Contains("--stream-budget");
+                lock (RamLock) { BudgetBinaryCache[key] = supported; }
+                return supported;
+            }
+            catch { return false; }
+        }
+
+        public static string BuildLaunchBudgetArgs(string exePath, string currentArgs, Dictionary<string, object> hardware)
+        {
+            if (!IsAutoEnabled || Mode == "conservative") return "";
+            if (!SupportsMemoryBudgetArgs(exePath)) return "";
+            Dictionary<string, object> guard = RecommendedVramGuard(hardware);
+            int cardBudget = Json.Int(Json.Opt(guard, "cardBudgetMb"), 0);
+            int streamBudget = Json.Int(Json.Opt(guard, "streamBudgetMb"), 0);
+            string existing = currentArgs ?? "";
+            string extra = "";
+            if (cardBudget > 0 && existing.IndexOf("--card-budget", StringComparison.OrdinalIgnoreCase) < 0)
+            {
+                extra += " --card-budget " + cardBudget.ToString(CultureInfo.InvariantCulture);
+            }
+            if (streamBudget > 0 && existing.IndexOf("--stream-budget", StringComparison.OrdinalIgnoreCase) < 0)
+            {
+                extra += " --stream-budget " + streamBudget.ToString(CultureInfo.InvariantCulture);
+            }
+            return extra;
         }
 
         public static Dictionary<string, object> SetHighPerformancePower()
@@ -240,7 +962,28 @@ namespace HaruLauncher
             Dictionary<string, object> result = new Dictionary<string, object>();
             try
             {
-                ProcessStartInfo psi = new ProcessStartInfo("powercfg", "/setactive 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c");
+                string chosenGuid = "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c";
+                string chosenName = "Alto Desempenho";
+                try
+                {
+                    ProcessStartInfo listPsi = new ProcessStartInfo("powercfg", "/list");
+                    listPsi.UseShellExecute = false;
+                    listPsi.RedirectStandardOutput = true;
+                    listPsi.CreateNoWindow = true;
+                    using (Process lp = Process.Start(listPsi))
+                    {
+                        string listOut = lp.StandardOutput.ReadToEnd();
+                        lp.WaitForExit(4000);
+                        if (listOut.IndexOf("e9a42b02-d5df-448d-aa00-03f14749eb61", StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            chosenGuid = "e9a42b02-d5df-448d-aa00-03f14749eb61";
+                            chosenName = "Desempenho Máximo";
+                        }
+                    }
+                }
+                catch { }
+
+                ProcessStartInfo psi = new ProcessStartInfo("powercfg", "/setactive " + chosenGuid);
                 psi.UseShellExecute = false;
                 psi.CreateNoWindow = true;
                 using (Process process = Process.Start(psi))
@@ -248,7 +991,7 @@ namespace HaruLauncher
                     process.WaitForExit(5000);
                 }
                 result["ok"] = true;
-                result["message"] = "Plano de energia 'Alto Desempenho' ativado.";
+                result["message"] = "Plano de energia '" + chosenName + "' ativado.";
             }
             catch (Exception ex)
             {
@@ -256,6 +999,199 @@ namespace HaruLauncher
                 result["error"] = ex.Message;
             }
             return result;
+        }
+
+        // ------------------------------------------------------------------ Safe Temp Cache Cleaner & Fast Pipeline Status
+
+        public static Dictionary<string, object> TempCacheSummary()
+        {
+            long tempBytes = 0;
+            long dstorageBytes = 0;
+            try
+            {
+                if (Directory.Exists(Paths.Cache))
+                {
+                    foreach (string dir in Directory.GetDirectories(Paths.Cache))
+                    {
+                        string leaf = Path.GetFileName(dir);
+                        if (leaf.StartsWith("install-", StringComparison.OrdinalIgnoreCase) ||
+                            leaf.StartsWith("restore-", StringComparison.OrdinalIgnoreCase) ||
+                            leaf.StartsWith("preserve-", StringComparison.OrdinalIgnoreCase) ||
+                            leaf.StartsWith("save-transfer-", StringComparison.OrdinalIgnoreCase))
+                        {
+                            tempBytes += DirBytesFast(dir);
+                        }
+                    }
+                }
+                if (Directory.Exists(Paths.Builds))
+                {
+                    foreach (string bDir in Directory.GetDirectories(Paths.Builds))
+                    {
+                        if (Path.GetFileName(bDir).StartsWith("_")) continue;
+                        string dataRoot = Path.Combine(bDir, "data");
+                        if (Directory.Exists(dataRoot))
+                        {
+                            foreach (string titleDir in Directory.GetDirectories(dataRoot))
+                            {
+                                string tDir = Path.Combine(titleDir, "temp");
+                                if (Directory.Exists(tDir)) tempBytes += DirBytesFast(tDir);
+                            }
+                        }
+                        string dsDir = Path.Combine(bDir, "cache", "dstorage");
+                        if (Directory.Exists(dsDir)) dstorageBytes += DirBytesFast(dsDir);
+                    }
+                }
+            }
+            catch { }
+
+            return new Dictionary<string, object>
+            {
+                { "tempBytes", tempBytes },
+                { "dstorageBytes", dstorageBytes },
+                { "totalCleanableBytes", tempBytes + dstorageBytes }
+            };
+        }
+
+        private static long DirBytesFast(string dir)
+        {
+            long sum = 0;
+            try
+            {
+                foreach (string f in Directory.GetFiles(dir, "*", SearchOption.AllDirectories))
+                {
+                    try { sum += new FileInfo(f).Length; } catch { }
+                }
+            }
+            catch { }
+            return sum;
+        }
+
+        public static Dictionary<string, object> CleanTempCaches(bool includeDstorage)
+        {
+            Dictionary<string, object> res = new Dictionary<string, object>();
+            res["ok"] = false;
+            try
+            {
+                if (includeDstorage) Builds.RequireGameClosed();
+
+                long freedBytes = 0;
+                int filesRemoved = 0;
+                DateTime staleCutoff = DateTime.UtcNow.AddMinutes(-10);
+
+                if (Directory.Exists(Paths.Cache))
+                {
+                    foreach (string dir in Directory.GetDirectories(Paths.Cache))
+                    {
+                        string leaf = Path.GetFileName(dir);
+                        if (leaf.StartsWith("install-", StringComparison.OrdinalIgnoreCase) ||
+                            leaf.StartsWith("restore-", StringComparison.OrdinalIgnoreCase) ||
+                            leaf.StartsWith("preserve-", StringComparison.OrdinalIgnoreCase) ||
+                            leaf.StartsWith("save-transfer-", StringComparison.OrdinalIgnoreCase))
+                        {
+                            try
+                            {
+                                if (Directory.GetLastWriteTimeUtc(dir) < staleCutoff || Builds.GamePid == 0)
+                                {
+                                    freedBytes += DirBytesFast(dir);
+                                    Directory.Delete(dir, true);
+                                    filesRemoved++;
+                                }
+                            }
+                            catch { }
+                        }
+                    }
+                }
+
+                if (Directory.Exists(Paths.Builds))
+                {
+                    foreach (string bDir in Directory.GetDirectories(Paths.Builds))
+                    {
+                        if (Path.GetFileName(bDir).StartsWith("_")) continue;
+
+                        string dataRoot = Path.Combine(bDir, "data");
+                        if (Directory.Exists(dataRoot))
+                        {
+                            foreach (string titleDir in Directory.GetDirectories(dataRoot))
+                            {
+                                string tempDir = Path.Combine(titleDir, "temp");
+                                if (Directory.Exists(tempDir))
+                                {
+                                    DeleteFilesInside(tempDir, ref freedBytes, ref filesRemoved);
+                                }
+                            }
+                        }
+
+                        string cacheDir = Path.Combine(bDir, "cache");
+                        if (Directory.Exists(cacheDir))
+                        {
+                            try
+                            {
+                                foreach (string tmp in Directory.GetFiles(cacheDir, "*.tmp", SearchOption.TopDirectoryOnly))
+                                {
+                                    try
+                                    {
+                                        FileInfo fi = new FileInfo(tmp);
+                                        if (fi.LastWriteTimeUtc < staleCutoff)
+                                        {
+                                            long len = fi.Length;
+                                            fi.Delete();
+                                            freedBytes += len;
+                                            filesRemoved++;
+                                        }
+                                    }
+                                    catch { }
+                                }
+                            }
+                            catch { }
+
+                            if (includeDstorage)
+                            {
+                                string dsDir = Path.Combine(cacheDir, "dstorage");
+                                if (Directory.Exists(dsDir))
+                                {
+                                    DeleteFilesInside(dsDir, ref freedBytes, ref filesRemoved);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                double freedMb = Math.Round(freedBytes / 1048576.0, 1);
+                res["ok"] = true;
+                res["freedBytes"] = freedBytes;
+                res["freedMb"] = freedMb;
+                res["filesRemoved"] = filesRemoved;
+                res["preservedPipelines"] = true;
+                res["message"] = filesRemoved > 0
+                    ? string.Format(CultureInfo.InvariantCulture, "{0} MB de arquivos temporários removidos ({1} itens). Seus pipelines compilados foram 100% preservados.", freedMb, filesRemoved)
+                    : "Nenhum cache temporário desnecessário encontrado. Seus pipelines compilados continuam intactos.";
+                LiveSync.Bump("optimizer", "Higiene de cache temporário concluída");
+            }
+            catch (Exception ex)
+            {
+                res["error"] = ex.Message;
+            }
+            return res;
+        }
+
+        private static void DeleteFilesInside(string dir, ref long freedBytes, ref int filesRemoved)
+        {
+            try
+            {
+                foreach (string f in Directory.GetFiles(dir, "*", SearchOption.AllDirectories))
+                {
+                    try
+                    {
+                        FileInfo fi = new FileInfo(f);
+                        long len = fi.Length;
+                        fi.Delete();
+                        freedBytes += len;
+                        filesRemoved++;
+                    }
+                    catch { }
+                }
+            }
+            catch { }
         }
 
         // ------------------------------------------------------------------ shader / pipeline cache
@@ -282,6 +1218,19 @@ namespace HaruLauncher
                 return folders;
             }
 
+            if (Directory.Exists(Paths.Builds))
+            {
+                foreach (string bDir in Directory.GetDirectories(Paths.Builds))
+                {
+                    if (Path.GetFileName(bDir).StartsWith("_")) continue;
+                    foreach (string c in new[] { "pipelines", "pipeline-cache", @"cache\pipelines", @"cache\shaders" })
+                    {
+                        string p = Path.Combine(bDir, c);
+                        if (Directory.Exists(p) && !folders.Contains(p)) folders.Add(p);
+                    }
+                }
+            }
+
             string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             string[] localCandidates =
             {
@@ -293,18 +1242,34 @@ namespace HaruLauncher
             foreach (string candidate in localCandidates)
             {
                 string path = Path.Combine(local, candidate);
-                if (Directory.Exists(path)) folders.Add(path);
+                if (Directory.Exists(path) && !folders.Contains(path)) folders.Add(path);
             }
             return folders;
         }
 
         public static Dictionary<string, object> PipelineStatus(string buildId)
         {
+            string cacheKey = buildId ?? "";
+            bool gameRunning = Builds.GamePid != 0;
+            lock (RamLock)
+            {
+                object[] cached;
+                if (PipelineCache.TryGetValue(cacheKey, out cached))
+                {
+                    DateTime at = (DateTime)cached[0];
+                    if (gameRunning || (DateTime.UtcNow - at).TotalSeconds < 60)
+                    {
+                        return (Dictionary<string, object>)cached[1];
+                    }
+                }
+            }
+
             Dictionary<string, object> result = new Dictionary<string, object>();
             List<Dictionary<string, object>> folders = new List<Dictionary<string, object>>();
             long totalSize = 0;
             long totalFiles = 0;
             DateTime newest = DateTime.MinValue;
+            SearchOption opt = gameRunning ? SearchOption.TopDirectoryOnly : SearchOption.AllDirectories;
 
             foreach (string folder in PipelineFolders(buildId))
             {
@@ -313,7 +1278,7 @@ namespace HaruLauncher
                 DateTime lastWrite = DateTime.MinValue;
                 try
                 {
-                    foreach (string file in Directory.GetFiles(folder, "*", SearchOption.AllDirectories))
+                    foreach (string file in Directory.GetFiles(folder, "*", opt))
                     {
                         try
                         {
@@ -344,6 +1309,12 @@ namespace HaruLauncher
             result["totalFiles"] = totalFiles;
             result["lastActivity"] = newest == DateTime.MinValue ? "" : newest.ToString("o", CultureInfo.InvariantCulture);
             result["compiling"] = newest != DateTime.MinValue && (DateTime.Now - newest).TotalMinutes < 5;
+            result["fastSkipped"] = gameRunning;
+
+            lock (RamLock)
+            {
+                PipelineCache[cacheKey] = new object[] { DateTime.UtcNow, result };
+            }
             return result;
         }
 

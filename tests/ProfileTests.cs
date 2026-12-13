@@ -257,6 +257,40 @@ class ProfileTests
             Check(File.Exists(Path.Combine(bSaves, "SARC0015~f3ad35e1a05a7da0", "v3", "0")), bid + " has auto post-prologue slot SARC0015");
         }
 
-        Console.WriteLine("Native toggle, future LARP profile, duplicate protection, universal port install, VODKA warmup, LiveSync and 3% prologue save preset passed");
+        // Regression tests for Smart Session Optimizer (VRAM Guard, Anti-Lag Env Vars, TrimRam & Safe Temp Cache Clean)
+        Check(Optimizer.IsAutoEnabled && Optimizer.Mode == "smart", "Optimizer auto anti-lag enabled with smart default");
+        Check(catPsi.EnvironmentVariables["LARP_KEPT_MIPS_MB"] == "256" &&
+              catPsi.EnvironmentVariables["LARP_DRIVER_CACHE_TRIM"] == "1" &&
+              catPsi.EnvironmentVariables["LARP_ARENA_KEEP"] == "0" &&
+              catPsi.EnvironmentVariables["LARP_BG_ECORES"] == "1" &&
+              catPsi.EnvironmentVariables["LARP_DSTORAGE_CACHE_GB"] == "12", "catalog vodka 8GB RX 7600 anti-lag & VRAM env vars");
+
+        string fakeBudgetExe = Path.Combine(Paths.Cache, "fake-budget-runner.exe");
+        Touch(fakeBudgetExe);
+        File.WriteAllText(fakeBudgetExe, "usage: --card-budget <MB> --stream-budget <MB>");
+        string budgetArgs = Optimizer.BuildLaunchBudgetArgs(fakeBudgetExe, "--console series-s", new Map { { "gpu", new Map { { "vramMb", 8192 } } } });
+        Check(budgetArgs.Contains("--card-budget 7168") && budgetArgs.Contains("--stream-budget 1850"), "VRAM Guard emits --card-budget and --stream-budget for 8 GB GPU");
+        string noDupArgs = Optimizer.BuildLaunchBudgetArgs(fakeBudgetExe, "--card-budget 6500 --stream-budget 1500", new Map { { "gpu", new Map { { "vramMb", 8192 } } } });
+        Check(noDupArgs == "", "VRAM Guard does not duplicate user budget args");
+
+        var trimRes = Optimizer.TrimRam(true, true);
+        Check(Json.Bool(Json.Opt(trimRes, "ok"), false) &&
+              Json.Bool(Json.Opt(trimRes, "discordSafe"), false) &&
+              Json.Int(Json.Opt(trimRes, "reclaimedMb"), -1) >= 0 &&
+              Json.Int(Json.Opt(trimRes, "availableBeforeMb"), 0) > 0 &&
+              Json.Int(Json.Opt(trimRes, "availableAfterMb"), 0) > 0, "Multi-stage TrimRam runs cleanly with Discord protected");
+
+        string tempFile = Path.Combine(Paths.Builds, "vodka-0-6-3", "data", "7952987A", "temp", "telemetrycache.dat");
+        string protectedPipeline = Path.Combine(Paths.Builds, "vodka-0-6-3", "cache", "pipelines", "created-pipelines.bin");
+        Touch(tempFile);
+        File.WriteAllBytes(tempFile, new byte[4096]);
+        Touch(protectedPipeline);
+        File.WriteAllBytes(protectedPipeline, new byte[128]);
+        var cleanRes = Optimizer.CleanTempCaches(false);
+        Check(Json.Bool(Json.Opt(cleanRes, "ok"), false) &&
+              Json.Bool(Json.Opt(cleanRes, "preservedPipelines"), false) &&
+              !File.Exists(tempFile) && File.Exists(protectedPipeline), "CleanTempCaches removes telemetry/temp while preserving compiled pipelines");
+
+        Console.WriteLine("Native toggle, future LARP profile, duplicate protection, universal port install, VODKA warmup, LiveSync, 3% save & Smart Optimizer passed");
     }
 }

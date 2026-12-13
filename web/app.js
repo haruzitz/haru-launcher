@@ -245,6 +245,7 @@ window.addEventListener('language-ready', () => {
   renderTopLivePill();
   renderHeroShowcase();
   if (document.getElementById('view-graphics').classList.contains('active')) renderGraphicsOverview();
+  if (document.getElementById('view-optimizer')?.classList.contains('active')) renderOptimizerPage();
   if (document.getElementById('view-saves').classList.contains('active')) renderSavesPage();
   if (document.getElementById('view-mods').classList.contains('active')) renderLocalMods();
 });
@@ -420,6 +421,7 @@ function loadView(view) {
   if (view === 'mods') { if (state.mods.length) renderMods(); else checkModNews(); loadLocalMods(); }
   if (view === 'saves') loadSaves();
   if (view === 'graphics') { loadGraphicsOverview(); refreshProfiles(); }
+  if (view === 'optimizer') loadOptimizerPage();
   if (view === 'game') refreshProfiles();
   if (view === 'downloads') loadDownloads();
 }
@@ -2495,6 +2497,208 @@ async function stopPrecompile() {
   } catch { toast('Falha ao cancelar a pré-compilação.', 'err'); }
 }
 
+/* ------------------------------ optimizer (Smart RAM, Long-Session Anti-Lag & Cache Hygiene) ------------------------------ */
+
+async function loadOptimizerPage() {
+  try {
+    state.optimizer = await api('/api/optimizer');
+    renderOptimizerPage();
+  } catch (e) { console.error(e); }
+}
+
+function renderOptimizerPage() {
+  const box = document.getElementById('optimizerDashboard');
+  if (!box) return;
+  const d = state.optimizer;
+  if (!d) {
+    box.innerHTML = `<div class="empty-state">${esc(tr('Loading telemetry…', 'Carregando telemetria…'))}</div>`;
+    return;
+  }
+
+  const ram = d.ram || {};
+  const vg = d.vramGuard || {};
+  const sess = d.session || {};
+  const power = d.power || {};
+  const vm = d.virtualMemory || {};
+  const pipes = d.pipelines || {};
+  const tc = d.tempCache || {};
+  const mode = d.mode || 'smart';
+  const procs = d.processes || [];
+  const fmtGb = mb => (Number(mb || 0) / 1024).toFixed(1) + ' GB';
+  const fmtMbVal = mb => Number(mb || 0) >= 1024 ? fmtGb(mb) : Math.max(0, Math.round(Number(mb || 0))) + ' MB';
+
+  const modes = [
+    {
+      id: 'smart',
+      title: tr('Smart (Recommended)', 'Inteligente (Recomendado)'),
+      desc: tr('Cleans RAM + Standby pre-launch and every 4 min or +850 MB game growth. Caps 8 GB VRAM cleanly without popping.',
+               'Limpa RAM + Standby antes de abrir e a cada 4 min ou +850 MB do jogo. Protege GPUs de 8 GB contra spillover sem travar.')
+    },
+    {
+      id: 'aggressive',
+      title: tr('Aggressive (Long Sessions / 8 GB GPU)', 'Agressivo (Sessões Longas / GPU 6–8 GB)'),
+      desc: tr('Tighter VRAM streaming budget, Arena Keep 0 MB and sweeps every 2.5 min or +550 MB pipeline growth.',
+               'Orçamento de VRAM mais enxuto, Arena Keep em 0 MB e varreduras a cada 2,5 min ou +550 MB de pipelines.')
+    },
+    {
+      id: 'conservative',
+      title: tr('Conservative', 'Conservador'),
+      desc: tr('Keeps background apps lightly touched and disables dynamic card/stream budget overrides.',
+               'Intervém apenas sob pressão alta (>84%) e desativa limites extras de VRAM/streaming.')
+    }
+  ];
+
+  box.innerHTML = `
+    <div class="view-head">
+      <div>
+        <h2>${esc(tr('Smart Session Optimizer', 'Otimizador de Sessão Longa'))}</h2>
+        <p class="muted">${esc(tr('Prevents progressive FPS drops from pipelines, streamed arenas and background RAM bloat — without ever closing Discord or apps.',
+          'Evita queda progressiva de FPS por acúmulo de pipelines, arenas de streaming e RAM em 2º plano — sem fechar Discord ou outros programas.'))}</p>
+      </div>
+      <div class="view-tools">
+        <button type="button" class="primary-btn small" id="optBtnTrimNow">${esc(tr('⚡ Clean RAM & Standby Now', '⚡ Limpar RAM & Standby Agora'))}</button>
+        <button type="button" class="outline-btn small" id="optBtnCleanTemp">${esc(tr('🧹 Clean Temp Caches', '🧹 Limpar Caches Temp.'))}</button>
+        <button type="button" class="ghost-btn small" id="optBtnHighPower">${esc(power.highPerformance ? tr('✓ High Performance Power', '✓ Energia: Alto Desempenho') : tr('🚀 Enable High Performance Power', '🚀 Ativar Alto Desempenho'))}</button>
+      </div>
+    </div>
+
+    <div class="opt-kpi-grid">
+      <div class="panel opt-kpi">
+        <span class="eyebrow">${esc(tr('SYSTEM RAM', 'MEMÓRIA RAM'))}</span>
+        <strong>${esc(fmtGb(ram.availableMb || 0))} ${esc(tr('free', 'livres'))}</strong>
+        <p class="muted">${esc(tr('Used:', 'Em uso:'))} ${esc(fmtGb(ram.usedMb || 0))} / ${esc(fmtGb(ram.totalMb || 0))} (${esc(ram.loadPercent || 0)}%)</p>
+      </div>
+      <div class="panel opt-kpi">
+        <span class="eyebrow">VRAM GUARD &amp; PIPELINES</span>
+        <strong>${esc(vg.enabled && vg.cardBudgetMb ? (fmtGb(vg.cardBudgetMb) + ' cap') : (vg.vramMb ? fmtGb(vg.vramMb) + ' GPU' : 'Auto'))}</strong>
+        <p class="muted">${esc(vg.streamBudgetMb ? ('Stream: ' + vg.streamBudgetMb + ' MB · Driver Cache Trim ON · Arena Decommit') : tr('Driver Cache Trim ON · Background workers offloaded', 'Driver Cache Trim ON · Arena Decommit · E-Cores'))}</p>
+      </div>
+      <div class="panel opt-kpi">
+        <span class="eyebrow">${esc(tr('LIVE SESSION ENGINE', 'MONITOR DE SESSÃO'))}</span>
+        <strong>${esc(sess.active ? (sess.sweeps + ' ' + tr('sweeps', 'varreduras') + ' (+' + fmtMbVal(sess.reclaimedMb || 0) + ')') : (d.automatic ? tr('Armed · 10s Watchdog', 'Armado · Monitor 10s') : tr('Manual only', 'Apenas manual')))}</strong>
+        <p class="muted">${esc(sess.active ? (`1ms Timer: ${sess.timer1ms ? 'ON' : 'OFF'} · EcoQoS Launcher: ${sess.ecoMode ? 'ON' : 'OFF'}`) : tr('Auto-boosts game AboveNormal + 1ms timer + Launcher EcoQoS', 'No jogo: Prioridade Acima do Normal + Timer 1ms + EcoQoS no launcher'))}</p>
+      </div>
+      <div class="panel opt-kpi">
+        <span class="eyebrow">${esc(tr('WINDOWS TUNING', 'SISTEMA & ENERGIA'))}</span>
+        <strong>${esc(power.highPerformance ? tr('High Performance', 'Alto Desempenho') : tr('Balanced Power', 'Equilibrado'))}</strong>
+        <p class="muted">${esc('Game Mode: ' + (d.gameMode ? 'ON' : 'OFF') + ' · Pagefile: ' + (vm.automatic ? 'Auto' : 'Manual'))}</p>
+      </div>
+    </div>
+
+    <section class="panel" style="margin-top:16px">
+      <div class="panel-head-inline">
+        <h3 class="panel-title">${esc(tr('Anti-Lag Profile', 'Perfil Anti-Lag'))}</h3>
+        <label class="neon-switch">
+          <input type="checkbox" id="optAutoToggle" ${d.automatic ? 'checked' : ''} />
+          <span class="neon-slider"></span>
+          <strong>${esc(tr('Auto-optimize before & during gameplay', 'Otimizar automaticamente antes e durante o jogo'))}</strong>
+        </label>
+      </div>
+      <div class="opt-mode-cards">
+        ${modes.map(m => `
+          <button type="button" class="opt-mode-card ${mode === m.id ? 'active' : ''}" data-opt-mode="${m.id}">
+            <strong>${esc(m.title)}</strong>
+            <p class="muted small-text">${esc(m.desc)}</p>
+          </button>
+        `).join('')}
+      </div>
+    </section>
+
+    <div class="grid-2" style="margin-top:16px">
+      <section class="panel">
+        <div class="panel-head-inline">
+          <h3 class="panel-title">${esc(tr('Cache Hygiene (Safe)', 'Higiene de Caches (Segura)'))}</h3>
+          <span class="badge ok">${esc(tr('Compiled Pipelines Protected', 'Pipelines Protegidos'))}</span>
+        </div>
+        <div class="spec-list">
+          <div class="spec-row">
+            <div>
+              <strong>${esc(tr('Compiled Shaders & Pipelines', 'Pipelines & Shaders Compilados'))}</strong>
+              <small class="muted">${esc(tr('Never deleted — keeps frame pacing smooth without recompiling', 'Nunca apagados — evita travamentos por recompilação'))}</small>
+            </div>
+            <span class="badge">${esc(bytes(pipes.totalSize || 0))} · ${esc((pipes.totalFiles || 0).toLocaleString())}</span>
+          </div>
+          <div class="spec-row">
+            <div>
+              <strong>${esc(tr('Telemetry & Stale Staging Temp', 'Telemetria & Temporários'))}</strong>
+              <small class="muted">telemetrycache.dat, *.tmp</small>
+            </div>
+            <button type="button" class="outline-btn small" id="optCleanTempRow">${esc(tr('Clean', 'Limpar'))} (${esc(bytes(tc.tempBytes || 0))})</button>
+          </div>
+          <div class="spec-row">
+            <div>
+              <strong>${esc(tr('DirectStorage Disk Cache', 'Cache DirectStorage (Texturas)'))}</strong>
+              <small class="muted">${esc(tr('Optional recycle with game closed (capped at 12 GB)', 'Reciclagem opcional com jogo fechado (teto de 12 GB)'))}</small>
+            </div>
+            <button type="button" class="ghost-btn small" id="optCleanDstorageRow">${esc(tr('Recycle', 'Reciclar'))} (${esc(bytes(tc.dstorageBytes || 0))})</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head-inline">
+          <h3 class="panel-title">${esc(tr('Processes in Memory', 'Processos em Memória'))}</h3>
+          <span class="badge ok">${esc(tr('Zero apps force-closed', 'Nenhum app é fechado'))}</span>
+        </div>
+        <div class="spec-list">
+          ${procs.map(p => {
+            const cls = p.status === 'game' ? 'pink' : (p.status === 'protected' ? 'ok' : '');
+            return `<div class="spec-row opt-proc-row">
+              <div>
+                <strong>${esc(p.name)}</strong>
+                <small class="muted">${esc(p.note || '')} · PID ${esc(p.pid)}</small>
+              </div>
+              <span class="badge ${cls}">${esc(p.workingSetMb)} MB</span>
+            </div>`;
+          }).join('')}
+        </div>
+      </section>
+    </div>
+  `;
+
+  document.getElementById('optBtnTrimNow').onclick = async () => {
+    const res = await api('/api/optimizer/trim', { method: 'POST', body: { browsers: true, launchers: true } });
+    toast(res.message || tr('RAM cleaned!', 'RAM limpa!'), 'ok');
+    loadOptimizerPage();
+  };
+  document.getElementById('optBtnCleanTemp').onclick = async () => {
+    const res = await api('/api/optimizer/clean-temp', { method: 'POST', body: { includeDstorage: false } });
+    toast(res.ok ? res.message : res.error, res.ok ? 'ok' : 'err');
+    loadOptimizerPage();
+  };
+  document.getElementById('optCleanTempRow').onclick = () => document.getElementById('optBtnCleanTemp').click();
+  document.getElementById('optCleanDstorageRow').onclick = () => {
+    confirmDialog(
+      tr('Recycle DirectStorage cache', 'Reciclar cache DirectStorage'),
+      tr('Remove cached streamed texture chunks so old areas do not bloat disk/RAM? Compiled shaders & pipelines remain untouched. The game must be closed.',
+         'Reciclar o cache de streaming de texturas (DirectStorage)? Seus shaders e pipelines compilados continuam 100% preservados. O jogo precisa estar fechado.'),
+      async () => {
+        const res = await api('/api/optimizer/clean-temp', { method: 'POST', body: { includeDstorage: true } });
+        toast(res.ok ? res.message : res.error, res.ok ? 'ok' : 'err');
+        loadOptimizerPage();
+      }
+    );
+  };
+  document.getElementById('optBtnHighPower').onclick = async () => {
+    const res = await api('/api/optimizer/power', { method: 'POST' });
+    toast(res.ok ? res.message : res.error, res.ok ? 'ok' : 'err');
+    loadOptimizerPage();
+  };
+  document.getElementById('optAutoToggle').onchange = async e => {
+    await api('/api/ram/auto', { method: 'POST', body: { enabled: e.target.checked } });
+    toast(e.target.checked ? tr('Auto Anti-Lag enabled!', 'Auto Anti-Lag ativado!') : tr('Auto Anti-Lag paused.', 'Auto Anti-Lag pausado.'), 'ok');
+    loadOptimizerPage();
+  };
+  box.querySelectorAll('[data-opt-mode]').forEach(btn => {
+    btn.onclick = async () => {
+      const m = btn.getAttribute('data-opt-mode');
+      const res = await api('/api/optimizer/mode', { method: 'POST', body: { mode: m } });
+      toast(res.ok ? res.message : (res.error || 'Erro'), res.ok ? 'ok' : 'err');
+      loadOptimizerPage();
+    };
+  });
+}
+
 /* ------------------------------ boot ------------------------------ */
 
 (async function boot() {
@@ -2508,5 +2712,8 @@ async function stopPrecompile() {
   refreshReadiness();
   refreshWarmup();
   await loadBuilds();
-  setInterval(loadHome, 20000);
+  setInterval(() => {
+    if (state.liveSync?.isPlaying && document.hidden) return;
+    loadHome();
+  }, 20000);
 })();

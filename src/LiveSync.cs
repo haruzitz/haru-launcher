@@ -30,6 +30,7 @@ namespace HaruLauncher
         private static string _lastSummary = "Vínculo em tempo real ativo";
         private static DateTime _playStartedUtc = DateTime.MinValue;
         private static int _lastTrackedPid;
+        private static int _gamePollSkip;
 
         // Cached community metrics
         private static readonly object CommunityLock = new object();
@@ -96,6 +97,7 @@ namespace HaruLauncher
                 {
                     _lastTrackedPid = 0;
                     _playStartedUtc = DateTime.MinValue;
+                    _gamePollSkip = 0;
                     Reconcile("game-exit");
                     if (_pendingModSync)
                     {
@@ -103,6 +105,16 @@ namespace HaruLauncher
                     }
                     Bump("session", "Partida encerrada · progresso sincronizado em todos os ports");
                     return;
+                }
+
+                if (pid != 0 && _lastTrackedPid == pid)
+                {
+                    _gamePollSkip++;
+                    if (_gamePollSkip % 3 != 0) return;
+                }
+                else
+                {
+                    _gamePollSkip = 0;
                 }
 
                 Reconcile("poll");
@@ -127,7 +139,16 @@ namespace HaruLauncher
                 }
                 Watchers.Clear();
 
-                WatchDir(Paths.Ensure(Paths.Builds), true);
+                // Never watch builds recursively — avoids kernel notifications on 85k+ cache/pipelines/blobs files
+                string buildsRoot = Paths.Ensure(Paths.Builds);
+                WatchDir(buildsRoot, false);
+                foreach (string bDir in Directory.GetDirectories(buildsRoot))
+                {
+                    if (Path.GetFileName(bDir).StartsWith("_")) continue;
+                    WatchDir(Paths.Ensure(Path.Combine(bDir, "data")), true);
+                    string modsSub = Path.Combine(bDir, "bin", "mods");
+                    if (Directory.Exists(modsSub)) WatchDir(modsSub, true);
+                }
                 WatchDir(Paths.Ensure(Path.Combine(Paths.Saves, "shared")), true);
                 WatchDir(Paths.Ensure(Paths.Mods), true);
 

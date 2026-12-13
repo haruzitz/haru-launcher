@@ -129,29 +129,77 @@ function showCache(result, id, wasRunning) {
 }
 (()=>{
  const el=id=>document.getElementById(id),trim=el('ramTrim'),auto=el('ramAuto'),out=el('ramResult');
+ const tempBtn=el('ramTempClean'),openOpt=el('ramOpenOptimizer'),discordBadge=el('ramDiscordBadge');
  const t=(en,pt)=>document.documentElement.lang.startsWith('pt')?pt:en;
  const gb=n=>(n/1024).toFixed(1)+' GB';
- let busy=false;
+ const fmtMb=n=>n>=1024?gb(n):Math.max(0,Math.round(n))+' MB';
+ let busy=false,lastPollMs=0,sessionActive=false;
+ if(openOpt)openOpt.onclick=()=>{const tab=document.querySelector('.tab[data-view="optimizer"]');if(tab)tab.click();};
+ async function cleanTemp(){
+   if(busy||!tempBtn)return;
+   busy=true;tempBtn.disabled=true;
+   try{
+     const res=await api('/api/optimizer/clean-temp',{method:'POST',body:{includeDstorage:false}});
+     if(typeof toast==='function')toast(res.ok?res.message:(res.error||'Falha ao limpar cache.'),res.ok?'ok':'err');
+     if(document.getElementById('view-optimizer')?.classList.contains('active')&&typeof loadOptimizerPage==='function')loadOptimizerPage();
+   }catch(e){if(typeof toast==='function')toast(e.message,'err');}
+   finally{tempBtn.disabled=false;busy=false;}
+ }
+ if(tempBtn)tempBtn.onclick=cleanTemp;
  async function update(action){
    if(busy||(!action&&document.hidden))return;
+   if(!action&&sessionActive&&Date.now()-lastPollMs<14000)return;
    busy=true;
    if(action){auto.disabled=trim.disabled=true}
    try{
-     if(action==='trim')await api('/api/optimizer/trim',{method:'POST',body:{browsers:true,launchers:true}});
+     let trimRes=null;
+     if(action==='trim'){
+       trimRes=await api('/api/optimizer/trim',{method:'POST',body:{browsers:true,launchers:true}});
+     }
      const d=action==='auto'?await api('/api/ram/auto',{method:'POST',body:{enabled:auto.getAttribute('aria-pressed')!=='true'}}):await api('/api/ram');
      if(!d.totalMb)throw Error('RAM');
-     el('ramTotal').textContent='RAM · '+gb(d.availableMb)+t(' free',' livres');
+     lastPollMs=Date.now();
+     const sess=d.session||{};
+     const vg=d.vramGuard||{};
+     sessionActive=!!(sess.active||d.gameMb>0);
+     el('ramTotal').textContent='RAM · '+gb(d.availableMb)+t(' free',' livres')+' ('+d.loadPercent+'%)';
      el('ramMeter').value=d.loadPercent;
      el('ramMeter').title=d.loadPercent+'%';
-     el('ramGame').textContent=d.gameMb?t('Game ','Jogo ')+gb(d.gameMb)+t(' · Peak ',' · Pico ')+gb(d.peakMb):t('Only minimized apps · Game and caches preserved','Só apps minimizados · Jogo e caches preservados');
+     if(discordBadge){
+       discordBadge.textContent=t('Discord & Game protected','Discord & Voz protegidos');
+     }
+     if(d.gameMb){
+       const sweepTxt=sess.sweeps?(t(' · Sweeps: ',' · Limpezas: ')+sess.sweeps+' (+'+fmtMb(sess.reclaimedMb||0)+')'):'';
+       const vramTxt=vg.cardBudgetMb?(t(' · VRAM Guard ',' · VRAM Guard ')+gb(vg.cardBudgetMb)):'';
+       el('ramGame').textContent=t('Game ','Jogo ')+gb(d.gameMb)+t(' · Peak ',' · Pico ')+gb(d.peakMb)+sweepTxt+vramTxt;
+     }else{
+       const vgReady=vg.enabled&&vg.cardBudgetMb?t('VRAM Guard '+gb(vg.cardBudgetMb)+' ready','VRAM Guard '+gb(vg.cardBudgetMb)+' pronto · '):'';
+       el('ramGame').textContent=vgReady+t('Reclaims Standby & background RAM without closing Discord','Libera RAM + Standby em 2º plano sem fechar Discord ou jogos');
+     }
      auto.setAttribute('aria-pressed',String(d.automatic));
-     auto.textContent=d.automatic?t('Auto: on','Auto: ligado'):t('Auto: off','Auto: desligado');
-     auto.title=t('During play, after 3 low RAM samples. At most once per 10 minutes.','Durante a partida, após 3 leituras de RAM baixa. No máximo uma vez a cada 10 minutos.');
-     const r=d.last;
-     const left=r?Math.ceil(30-(Date.now()-Date.parse(r.at))/1000):0;
-     out.textContent=r?new Date(r.at).toLocaleTimeString()+' · '+(r.trimmed?r.trimmed+' apps · '+gb(r.availableBeforeMb)+' → '+gb(r.availableAfterMb):t('No eligible apps trimmed','Nenhum app teve a memória reduzida')):d.pressure?t('Low memory','Pouca memória disponível'):auto.title;
+     auto.textContent=d.automatic?t('🛡️ Auto Anti-Lag: On','🛡️ Auto Anti-Lag: Ligado'):t('🛡️ Auto Anti-Lag: Off','🛡️ Auto Anti-Lag: Desligado');
+     auto.title=t('Auto-optimizes pre-launch + every 4 min or on pipeline/RAM growth during long sessions.','Otimiza antes de abrir e monitora crescimento de pipelines/RAM em sessões longas.');
+     const r=trimRes||d.last;
+     const left=r?Math.ceil(3-(Date.now()-Date.parse(r.at))/1000):0;
+     if(trimRes&&typeof toast==='function'){
+       const freed=trimRes.reclaimedMb||0;
+       toast(t(
+         `✓ Reclaimed ${fmtMb(freed)} across ${trimRes.trimmed} processes · Discord & voice intact`,
+         `✓ ${fmtMb(freed)} liberados em ${trimRes.trimmed} processos · Discord e voz intactos!`
+       ),'ok');
+     }
+     if(r){
+       const freed=r.reclaimedMb!==undefined?r.reclaimedMb:Math.max(0,(r.availableAfterMb||0)-(r.availableBeforeMb||0));
+       const sb=r.standbyPurged?t(' + Standby',' + Standby'):'';
+       out.textContent=new Date(r.at).toLocaleTimeString()+' · '+fmtMb(freed)+sb+t(' reclaimed · ',' liberados · ')+(r.trimmed||0)+t(' procs (Discord safe)',' processos (Discord salvo)');
+     }else{
+       out.textContent=d.pressure?t('High RAM usage — Auto Anti-Lag armed','RAM alta — Auto Anti-Lag preparado'):t('10s watchdog active · Pipeline cache preserved','Monitor a cada 10s ativo · Cache de pipelines preservado');
+     }
      trim.disabled=left>0;auto.disabled=false;
-     trim.textContent=t('Clean RAM','Limpar RAM')+(left>0?' · '+left+'s':'');
+     trim.textContent=t('⚡ Clean RAM','⚡ Limpar RAM')+(left>0?' · '+left+'s':'');
+     if(action==='auto'&&document.getElementById('view-optimizer')?.classList.contains('active')&&typeof loadOptimizerPage==='function'){
+       loadOptimizerPage();
+     }
    }catch(e){out.textContent=t('Memory check unavailable','Consulta de RAM indisponível');trim.disabled=false}
    finally{busy=false}
  }

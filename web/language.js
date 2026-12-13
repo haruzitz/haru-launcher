@@ -501,7 +501,7 @@
   const originals = new WeakMap();
   function translate(node) {
     if (node.nodeType !== Node.TEXT_NODE || !node.parentElement ||
-        node.parentElement.closest('script, style, pre, code, textarea, #nativeSettings, #essentials, #onlineDesk, #quick, #welcome, #tk, #tkEdit, #gameVideo, #launcherLanguage, #gfxQuickRows, #savePresetsGrid, #activeSaveCard, #savePlayersList, #liveSyncSummary, #liveSyncEvents, #liveCommunityPorts, #heroMetaStrip')) return;
+        node.parentElement.closest('script, style, pre, code, textarea, #nativeSettings, #essentials, #onlineDesk, #quick, #welcome, #tk, #tkEdit, #gameVideo, #launcherLanguage, #gfxQuickRows, #savePresetsGrid, #activeSaveCard, #savePlayersList, #liveSyncSummary, #liveSyncEvents, #liveCommunityPorts, #heroMetaStrip, #optimizerDashboard, #ramPanel')) return;
     const previous = originals.get(node);
     const raw = previous && node.data === previous.rendered ? previous.raw : node.data;
     const rendered = raw.replace(/\S[\s\S]*\S|\S/, window.haruText);

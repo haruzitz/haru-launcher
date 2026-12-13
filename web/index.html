@@ -110,6 +110,7 @@
     <button class="tab" data-view="saves"><span>Saves</span></button>
     <button class="tab" data-view="keys"><span>Teclas</span></button>
     <button class="tab" data-view="graphics"><span>Gráficos</span></button>
+    <button class="tab" data-view="optimizer"><span>Otimizar</span></button>
     <button class="tab" data-view="game"><span>Ajustes do jogo</span></button>
     <button class="tab" data-view="online"><span>Online</span></button>
     <button class="tab" data-view="downloads"><span>Downloads</span></button>
@@ -175,11 +176,24 @@
       <div class="home-section-label">Funções padrão vinculadas &amp; acesso rápido</div>
       <div id="quick" class="quick-cards"></div>
 
-      <section id="ramPanel" class="panel">
-        <div><strong id="ramTotal">RAM</strong><meter id="ramMeter" min="0" max="100" value="0" aria-label="RAM"></meter></div>
-        <div class="ramInfo"><span id="ramGame"></span><output id="ramResult" class="muted"></output></div>
-        <button type="button" id="ramTrim" class="outline-btn small">Limpar RAM</button>
-        <button type="button" id="ramAuto" class="outline-btn small" aria-pressed="false" disabled>Auto</button>
+      <section id="ramPanel" class="panel ram-smart-panel">
+        <div class="ram-meter-col">
+          <div class="ram-head-row">
+            <strong id="ramTotal">RAM</strong>
+            <span class="badge ok" id="ramDiscordBadge">Discord &amp; Voz protegidos</span>
+          </div>
+          <meter id="ramMeter" min="0" max="100" value="0" aria-label="RAM"></meter>
+        </div>
+        <div class="ramInfo">
+          <span id="ramGame"></span>
+          <output id="ramResult" class="muted"></output>
+        </div>
+        <div class="ram-actions">
+          <button type="button" id="ramTrim" class="primary-btn small">⚡ Limpar RAM</button>
+          <button type="button" id="ramAuto" class="outline-btn small" aria-pressed="true">🛡️ Auto Anti-Lag: Ligado</button>
+          <button type="button" id="ramTempClean" class="ghost-btn small" title="Limpa telemetria e caches temporários sem apagar pipelines compilados">🧹 Cache Temp.</button>
+          <button type="button" id="ramOpenOptimizer" class="ghost-btn small">Otimizador ▸</button>
+        </div>
       </section>
 
       <section id="essentials" class="panel"></section>
@@ -450,6 +464,11 @@
         <button class="ghost-btn" type="button" data-transfer="import">Importar perfil</button>
         <button class="ghost-btn" type="button" data-transfer="export">Exportar perfil</button>
       </details>
+    </section>
+
+    <!-- ---------- OTIMIZADOR ANTI-LAG ---------- -->
+    <section class="view" id="view-optimizer">
+      <div id="optimizerDashboard"></div>
     </section>
 
     <!-- ---------- AJUSTES DO JOGO ---------- -->
