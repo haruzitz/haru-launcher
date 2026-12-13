@@ -235,6 +235,28 @@ class ProfileTests
         ws = Optimizer.WarmupState();
         Check((int)ws["queued"] == 83487 && (int)ws["pending"] == 0, "startup queue drained marks pending=0");
 
-        Console.WriteLine("Native toggle, future LARP profile, duplicate protection, universal port install, VODKA warmup and LiveSync passed");
+        // Regression test for updated 3% post-prologue save preset ("Tá nervoso? Vai pescar")
+        var presets = Saves.Presets();
+        var prologo = presets.Find(p => Json.Str(Json.Opt(p, "id"), "") == "prologo");
+        Check(prologo != null && Json.Bool(Json.Opt(prologo, "availableLocal"), false), "prologo preset available locally");
+        Check(Json.Int(Json.Opt(prologo, "percent"), -1) == 3, "prologo preset parses 3%");
+        Check(Json.Str(Json.Opt(prologo, "mission"), "") == "Tá nervoso? Vai pescar", "prologo preset parses exact mission title");
+
+        var applyRes = Saves.ApplyPreset("prologo");
+        Check(Json.Bool(Json.Opt(applyRes, "ok"), false), "prologo preset applies cleanly");
+
+        var summary = Saves.LatestSaveSummary();
+        Check(Json.Bool(Json.Opt(summary, "hasSave"), false), "LatestSaveSummary detects applied save");
+        Check(Json.Int(Json.Opt(summary, "percent"), -1) == 3, "LatestSaveSummary parses 3%");
+        Check(Json.Str(Json.Opt(summary, "mission"), "") == "Tá nervoso? Vai pescar", "LatestSaveSummary parses exact mission title");
+
+        foreach (string bid in new[] { "vodka-0-6-3", "clancy" })
+        {
+            string bSaves = Path.Combine(Paths.Builds, bid, "data", "7952987A", "saves", "0009000000000001", "00000000-0000-0000-0000-00007952987a");
+            Check(File.Exists(Path.Combine(bSaves, "SARC0000~f3a9b4e1a0576c96", "v1", "0")), bid + " has manual post-prologue slot SARC0000");
+            Check(File.Exists(Path.Combine(bSaves, "SARC0015~f3ad35e1a05a7da0", "v3", "0")), bid + " has auto post-prologue slot SARC0015");
+        }
+
+        Console.WriteLine("Native toggle, future LARP profile, duplicate protection, universal port install, VODKA warmup, LiveSync and 3% prologue save preset passed");
     }
 }

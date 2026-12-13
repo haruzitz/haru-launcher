@@ -338,12 +338,12 @@ namespace HaruLauncher
                 "prologo",
                 "Prólogo Concluído",
                 "Prologue Completed",
-                "Comece direto em Leonida logo após a missão de abertura, evitando travamentos da introdução.",
-                "Start right after the opening mission in Leonida, skipping the crash-prone intro sequence.",
+                "Comece direto nas Keys com o Jason logo após concluir o Prólogo (Tá nervoso? Vai pescar), pulando toda a missão de abertura.",
+                "Start right at Jason's house in the Keys immediately after completing the Prologue, skipping the entire opening mission.",
                 "prologo.zip",
                 "",
-                1,
-                "Prólogo"));
+                3,
+                "Tá nervoso? Vai pescar"));
 
             list.Add(BuildPresetEntry(
                 "historia-70",
