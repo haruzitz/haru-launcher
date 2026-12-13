@@ -16,17 +16,18 @@ namespace HaruLauncher
         static Form owner;
         static readonly object gate=new object();
         internal static volatile string Available="";
-        internal static bool Managed {get{return owner!=null;}}
+        internal static bool Managed {get{return File.Exists(Path.Combine(Paths.Root,"haru.version"));}}
         internal static void Request(bool install){
             if(!Managed)return;
+            if(install && (owner==null || owner.IsDisposed))return;
             System.Threading.ThreadPool.QueueUserWorkItem(delegate{lock(gate)Check(owner,install);});
         }
         internal static void Watch(Form form)
         {
             // Only managed installations update themselves. Never overwrite a development checkout.
-            if (!File.Exists(Path.Combine(Paths.Root,"haru.version"))) return;
+            if (!Managed) return;
             owner=form;
-            watcher = new System.Threading.Timer(delegate { Request(false); },null,12000,6*60*60*1000);
+            watcher = new System.Threading.Timer(delegate { Request(false); },null,2500,6*60*60*1000);
             form.FormClosed += delegate { watcher.Dispose(); };
         }
         internal static bool Verify(string version,string hash,string signature)
@@ -41,7 +42,7 @@ namespace HaruLauncher
         }
         static void Check(Form form,bool install)
         {
-            if (form.IsDisposed) return;
+            if (form!=null && form.IsDisposed) return;
             try {
                 var current = new Version(File.ReadAllText(Path.Combine(Paths.Root,"haru.version")).Trim());
                 string raw=Net.Get(Base+"latest/download/update.json",15000);
@@ -52,12 +53,12 @@ namespace HaruLauncher
                 Failed=false;
                 if(new Version(version)<=current){Available="";return;}
                 Available=version;
-                if(!install)return;
+                if(!install || form==null || form.IsDisposed)return;
                 bool en=Convert.ToString(Config.Get("ui.language","en"))=="en";
                 bool ok=(bool)form.Invoke(new Func<bool>(delegate {
-                    return MessageBox.Show(form,(en?"Download and install Haru Launcher ":"Baixar e instalar o Haru Launcher ")+version+
+                    return MessageBox.Show(form,(en?"Download and install Six Apples ":"Baixar e instalar o Six Apples ")+version+
                         (en?"? Finish any downloads first. Haru will close.":"? Termine os downloads antes. O Haru será fechado."),
-                        "Haru Launcher",MessageBoxButtons.YesNo,MessageBoxIcon.Information)==DialogResult.Yes;
+                        "Six Apples",MessageBoxButtons.YesNo,MessageBoxIcon.Information)==DialogResult.Yes;
                 }));
                 if (!ok) return;
                 Builds.RequireGameClosed();
@@ -77,8 +78,8 @@ namespace HaruLauncher
             } catch(Exception ex) {
                 Log.Write("app.update",ex.Message);
                 Failed=true;
-                if(install && !form.IsDisposed) {
-                    MessageBox.Show((Convert.ToString(Config.Get("ui.language","en"))=="en" ? "Update unavailable. Close the game and try again later.\n" : "Atualização indisponível. Feche o jogo e tente novamente.\n")+ex.Message,"Haru Launcher");
+                if(install && form!=null && !form.IsDisposed) {
+                    MessageBox.Show((Convert.ToString(Config.Get("ui.language","en"))=="en" ? "Update unavailable. Close the game and try again later.\n" : "Atualização indisponível. Feche o jogo e tente novamente.\n")+ex.Message,"Six Apples");
                 }
             }
         }

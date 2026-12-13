@@ -5,7 +5,7 @@
 **Your builds, your saves, one place to play.**  
 **Suas builds, seus saves, um só lugar para jogar.**
 
-[**Download for Windows x64**](https://github.com/haruzitz/haru-launcher/releases/latest/download/HaruLauncherSetup.exe) · [Releases & SHA-256](https://github.com/haruzitz/haru-launcher/releases/latest) · [Português](#português) · [Report a problem](https://github.com/haruzitz/haru-launcher/issues)
+[**Download for Windows x64**](https://github.com/haruzitz/haru-launcher/releases/latest/download/HaruLauncherSetup.exe) · [Releases & SHA-256](https://github.com/haruzitz/haru-launcher/releases/latest) · [Discord](https://discord.gg/YRrU96Wbh9) · [Português](#português) · [Report a problem](https://github.com/haruzitz/haru-launcher/issues)
 
 ![Haru first launch](welcome.png)
 

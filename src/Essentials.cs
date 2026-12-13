@@ -93,14 +93,22 @@ internal static class Essentials {
     static string Bin(string id){
         if(!Regex.IsMatch(id,@"^[a-zA-Z0-9_-][\w.-]*$")) return "";
         string dir=Path.Combine(Paths.Builds,id);
-        string bin=Path.Combine(dir,"bin");
-        if(!Directory.Exists(bin))return "";
+        if(!Directory.Exists(dir)) return "";
         string declared=DeclaredExe(dir);
         if(declared!=""&&File.Exists(declared)){
             string folder=Path.GetFullPath(Path.GetDirectoryName(declared));
-            if(string.Equals(folder,Path.GetFullPath(bin),StringComparison.OrdinalIgnoreCase))return bin;
+            string fullDir=Path.GetFullPath(dir).TrimEnd('\\');
+            if(string.Equals(folder,fullDir,StringComparison.OrdinalIgnoreCase)||
+               folder.StartsWith(fullDir+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))
+                return folder;
         }
-        if(File.Exists(Path.Combine(bin,"clancy.exe"))||File.Exists(Path.Combine(bin,"larp.exe")))return bin;
+        string bin=Path.Combine(dir,"bin");
+        if(Directory.Exists(bin)){
+            string foundInBin=Optimizer.FindExecutableInDirectory(bin);
+            if(!string.IsNullOrEmpty(foundInBin))return Path.GetDirectoryName(foundInBin);
+        }
+        string foundAny=Optimizer.FindExecutableInDirectory(dir);
+        if(!string.IsNullOrEmpty(foundAny))return Path.GetDirectoryName(foundAny);
         return "";
     }
     static string DeclaredExe(string dir){
@@ -152,7 +160,9 @@ internal static class Essentials {
         bool vise=Vise(bin);
         var m=Read(bin);
         var items=new List<Map>();
+        bool isVodka=Builds.IsVodkaBuild(build);
         if(build!=Builds.VodkaId)foreach(var p in baseline){
+            if(isVodka && (p.Id=="hook" || p.Id=="native")) continue;
             string v=Installed(bin,m,p.Id);
             Package next;
             lock(gate)latest.TryGetValue(p.Id,out next);
@@ -162,7 +172,7 @@ internal static class Essentials {
         }
         lock(gate)return new Map{{"items",items},{"mods",catalog.FindAll(delegate(Map item){var current=Mods.InstalledState(Field(item,"id"));return current!=null&&Field(current,"version")!=Field(item,"version");})},{"checking",checking},{"failed",failed+(AppUpdate.Failed?1:0)},
             {"style",Field(m,"style")},{"auto",Config.Get("essentials.auto",true)},{"app",AppUpdate.Available},{"managed",AppUpdate.Managed},
-            {"edition",bin==""?"":vise?"vise":"scripthook"},{"native",NativeState(build,bin)}};
+            {"edition",bin==""?"":vise?"vise":"scripthook"},{"native",NativeState(build,bin)},{"offline",OfflineOnly(build==Builds.VodkaId?Path.GetDirectoryName(Builds.VodkaExe):bin)}};
     }
     static void Put(string path,byte[] bytes,string backup,List<Action> undo){
         Paths.Ensure(Path.GetDirectoryName(path));
@@ -215,14 +225,30 @@ internal static class Essentials {
         m[p.Id]=p.Version;
         if(p.Id=="icons")m["style"]=style;
     }
+    static bool OfflineOnly(string bin){
+        return !String.IsNullOrEmpty(bin)&&(File.Exists(Path.Combine(bin,"shvi","ScriptHookVI.dll"))||File.Exists(Path.Combine(NativeDir(bin),"NativeSettings.asi")));
+    }
+    static void ToggleNative(string id,bool enable){
+        lock(Updates.FilesLock){
+            Builds.RequireGameClosed();
+            string bin=Bin(id);
+            if(bin==""||id==Builds.VodkaId)throw new IOException("Unsupported build / Build incompatível");
+            string path=Path.Combine(NativeDir(bin),"NativeSettings.asi");
+            string off=path+".disabled";
+            File.Move(enable?off:path,enable?path:off);
+        }
+    }
     internal static void BeforeLaunch(string id,bool online){
         string bin=id==Builds.VodkaId?Path.GetDirectoryName(Builds.VodkaExe):Bin(id);
         if(online){
-            bool host=bin!=""&&(File.Exists(Path.Combine(bin,"shvi","ScriptHookVI.dll"))||File.Exists(Path.Combine(NativeDir(bin),"NativeSettings.asi")));
+            bool host=OfflineOnly(bin);
             if(host)throw new IOException("Native Settings / ScriptHook VI: offline only · somente modo história.");
             return;
         }
-        if(id!=Builds.VodkaId && Json.Bool(Config.Get("essentials.auto",true),true))Apply(id,false,"");
+        if(id!=Builds.VodkaId && !Builds.IsVodkaBuild(id) && Json.Bool(Config.Get("essentials.auto",true),true))Apply(id,false,"");
+        else if(id!=Builds.VodkaId && Builds.IsVodkaBuild(id) && Json.Bool(Config.Get("essentials.auto",true),true)){
+            try{TrueKeys.ApplyPackage(baseline[0]);}catch{}
+        }
     }
     internal static void Apply(string id,bool update,string style){
         lock(Updates.FilesLock){
@@ -240,6 +266,7 @@ internal static class Essentials {
                 foreach(var p in baseline){
                     if(p.Id!="keys"&&bin=="")continue;
                     if(p.Id=="hook"&&vise)continue;
+                    if(p.Id=="native"&&File.Exists(Path.Combine(NativeDir(bin),"NativeSettings.asi.disabled")))continue;
                     Package source=p;
                     if(p.Id=="native"&&vise)source=Find(nativeVise)??nativeVise;
                     string v=Installed(bin,m,p.Id);
@@ -342,6 +369,11 @@ internal static class Essentials {
                         if(TrueKeys.Hash(path)!=hashes[file])throw new IOException("File changed / Arquivo alterado");
                         File.Replace(tmp,path,Path.Combine(Paths.Ensure(Path.Combine(Paths.Backups,"native-settings")),build+"-"+file+".bak"));
                     }finally{if(File.Exists(tmp))File.Delete(tmp);}
+                    if(!f10 || build != Builds.VodkaId){
+                        var syncMap=new Dictionary<string,string>();
+                        syncMap[key]=next;
+                        LiveSync.PropagateSettingsFromLauncher(build,file,syncMap);
+                    }
                     return new Map{{"ok",true}};
                 }
                 string section=row.ParentNode!=null&&row.ParentNode is System.Xml.XmlElement?((System.Xml.XmlElement)row.ParentNode).GetAttribute("label"):"";
@@ -355,7 +387,7 @@ internal static class Essentials {
         }catch(Exception e){return new Map{{"error",e.Message}};}
     }
     internal static Map NativeState(string build,string bin){
-        if(build==Builds.VodkaId && Builds.VodkaExe!="" && Environment.GetEnvironmentVariable("LARP_HARU_F10")!="0")
+        if(((build==Builds.VodkaId && Builds.VodkaExe!="") || (build!=Builds.VodkaId && Builds.IsVodkaBuild(build))) && Environment.GetEnvironmentVariable("LARP_HARU_F10")!="0")
             return new Map{{"edition","f10"},{"installed",false},{"active",false},{"reason",""},{"log",""},
                 {"ready",File.Exists(Graphics.NativeProfile(build))},{"auto",Environment.GetEnvironmentVariable("LARP_HARU_AUTO")!="0"}};
         var state=new Map{{"edition",bin==""?"":Vise(bin)?"vise":"scripthook"},{"installed",false},{"active",false},{"reason",""},{"log",""}};
@@ -363,6 +395,7 @@ internal static class Essentials {
         string dir=NativeDir(bin);
         bool installed=File.Exists(Path.Combine(dir,"NativeSettings.asi"))&&File.Exists(Path.Combine(dir,"NativeSettings.xml"));
         state["installed"]=installed;
+        state["disabled"]=!installed&&File.Exists(Path.Combine(dir,"NativeSettings.asi.disabled"));
         if(!installed)return state;
         string log=Vise(bin)?ViseLog(bin):Path.Combine(bin,"shvi","shvi.log");
         state["log"]=log;
@@ -409,6 +442,7 @@ internal static class Essentials {
             if(action=="check"){Check(true);Updates.StartCheck(true);AppUpdate.Request(false);}
             else if(action=="app")AppUpdate.Request(true);
             else if(action=="auto")Config.Set("essentials.auto",Json.Bool(Json.Opt(body,"enabled"),true));
+            else if(action=="native")ToggleNative(Field(body,"build"),Json.Bool(Json.Opt(body,"enabled"),false));
             else if(action=="apply")Apply(Field(body,"build"),true,Field(body,"style"));
             else throw new IOException("Unknown action");
             return new Map{{"ok",true}};

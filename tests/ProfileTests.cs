@@ -102,5 +102,128 @@ class ProfileTests
         NativeSettings();
         Environment.SetEnvironmentVariable("LARP_HARU_VODKA", "0");
         Check(Builds.Installed().Count == 1 && (string)Builds.Installed()[0]["id"] == "clancy", "official catalog");
+        var flags=BindingFlags.Static|BindingFlags.NonPublic;
+        var action=typeof(Builds).Assembly.GetType("HaruLauncher.Essentials").GetMethod("ActionRequest",flags);
+        var record=typeof(Builds).GetMethod("RecordExit",flags);
+        foreach(int code in new[]{0,1,0})record.Invoke(null,new object[]{"sample",code});
+        var sessions=(Map)typeof(Builds).GetMethod("SessionTotals",flags).Invoke(null,null);
+        var stats=(Map)sessions["sample"];
+        Check((int)stats["clean"]==2 && (int)stats["total"]==3,"local session totals");
+        Console.WriteLine("Session totals: 2 clean exits in 3 runs");
+        string plugin=Path.Combine(Paths.Builds,"clancy","bin","shvi","plugins","NativeSettings.asi");
+        Touch(plugin);
+        foreach(bool enabled in new[]{false,true}){
+            var result=(Map)action.Invoke(null,new object[]{new Map{{"action","native"},{"build","clancy"},{"enabled",enabled}}});
+            Check((bool)result["ok"] && File.Exists(plugin)==enabled && File.Exists(plugin+".disabled")!=enabled,"native toggle");
+        }
+        string future=Path.Combine(Paths.Builds,"future");
+        Touch(Path.Combine(future,"bin","larp.exe"));
+        string ini=Path.Combine(future,"data","7952987A","settings.ini");
+        Touch(ini);
+        File.WriteAllText(ini,"frame_rate = 60\nprivate_key = 1");
+        var shared=(Map)typeof(Graphics).GetMethod("ReadShared",flags).Invoke(null,null);
+        Check((string)shared["frame_rate"]=="60" && !shared.ContainsKey("private_key"),"shared graphics");
+        string mod=Path.Combine(Workspace.ModsLocal,"duplicate");
+        Touch(Path.Combine(mod,"first"));
+        Touch(Path.Combine(mod+".disabled","second"));
+        Check(!(bool)LocalMods.Toggle("duplicate",false)["ok"] && File.Exists(Path.Combine(mod,"first")) && File.Exists(Path.Combine(mod+".disabled","second")),"duplicate preserved");
+        Touch(Path.Combine(Workspace.ModsLocal,"HaruMenu.asi","payload","HaruMenu.asi"));
+        LiveSync.SyncModsToAllBuilds("test");
+        string deployed=Path.Combine(Paths.Builds,"clancy","bin","mods","HaruMenu.asi");
+        Check(File.Exists(deployed) && (bool)LocalMods.Toggle("HaruMenu.asi",false)["ok"] && !File.Exists(deployed),"mod live toggle");
+        Check((bool)LocalMods.Toggle("HaruMenu.asi",true)["ok"] && File.Exists(deployed),"mod live re-enable");
+        File.WriteAllText(Path.Combine(Paths.Builds,"future","data","7952987A","settings.ini"),"frame_rate = 120\n");
+        File.SetLastWriteTimeUtc(Path.Combine(Paths.Builds,"future","data","7952987A","settings.ini"),DateTime.UtcNow.AddSeconds(5));
+        LiveSync.Reconcile("test");
+        Check(File.ReadAllText(Path.Combine(Paths.Builds,"clancy","data","7952987A","settings.ini")).Contains("frame_rate = 120"),"live settings sync");
+
+        // Regression tests for universal port install, runner selection, and catalog VODKA support
+        var isVodka = typeof(Builds).GetMethod("IsVodkaBuild", flags);
+        Check(!(bool)isVodka.Invoke(null, new object[] { "clancy" }), "clancy is not vodka");
+        string probeDir = Path.Combine(Paths.Cache, "probe-exe");
+        Touch(Path.Combine(probeDir, "vodka-launcher.exe"));
+        File.WriteAllBytes(Path.Combine(probeDir, "vodka-launcher.exe"), new byte[4096]);
+        Touch(Path.Combine(probeDir, "vodka.exe"));
+        File.WriteAllBytes(Path.Combine(probeDir, "vodka.exe"), new byte[1024]);
+        Check(Path.GetFileName(Optimizer.FindExecutableInDirectory(probeDir)).Equals("vodka.exe", StringComparison.OrdinalIgnoreCase), "runner preferred over launcher helper");
+
+        string srcOnlyDir = Path.Combine(Paths.Cache, "src-only-pkg");
+        Touch(Path.Combine(srcOnlyDir, "vodka-main", "Cargo.toml"));
+        string srcZip = Path.Combine(Paths.Cache, "src-only.zip");
+        if (File.Exists(srcZip)) File.Delete(srcZip);
+        System.IO.Compression.ZipFile.CreateFromDirectory(srcOnlyDir, srcZip);
+        var badInstall = Builds.Install("broken-src", "Broken Source", srcZip, "", "", "v0.1.0", "");
+        Check(!Json.Bool(badInstall["ok"], false), "source-only zip rejected");
+
+        string rootPkgDir = Path.Combine(Paths.Cache, "root-win64-pkg");
+        Touch(Path.Combine(rootPkgDir, "vodka-launcher.exe"));
+        Touch(Path.Combine(rootPkgDir, "vodka.exe"));
+        Touch(Path.Combine(rootPkgDir, "shader-replace", "test.dxil"));
+        string winZip = Path.Combine(Paths.Cache, "vodka-win64-test.zip");
+        if (File.Exists(winZip)) File.Delete(winZip);
+        System.IO.Compression.ZipFile.CreateFromDirectory(rootPkgDir, winZip);
+        var goodInstall = Builds.Install("vodka-0-6-3", "vodka 0.6.3", winZip, "https://github.com/skuza-oss/vodka", "https://github.com/skuza-oss/vodka", "v0.7.0", "");
+        Check(Json.Bool(goodInstall["ok"], false), "root-level release zip installed");
+        Check(File.Exists(Path.Combine(Paths.Builds, "vodka-0-6-3", "bin", "vodka.exe")), "normalized into bin/vodka.exe");
+        Check((bool)isVodka.Invoke(null, new object[] { "vodka-0-6-3" }), "installed vodka-0-6-3 recognized by IsVodkaBuild");
+        var vodkaInstalled = Builds.Installed().Find(b => (string)b["id"] == "vodka-0-6-3");
+        Check(vodkaInstalled != null && (bool)vodkaInstalled["exeExists"] && (bool)vodkaInstalled["saveTransfer"], "catalog vodka playable & saveTransfer enabled");
+        Environment.SetEnvironmentVariable("LARP_HARU_F10", null);
+        var vodkaF10 = (Map)typeof(Builds).Assembly.GetType("HaruLauncher.Essentials")
+            .GetMethod("Native", flags)
+            .Invoke(null, new object[] { "vodka-0-6-3", null });
+        Check((string)((Map)vodkaF10["state"])["edition"] == "f10", "catalog vodka F10 native schema");
+
+        var cfgVodka = typeof(Builds).GetMethod("ConfigureVodkaForProfile", flags);
+        var catPsi = new ProcessStartInfo(Path.Combine(Paths.Builds, "vodka-0-6-3", "bin", "vodka.exe")) { UseShellExecute = false };
+        cfgVodka.Invoke(null, new object[] { catPsi, new Map { { "gpu", new Map { { "name", "AMD Radeon RX 7600" }, { "vramMb", 8192 } } } }, Path.Combine(Paths.Builds, "vodka-0-6-3") });
+        Check(catPsi.EnvironmentVariables["LARP_PIPELINE_BANNER"] == "startup" &&
+              catPsi.EnvironmentVariables["LARP_HIDE_PIPELINE_BANNER"] == null &&
+              catPsi.EnvironmentVariables["LARP_UPSCALER"] == "fsr" &&
+              catPsi.EnvironmentVariables["LARP_FRAME_GENERATOR"] == "fsr", "catalog vodka AMD FSR & startup banner");
+
+        string vBinDir = Path.Combine(Paths.Builds, "vodka-0-6-3", "bin");
+        Touch(Path.Combine(vBinDir, "streamline", "sl.interposer.dll"));
+        Touch(Path.Combine(vBinDir, "mfg", "MFGUnlocker.dll"));
+        var rtxCatPsi = new ProcessStartInfo(Path.Combine(vBinDir, "vodka.exe")) { UseShellExecute = false };
+        cfgVodka.Invoke(null, new object[] { rtxCatPsi, new Map { { "gpu", new Map { { "name", "NVIDIA GeForce RTX 4070" }, { "vramMb", 12288 } } } }, Path.Combine(Paths.Builds, "vodka-0-6-3") });
+        Check(rtxCatPsi.EnvironmentVariables["LARP_STREAMLINE_DIR"] == Path.Combine(vBinDir, "streamline") &&
+              rtxCatPsi.EnvironmentVariables["LARP_MFG_UNLOCKER"] == Path.Combine(vBinDir, "mfg", "MFGUnlocker.dll") &&
+              rtxCatPsi.EnvironmentVariables["LARP_UPSCALER"] == "dlss", "catalog vodka RTX Streamline & MFGUnlocker wired");
+
+        // Regression tests for PipelineProcess.Protocol & Optimizer.PipelineLine (VODKA + prepare-shaders)
+        Type ppType = typeof(Builds).Assembly.GetType("HaruLauncher.PipelineProcess");
+        MethodInfo protoMethod = ppType.GetMethod("Protocol", flags, null, new Type[] { typeof(string), typeof(bool).MakeByRefType(), typeof(bool).MakeByRefType() }, null);
+        string fakeVodka = Path.Combine(Paths.Cache, "fake-vodka.exe");
+        Touch(fakeVodka);
+        File.WriteAllText(fakeVodka, "LARP_PRELOAD ... every queued pipeline was made ... prepare-shaders");
+        object[] pArgs = new object[] { fakeVodka, false, false };
+        string proto = (string)protoMethod.Invoke(null, pArgs);
+        Check(proto == "LARP_" && !(bool)pArgs[1] && (bool)pArgs[2], "PipelineProcess.Protocol detects VODKA");
+
+        string fakePrepOnly = Path.Combine(Paths.Cache, "fake-prepare.exe");
+        Touch(fakePrepOnly);
+        File.WriteAllText(fakePrepOnly, "binary with prepare-shaders cli");
+        object[] pArgs2 = new object[] { fakePrepOnly, false, false };
+        string proto2 = (string)protoMethod.Invoke(null, pArgs2);
+        Check(proto2 == "PREPARE_" && (bool)pArgs2[1] && (bool)pArgs2[2], "PipelineProcess.Protocol detects PREPARE_");
+
+        MethodInfo pipeLine = typeof(Optimizer).GetMethod("PipelineLine", flags);
+        pipeLine.Invoke(null, new object[] { "INFO larp_gpu::cardmem: pipelines=75194" });
+        pipeLine.Invoke(null, new object[] { "INFO larp_gpu::host: 40.0 fps, (3989 being made)" });
+        Map ws = Optimizer.WarmupState();
+        Check((int)ws["queued"] == 79183 && (int)ws["pending"] == 3989, "VODKA pipeline progress parsed");
+        pipeLine.Invoke(null, new object[] { "every queued pipeline was made" });
+        ws = Optimizer.WarmupState();
+        Check((int)ws["pending"] == 0, "VODKA completion marker sets pending=0");
+
+        pipeLine.Invoke(null, new object[] { "scanning for shaders (files scanned: 10, unique shaders: 18936, processed: 5000)" });
+        ws = Optimizer.WarmupState();
+        Check((int)ws["queued"] == 18936 && (int)ws["pending"] == 13936, "prepare-shaders scan progress parsed");
+        pipeLine.Invoke(null, new object[] { "prepared     18936/18936 shaders (18000 cached, 936 newly translated, 500 pipelines, 0 skipped)" });
+        ws = Optimizer.WarmupState();
+        Check((int)ws["queued"] == 18936 && (int)ws["pending"] == 0 && (string)ws["status"] == "finalizando", "prepare-shaders completion parsed");
+
+        Console.WriteLine("Native toggle, future LARP profile, duplicate protection, universal port install, VODKA warmup and LiveSync passed");
     }
 }

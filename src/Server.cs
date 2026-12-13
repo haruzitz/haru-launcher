@@ -69,6 +69,11 @@ namespace HaruLauncher
                     (method == "POST" && !(context.Request.ContentType ?? "").StartsWith("application/json",StringComparison.OrdinalIgnoreCase)))
                 { context.Response.StatusCode = 403; context.Response.Close(); return; }
                 context.Response.Headers["X-Frame-Options"] = "DENY";
+                if (path.Equals("/api/local-mods/banner", StringComparison.OrdinalIgnoreCase))
+                {
+                    ServeModBanner(context);
+                    return;
+                }
                 if (path.StartsWith("/api/", StringComparison.OrdinalIgnoreCase))
                 {
                     HandleApi(context, method, path);
@@ -131,6 +136,18 @@ namespace HaruLauncher
 
             switch (ctx.Method + " " + p)
             {
+                case "GET /api/ui/start":
+                    return Json.Obj(Config.Get("ui.start",new Dictionary<string,object>()));
+                case "POST /api/ui/start":
+                    {
+                        var pins=new List<string>();
+                        foreach(object item in Json.Arr(Json.Opt(ctx.Body,"pins"))){
+                            string id=Json.Str(item,"");
+                            if(id.Length>0 && id.Length<=120 && pins.Count<100 && !pins.Contains(id))pins.Add(id);
+                        }
+                        Config.Set("ui.start",new Dictionary<string,object>{{"seen",true},{"introVersion",2},{"pins",pins.ToArray()}});
+                        return new Dictionary<string,object>{{"ok",true}};
+                    }
                 case "GET /api/ui/preferences":
                     {
                         var ui = Json.Obj(Config.Get("ui.preferences", new Dictionary<string, object>()));
@@ -253,15 +270,30 @@ namespace HaruLauncher
                 case "POST /api/downloads/cancel":
                     return new Dictionary<string, object> { { "ok", Downloads.Cancel(Json.Str(Json.Opt(ctx.Body, "id"), "")) } };
 
+                case "GET /api/sync/status": return LiveSync.Status();
+                case "POST /api/sync/now":
+                    {
+                        LiveSync.SyncModsToAllBuilds("manual");
+                        return LiveSync.Reconcile("manual");
+                    }
+                case "POST /api/sync/options":
+                    {
+                        if (ctx.Body.ContainsKey("globalSettingsSync"))
+                            LiveSync.GlobalSettingsSync = Json.Bool(Json.Opt(ctx.Body, "globalSettingsSync"), true);
+                        if (ctx.Body.ContainsKey("autoSaveBackup"))
+                            Saves.AutoBackupOnPlay = Json.Bool(Json.Opt(ctx.Body, "autoSaveBackup"), true);
+                        return LiveSync.Status();
+                    }
+                case "GET /api/community/live": return LiveSync.CommunityStatus(ctx.Query.ContainsKey("refresh"));
                 case "GET /api/mods/seen": return Mods.Seen(null);
                 case "POST /api/mods/seen": return Mods.Seen(ctx.Body);
-                case "GET /api/mods/fr": return Mods.France(ctx.Query.ContainsKey("refresh"));
                 case "GET /api/mods":
                     {
                         Dictionary<string, object> payload = new Dictionary<string, object>();
                         payload["catalog"] = Mods.Catalog(ctx.Query.ContainsKey("refresh"));
                         payload["offline"] = Mods.Offline;
                         payload["installed"] = Mods.Installed();
+                        payload["localMods"] = LocalMods.List();
                         payload["multiplayer"] = Builds.MultiplayerMods();
                         return payload;
                     }
@@ -284,8 +316,38 @@ namespace HaruLauncher
                         Dictionary<string, object> payload = new Dictionary<string, object>();
                         payload["roots"] = Saves.List();
                         payload["backups"] = Saves.ListBackups();
+                        payload["activeSave"] = Saves.LatestSaveSummary();
+                        payload["slots"] = Saves.AllSlotsSummary();
+                        payload["presets"] = Saves.Presets();
+                        payload["autoBackup"] = Saves.AutoBackupOnPlay;
+                        payload["players"] = Saves.PlayersState();
+                        payload["savesFolder"] = Saves.SharedVaultRoot;
+                        payload["backupsFolder"] = Workspace.SavesBackups;
                         return payload;
                     }
+                case "GET /api/saves/presets":
+                    {
+                        Dictionary<string, object> payload = new Dictionary<string, object>();
+                        payload["presets"] = Saves.Presets();
+                        payload["activeSave"] = Saves.LatestSaveSummary();
+                        payload["slots"] = Saves.AllSlotsSummary();
+                        payload["autoBackup"] = Saves.AutoBackupOnPlay;
+                        payload["players"] = Saves.PlayersState();
+                        return payload;
+                    }
+                case "POST /api/saves/preset":
+                    return Saves.ApplyPreset(Json.Str(Json.Opt(ctx.Body, "id"), ""));
+                case "POST /api/saves/import":
+                    return Saves.ImportExternalZip(Json.Str(Json.Opt(ctx.Body, "path"), ""));
+                case "POST /api/saves/auto-backup":
+                    {
+                        Saves.AutoBackupOnPlay = Json.Bool(Json.Opt(ctx.Body, "enabled"), true);
+                        return new Dictionary<string, object> { { "ok", true }, { "autoBackup", Saves.AutoBackupOnPlay } };
+                    }
+                case "POST /api/saves/player/switch":
+                    return Saves.SwitchPlayer(Json.Str(Json.Opt(ctx.Body, "name"), ""));
+                case "POST /api/saves/player/remove":
+                    return Saves.RemovePlayer(Json.Str(Json.Opt(ctx.Body, "name"), ""));
                 case "POST /api/saves/backup":
                     {
                         List<string> ids = new List<string>();
@@ -299,6 +361,20 @@ namespace HaruLauncher
                 case "POST /api/backups/delete":
                     return new Dictionary<string, object> { { "ok", Saves.DeleteBackup(Json.Str(Json.Opt(ctx.Body, "name"), "")) } };
 
+                case "GET /api/graphics/overview":
+                    return Graphics.Overview(ctx.Query.ContainsKey("build") ? ctx.Query["build"] : "");
+                case "POST /api/graphics/preset":
+                    return Graphics.ApplyPresetUniversal(
+                        Json.Str(Json.Opt(ctx.Body, "preset"), "equilibrio"),
+                        Json.Str(Json.Opt(ctx.Body, "build"), ""),
+                        Json.Bool(Json.Opt(ctx.Body, "syncAll"), true));
+                case "POST /api/graphics/quick":
+                    return Graphics.SaveQuickOption(
+                        Json.Str(Json.Opt(ctx.Body, "build"), ""),
+                        Json.Str(Json.Opt(ctx.Body, "key"), ""),
+                        Json.Str(Json.Opt(ctx.Body, "value"), ""));
+                case "POST /api/graphics/reset":
+                    return Graphics.ResetToDefaults(Json.Str(Json.Opt(ctx.Body, "build"), ""));
                 case "GET /api/graphics":
                     {
                         Dictionary<string, object> payload = new Dictionary<string, object>();
@@ -435,6 +511,7 @@ namespace HaruLauncher
         {
             Dictionary<string, object> status = new Dictionary<string, object>();
             status["builds"] = Builds.Installed();
+            status["sessions"] = Builds.SessionTotals();
             status["multiplayer"] = Builds.MultiplayerMods();
             status["installedMods"] = Mods.Installed();
             status["ram"] = Optimizer.RamInfo();
@@ -443,6 +520,7 @@ namespace HaruLauncher
             status["updates"] = Updates.Status();
             status["lastUpdateCheck"] = Updates.LastCheck.ToString("o", CultureInfo.InvariantCulture);
             status["startedAt"] = ProcessStart_Time();
+            status["sync"] = LiveSync.Status();
             return status;
         }
 
@@ -513,6 +591,35 @@ namespace HaruLauncher
             context.Response.OutputStream.Close();
         }
 
+        private static void ServeModBanner(HttpListenerContext context)
+        {
+            Dictionary<string, string> q = ParseQuery(context.Request.Url.Query);
+            string id = q.ContainsKey("id") ? Path.GetFileName(q["id"]) : "";
+            if (string.IsNullOrEmpty(id)) { context.Response.StatusCode = 404; context.Response.Close(); return; }
+            string[] candidates = new[]
+            {
+                Path.Combine(Workspace.ModsLocal, id, "payload", "banner.png"),
+                Path.Combine(Workspace.ModsLocal, id + ".disabled", "payload", "banner.png"),
+                Path.Combine(Workspace.ModsLocal, id, "payload", "banner.jpg"),
+                Path.Combine(Workspace.ModsCatalog, id, "payload", "banner.png")
+            };
+            foreach (string c in candidates)
+            {
+                if (File.Exists(c))
+                {
+                    byte[] data = File.ReadAllBytes(c);
+                    context.Response.StatusCode = 200;
+                    context.Response.ContentType = MimeType(c);
+                    context.Response.ContentLength64 = data.Length;
+                    context.Response.OutputStream.Write(data, 0, data.Length);
+                    context.Response.OutputStream.Close();
+                    return;
+                }
+            }
+            context.Response.StatusCode = 404;
+            context.Response.Close();
+        }
+
         private static void ServeStatic(HttpListenerContext context, string path)
         {
             string relative = Uri.UnescapeDataString(path).TrimStart('/');
@@ -532,22 +639,72 @@ namespace HaruLauncher
                 return;
             }
 
-            byte[] bytes = File.ReadAllBytes(full);
-            context.Response.StatusCode = 200;
+            FileInfo fi = new FileInfo(full);
+            long totalLen = fi.Length;
             context.Response.ContentType = MimeType(full);
-            context.Response.Headers["Cache-Control"] = "no-cache";
-            context.Response.ContentLength64 = bytes.Length;
+            context.Response.Headers["Accept-Ranges"] = "bytes";
+            context.Response.Headers["Cache-Control"] = full.EndsWith(".woff2", StringComparison.OrdinalIgnoreCase) ? "public, max-age=86400" : "no-cache";
 
             bool isHead = string.Equals(context.Request.HttpMethod, "HEAD", StringComparison.OrdinalIgnoreCase);
-            if (isHead)
-            {
-                context.Response.Close();
-                return;
-            }
+            string rangeHeader = context.Request.Headers["Range"];
 
             try
             {
-                context.Response.OutputStream.Write(bytes, 0, bytes.Length);
+                long start = 0;
+                long end = totalLen - 1;
+                bool isPartial = false;
+
+                if (!string.IsNullOrEmpty(rangeHeader) && rangeHeader.StartsWith("bytes=", StringComparison.OrdinalIgnoreCase) && totalLen > 0)
+                {
+                    string spec = rangeHeader.Substring(6).Split(',')[0].Trim();
+                    int dash = spec.IndexOf('-');
+                    if (dash >= 0)
+                    {
+                        string sPart = spec.Substring(0, dash).Trim();
+                        string ePart = spec.Substring(dash + 1).Trim();
+                        long parsedStart, parsedEnd;
+                        if (sPart.Length > 0 && long.TryParse(sPart, out parsedStart)) start = parsedStart;
+                        if (ePart.Length > 0 && long.TryParse(ePart, out parsedEnd)) end = parsedEnd;
+                        if (start >= 0 && start < totalLen && end >= start)
+                        {
+                            if (end >= totalLen) end = totalLen - 1;
+                            isPartial = true;
+                        }
+                    }
+                }
+
+                long sendLen = totalLen == 0 ? 0 : (end - start + 1);
+                if (isPartial)
+                {
+                    context.Response.StatusCode = 206;
+                    context.Response.Headers["Content-Range"] = string.Format(CultureInfo.InvariantCulture, "bytes {0}-{1}/{2}", start, end, totalLen);
+                }
+                else
+                {
+                    context.Response.StatusCode = 200;
+                }
+                context.Response.ContentLength64 = sendLen;
+
+                if (isHead || sendLen == 0)
+                {
+                    context.Response.Close();
+                    return;
+                }
+
+                using (FileStream fs = new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                {
+                    if (start > 0) fs.Seek(start, SeekOrigin.Begin);
+                    byte[] buffer = new byte[65536];
+                    long remaining = sendLen;
+                    while (remaining > 0)
+                    {
+                        int toRead = (int)Math.Min(buffer.Length, remaining);
+                        int read = fs.Read(buffer, 0, toRead);
+                        if (read <= 0) break;
+                        context.Response.OutputStream.Write(buffer, 0, read);
+                        remaining -= read;
+                    }
+                }
                 context.Response.OutputStream.Close();
             }
             catch (Exception ex)
@@ -568,11 +725,15 @@ namespace HaruLauncher
                 case ".json": return "application/json; charset=utf-8";
                 case ".svg": return "image/svg+xml";
                 case ".mp3": return "audio/mpeg";
+                case ".wav": return "audio/wav";
+                case ".mp4": return "video/mp4";
+                case ".webm": return "video/webm";
                 case ".png": return "image/png";
                 case ".jpg": case ".jpeg": return "image/jpeg";
                 case ".webp": return "image/webp";
                 case ".ico": return "image/x-icon";
                 case ".woff2": return "font/woff2";
+                case ".ttf": return "font/ttf";
                 default: return "application/octet-stream";
             }
         }

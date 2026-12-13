@@ -350,12 +350,15 @@ namespace HaruLauncher
         private static readonly object WarmSync = new object();
         private static PipelineProcess compiler;
         private static string warmupBuild = "", warmStatus = "aguardando";
-        private static int planned, pending;
+        private static int planned, pending, madeCount;
         private static long offset;
-        private static bool canceled, flushed;
+        private static bool canceled, flushed, stopAfterFlush;
         private static readonly Stopwatch timer = new Stopwatch();
         private static readonly Regex QueueCount = new Regex(@"\blisted=\d+\s+queued=(\d+)");
         private static readonly Regex Remaining = new Regex(@"\((\d+) being made\)");
+        private static readonly Regex MadePipelines = new Regex(@"\bpipelines=(\d+)");
+        private static readonly Regex ShaderScan = new Regex(@"unique shaders:\s*(\d+),\s*processed:\s*(\d+)");
+        private static readonly Regex ShaderPrepared = new Regex(@"prepared\s+(\d+)/(\d+)\s+shaders");
 
         internal static void PipelineLine(string line)
         {
@@ -365,14 +368,54 @@ namespace HaruLauncher
                 pending = planned;
                 warmStatus = planned > 0 ? "compilando" : "fila vazia";
             }
+            Match made = MadePipelines.Match(line);
+            int mCount;
+            if (made.Success && int.TryParse(made.Groups[1].Value, out mCount))
+            {
+                madeCount = mCount;
+                if (pending > 0 && madeCount + pending > planned) planned = madeCount + pending;
+            }
             Match left = Remaining.Match(line);
             int count;
             if (left.Success && int.TryParse(left.Groups[1].Value, out count))
             {
                 pending = count;
+                if (madeCount + count > planned) planned = madeCount + count;
                 warmStatus = count > 0 ? "compilando" : "finalizando";
             }
-            if (line.Contains("pipelines: preload done, leaving")) flushed = true;
+            Match scan = ShaderScan.Match(line);
+            int uniq, proc;
+            if (scan.Success && int.TryParse(scan.Groups[1].Value, out uniq) && int.TryParse(scan.Groups[2].Value, out proc) && uniq > 0)
+            {
+                planned = uniq;
+                pending = Math.Max(0, uniq - proc);
+                warmStatus = "compilando";
+            }
+            Match prep = ShaderPrepared.Match(line);
+            int prepDone, prepTotal;
+            if (prep.Success && int.TryParse(prep.Groups[1].Value, out prepDone) && int.TryParse(prep.Groups[2].Value, out prepTotal))
+            {
+                planned = prepTotal;
+                pending = Math.Max(0, prepTotal - prepDone);
+                flushed = true;
+                warmStatus = "finalizando";
+            }
+            if (line.Contains("pipelines: preload done, leaving") ||
+                line.Contains("every queued pipeline was made") ||
+                line.Contains("host pipelines: all made"))
+            {
+                flushed = true;
+                pending = 0;
+                if (compiler != null && !compiler.SelfExits)
+                {
+                    stopAfterFlush = true;
+                    warmStatus = "finalizando";
+                }
+            }
+            if (line.Contains("pipeline warm manifest: saved") && stopAfterFlush && compiler != null && !compiler.Done)
+            {
+                try { compiler.RequestGracefulStop(); } catch { }
+            }
         }
 
         private static void PollCompiler()
@@ -398,15 +441,25 @@ namespace HaruLauncher
                 }
             }
             catch (IOException) { warmStatus = "aguardando log"; }
+            if (!ended && flushed && stopAfterFlush && compiler != null)
+            {
+                try { compiler.RequestGracefulStop(); } catch { }
+                ended = compiler.Done;
+            }
             if (!ended) return;
             timer.Stop();
             int exit = compiler.ExitCode;
             compiler.Dispose();
             compiler = null;
             if (canceled) warmStatus = "cancelado";
-            else if (exit != 0) warmStatus = "falhou · código " + exit;
+            else if (exit != 0 && !(flushed && stopAfterFlush)) warmStatus = "falhou · código " + exit;
             else if (!flushed) warmStatus = "encerrado sem confirmação";
-            else { pending = 0; warmStatus = planned > 0 ? "concluído" : "sem fila registrada"; }
+            else
+            {
+                pending = 0;
+                if (planned == 0 && madeCount > 0) planned = madeCount;
+                warmStatus = planned > 0 ? "concluído" : "sem fila registrada";
+            }
         }
 
         public static Dictionary<string, object> WarmupState()
@@ -436,25 +489,45 @@ namespace HaruLauncher
                         throw new IOException("Selecione uma build instalada.");
                     Builds.RequireGameClosed();
                     string root = Path.Combine(Paths.Builds,buildId);
-                    string exe = Path.Combine(root,"bin","clancy.exe");
+                    string exe = FindGameExecutable(buildId);
+                    if (string.IsNullOrEmpty(exe) || !File.Exists(exe)) exe = Path.Combine(root,"bin","clancy.exe");
                     if (!File.Exists(exe)) exe = Path.Combine(root,"bin","larp.exe");
-                    string prefix = PipelineProcess.Protocol(exe);
+                    if (!File.Exists(exe))
+                        throw new IOException("Verifique a instalação desta build.");
+                    bool selfExits;
+                    bool hasPrepare;
+                    string prefix = PipelineProcess.Protocol(exe, out selfExits, out hasPrepare);
                     if (prefix.Length == 0)
                         throw new IOException("Sem modo de pré-compilação confirmado para esta build. Nenhum jogo foi aberto.");
                     string game = Builds.GameFolder();
-                    if (!File.Exists(exe) || !File.Exists(Path.Combine(game,"game_scarlett_master.exe")))
+                    if (string.IsNullOrEmpty(game) || !File.Exists(Path.Combine(game,"game_scarlett_master.exe")))
                         throw new IOException("Verifique a instalação e a pasta do jogo.");
                     string list = Path.Combine(root,"cache","pipelines","created-pipelines.bin");
-                    if (!File.Exists(list) || new FileInfo(list).Length == 0)
-                        throw new IOException("A build ainda não registrou pipelines. Inicie o jogo uma vez para gerar a lista.");
+                    bool hasList = File.Exists(list) && new FileInfo(list).Length > 0;
+                    bool usePrepareCli = false;
+                    if (!hasList)
+                    {
+                        if (hasPrepare) usePrepareCli = true;
+                        else throw new IOException("A build ainda não registrou pipelines. Inicie o jogo uma vez para gerar a lista.");
+                    }
+                    else if (prefix == "PREPARE_")
+                    {
+                        usePrepareCli = true;
+                    }
+                    Builds.PreparePortDependencies(buildId, root, exe);
                     Graphics.SyncForLaunch(buildId);
-                    compiler = PipelineProcess.Start(exe,root,game,prefix);
+                    offset = planned = pending = madeCount = 0;
+                    canceled = flushed = stopAfterFlush = false;
+                    compiler = PipelineProcess.Start(exe, buildId, root, game, prefix, selfExits, usePrepareCli);
                     warmupBuild = buildId;
-                    offset = planned = pending = 0;
-                    canceled = flushed = false;
                     timer.Restart();
                     warmStatus = "iniciando";
-                    return new Dictionary<string, object> { { "ok", true }, { "message", "Pré-compilação iniciada em segundo plano." } };
+                    return new Dictionary<string, object> {
+                        { "ok", true },
+                        { "message", usePrepareCli
+                            ? "Pré-compilação offline de shaders iniciada em segundo plano (sem abrir o jogo)."
+                            : "Pré-compilação de pipelines iniciada em segundo plano (sem abrir janela)." }
+                    };
                 }
                 catch (Exception ex) { return new Dictionary<string, object> { { "ok", false }, { "error", ex.Message } }; }
             }
@@ -474,7 +547,12 @@ namespace HaruLauncher
         {
             if (string.IsNullOrEmpty(buildId)) return null;
             string buildDir = Path.Combine(Paths.Builds, buildId);
-            if (!Directory.Exists(buildDir)) return null;
+            return FindExecutableInDirectory(buildDir);
+        }
+
+        public static string FindExecutableInDirectory(string buildDir)
+        {
+            if (string.IsNullOrEmpty(buildDir) || !Directory.Exists(buildDir)) return null;
 
             string manifest = Path.Combine(buildDir, "build.json");
             if (File.Exists(manifest))
@@ -483,24 +561,71 @@ namespace HaruLauncher
                 {
                     Dictionary<string, object> data = Json.Obj(Json.Parse(File.ReadAllText(manifest)));
                     string exe = Json.Str(Json.Opt(data, "exe"), "");
-                    if (exe.Length > 0 && File.Exists(exe)) return exe;
+                    if (exe.Length > 0 && File.Exists(exe) && !IsHelperExecutable(Path.GetFileName(exe))) return exe;
                 }
                 catch { }
             }
 
-            string[] preferred = { "gta6.exe", "gta6-win64.exe", "gta.exe", "game.exe", "launcher.exe", "victory.exe", "vertex.exe" };
-            foreach (string name in preferred)
+            string[] preferred = {
+                "clancy.exe", "vodka.exe", "larp.exe", "larp-amd.exe", "larp-xmem.exe",
+                "minixs.exe", "victory.exe", "revictory.exe", "victory-xmem.exe", "victory-bogdy.exe",
+                "jaxe.exe", "miranda.exe", "vesper.exe", "justcity.exe", "darner.exe",
+                "mandy.exe", "oceandrive.exe", "cnf.exe", "gta6.exe", "gta6-win64.exe", "game.exe"
+            };
+
+            string binDir = Path.Combine(buildDir, "bin");
+            string[] roots = Directory.Exists(binDir) ? new[] { binDir, buildDir } : new[] { buildDir };
+            foreach (string root in roots)
             {
-                string path = Path.Combine(buildDir, name);
-                if (File.Exists(path)) return path;
+                foreach (string name in preferred)
+                {
+                    string direct = Path.Combine(root, name);
+                    if (File.Exists(direct)) return direct;
+                }
             }
+
             try
             {
-                string[] exes = Directory.GetFiles(buildDir, "*.exe", SearchOption.TopDirectoryOnly);
-                if (exes.Length > 0) return exes[0];
+                string[] allExes = Directory.GetFiles(buildDir, "*.exe", SearchOption.AllDirectories);
+                foreach (string pref in preferred)
+                {
+                    foreach (string candidate in allExes)
+                    {
+                        if (string.Equals(Path.GetFileName(candidate), pref, StringComparison.OrdinalIgnoreCase))
+                            return candidate;
+                    }
+                }
+
+                string best = null;
+                long bestSize = -1;
+                foreach (string candidate in allExes)
+                {
+                    string leaf = Path.GetFileName(candidate);
+                    if (IsHelperExecutable(leaf)) continue;
+                    long len = 0;
+                    try { len = new FileInfo(candidate).Length; } catch { }
+                    if (len > bestSize)
+                    {
+                        bestSize = len;
+                        best = candidate;
+                    }
+                }
+                if (best != null) return best;
             }
             catch { }
             return null;
+        }
+
+        private static bool IsHelperExecutable(string fileName)
+        {
+            if (string.IsNullOrEmpty(fileName)) return true;
+            string lower = fileName.ToLowerInvariant();
+            if (lower == "game_scarlett_master.exe") return true;
+            if (lower.Contains("launcher") || lower.Contains("setup") || lower.Contains("install") ||
+                lower.Contains("unins") || lower.Contains("crash") || lower.Contains("updater") ||
+                lower.Contains("vc_redist") || lower.Contains("dxsetup"))
+                return true;
+            return false;
         }
 
         // ------------------------------------------------------------------ tips

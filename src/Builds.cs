@@ -113,9 +113,7 @@ namespace HaruLauncher
 
             bool larp = IsLarpCity(repo, Json.Str(Json.Opt(build, "repoUrl"), ""));
             if (larp) repo = "larpcity/larp";
-            if (install && id != "clancy" && !larp)
-                return new Dictionary<string, object> { { "ok", false }, { "error", "Esta build ainda não tem instalação integrada." } };
-            string vendor = install && larp ? Json.Str(Json.PathGetRaw(Hardware.Report(), "gpu.vendor"), "") : "";
+            string vendor = Json.Str(Json.PathGetRaw(Hardware.Report(), "gpu.vendor"), "").ToLowerInvariant();
             Dictionary<string, object> release = Mods.LatestRelease(repo, true);
             if (release == null) return new Dictionary<string, object> { { "ok", false }, { "error", "Nao foi possivel consultar a ultima release deste projeto." } };
 
@@ -124,19 +122,36 @@ namespace HaruLauncher
             foreach (Dictionary<string, object> asset in Json.List(Json.Opt(release, "assets")))
             {
                 string name = Json.Str(Json.Opt(asset, "name"), "");
+                string lower = name.ToLowerInvariant();
                 string ext = Path.GetExtension(name).ToLowerInvariant();
+                if (lower.Contains("source") || lower.Contains("linux") || lower.Contains("macos") ||
+                    lower.Contains("darwin") || lower.Contains("symbols") || lower.Contains(".pdb")) continue;
                 if (install && larp &&
                     ((vendor != "amd" && vendor != "nvidia") || !name.EndsWith("-FULL.zip", StringComparison.OrdinalIgnoreCase) ||
                     name.IndexOf("windows", StringComparison.OrdinalIgnoreCase) < 0 ||
                     (name.IndexOf("-amd-", StringComparison.OrdinalIgnoreCase) >= 0) != (vendor == "amd"))) continue;
-                int priority = ext == ".zip" ? 0 : install ? int.MaxValue : (ext == ".7z" ? 1 : ext == ".exe" ? 2 : ext == ".msi" ? 3 : ext == ".msix" ? 4 : int.MaxValue);
+
+                int priority;
+                if (ext == ".zip")
+                {
+                    bool vendorMatch = (vendor == "amd" && lower.Contains("amd")) || (vendor == "nvidia" && (lower.Contains("nvidia") || lower.Contains("nv")));
+                    bool vendorConflict = (vendor == "amd" && (lower.Contains("nvidia") || lower.Contains("-nv"))) || (vendor == "nvidia" && lower.Contains("-amd"));
+                    if (vendorConflict) priority = 8;
+                    else if (vendorMatch) priority = 0;
+                    else if (lower.Contains("win64") || lower.Contains("windows") || lower.Contains("x64")) priority = 1;
+                    else priority = 2;
+                }
+                else
+                {
+                    priority = install ? int.MaxValue : (ext == ".7z" ? 10 : ext == ".exe" ? 11 : ext == ".msi" ? 12 : ext == ".msix" ? 13 : int.MaxValue);
+                }
                 if (priority < selectedPriority && name.Length > 0)
                 {
                     selected = asset;
                     selectedPriority = priority;
                 }
             }
-            if (selected == null) return new Dictionary<string, object> { { "ok", false }, { "error", "A ultima release nao oferece um arquivo executavel ou pacote para download." } };
+            if (selected == null) return new Dictionary<string, object> { { "ok", false }, { "error", "A ultima release deste port nao oferece um pacote .zip portatil para instalacao automatica." } };
 
             string expectedSha256 = "";
             if (install)
@@ -152,15 +167,27 @@ namespace HaruLauncher
                 foreach (Dictionary<string, object> asset in Json.List(Json.Opt(release, "assets")))
                 {
                     if (expectedSha256.Length > 0) break;
-                    if (!string.Equals(Json.Str(Json.Opt(asset, "name"), ""), zipName + ".sha256", StringComparison.OrdinalIgnoreCase)) continue;
+                    string aName = Json.Str(Json.Opt(asset, "name"), "");
+                    bool exactSidecar = string.Equals(aName, zipName + ".sha256", StringComparison.OrdinalIgnoreCase);
+                    bool sumsFile = string.Equals(aName, "SHA256SUMS.txt", StringComparison.OrdinalIgnoreCase) ||
+                                    string.Equals(aName, "SHA256SUMS", StringComparison.OrdinalIgnoreCase) ||
+                                    string.Equals(aName, "checksums.txt", StringComparison.OrdinalIgnoreCase);
+                    if (!exactSidecar && !sumsFile) continue;
                     string checksumUrl = Json.Str(Json.Opt(asset, "browser_download_url"), "");
-                    if (!checksumUrl.StartsWith("https://github.com/" + repo + "/releases/download/", StringComparison.OrdinalIgnoreCase)) break;
-                    string checksumText = Net.Get(checksumUrl, 20000);
-                    Match checksum = Regex.Match(checksumText ?? "", @"\b([0-9a-fA-F]{64})\b");
-                    if (checksum.Success) expectedSha256 = checksum.Groups[1].Value.ToLowerInvariant();
-                    break;
+                    if (!checksumUrl.StartsWith("https://github.com/" + repo + "/releases/download/", StringComparison.OrdinalIgnoreCase)) continue;
+                    string checksumText = Net.Get(checksumUrl, 20000) ?? "";
+                    if (exactSidecar)
+                    {
+                        Match checksum = Regex.Match(checksumText, @"\b([0-9a-fA-F]{64})\b");
+                        if (checksum.Success) expectedSha256 = checksum.Groups[1].Value.ToLowerInvariant();
+                    }
+                    else
+                    {
+                        Match lineMatch = Regex.Match(checksumText, @"([0-9a-fA-F]{64})\s+\*?" + Regex.Escape(zipName) + @"\b", RegexOptions.IgnoreCase);
+                        if (lineMatch.Success) expectedSha256 = lineMatch.Groups[1].Value.ToLowerInvariant();
+                    }
                 }
-                if (expectedSha256.Length == 0)
+                if (expectedSha256.Length == 0 && (id == "clancy" || larp))
                     return new Dictionary<string, object> { { "ok", false }, { "error", "A release não publicou um SHA-256 verificável para o pacote." } };
             }
 
@@ -194,6 +221,50 @@ namespace HaruLauncher
             return string.Equals(repo, "larpcity/larp", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(Updates.OwnerRepo(url), "larpcity/larp", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(url.TrimEnd('/'), "https://git.larpcity.xyz/larpcity/larp", StringComparison.OrdinalIgnoreCase);
+        }
+
+        internal static bool IsVodkaBuild(string buildId)
+        {
+            if (string.IsNullOrEmpty(buildId)) return false;
+            if (string.Equals(buildId, VodkaId, StringComparison.OrdinalIgnoreCase)) return true;
+            if (buildId.StartsWith("vodka", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(buildId, "pw-vodka", StringComparison.OrdinalIgnoreCase))
+            {
+                string found = Optimizer.FindGameExecutable(buildId);
+                return !string.IsNullOrEmpty(found) && File.Exists(found);
+            }
+            string exe = Optimizer.FindGameExecutable(buildId);
+            return !string.IsNullOrEmpty(exe) && string.Equals(Path.GetFileName(exe), "vodka.exe", StringComparison.OrdinalIgnoreCase);
+        }
+
+        internal static bool UsesLarpCliProtocol(string buildId, string exePath)
+        {
+            if (string.Equals(buildId, "clancy", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(buildId, "kaique", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(buildId, "larpcity", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(buildId, VodkaId, StringComparison.OrdinalIgnoreCase) ||
+                IsVodkaBuild(buildId))
+                return true;
+
+            if (!string.IsNullOrEmpty(exePath))
+            {
+                string leaf = Path.GetFileName(exePath).ToLowerInvariant();
+                if (leaf == "clancy.exe" || leaf == "vodka.exe" || leaf == "larp.exe" ||
+                    leaf == "larp-amd.exe" || leaf == "larp-xmem.exe" || leaf == "minixs.exe")
+                    return true;
+
+                try
+                {
+                    if (File.Exists(exePath) && new FileInfo(exePath).Length <= 80 * 1024 * 1024)
+                    {
+                        string ascii = System.Text.Encoding.GetEncoding(28591).GetString(File.ReadAllBytes(exePath));
+                        if (ascii.Contains("--execute") && ascii.Contains("--console"))
+                            return true;
+                    }
+                }
+                catch { }
+            }
+            return false;
         }
 
         public static List<Dictionary<string, object>> Installed()
@@ -270,7 +341,10 @@ namespace HaruLauncher
                     if (!string.IsNullOrEmpty(found) && File.Exists(found)) exe = found;
                 }
                 entry["exe"] = exe;
-                entry["exeExists"] = exe.Length > 0 && File.Exists(exe);
+                bool hasExe = exe.Length > 0 && File.Exists(exe);
+                entry["exeExists"] = hasExe;
+                entry["saveTransfer"] = id == "clancy" || id == "kaique" || id == "larpcity" ||
+                    IsLarpCity("", Json.Str(entry["repoUrl"], "")) || (hasExe && id != VodkaId);
                 bool versionKnown = Json.Str(Json.Opt(entry, "version"), "").Length > 0;
                 if (!versionKnown && id == "clancy" && File.Exists(Path.Combine(dir, "VERSION")))
                     entry["version"] = File.ReadAllText(Path.Combine(dir, "VERSION")).Trim();
@@ -337,39 +411,100 @@ namespace HaruLauncher
             {
                 string id = Catalog.Slug(buildId.Length > 0 ? buildId : name);
                 bool larp = IsLarpCity("", repoUrl);
-                if (id == "clancy" || larp)
+                bool mustVerifySha = id == "clancy" || larp || !string.IsNullOrEmpty(archiveSha256);
+                if (mustVerifySha)
                 {
                     if (!Regex.IsMatch(archiveSha256 ?? "", @"^[0-9a-fA-F]{64}$"))
-                        throw new InvalidDataException("O pacote Clancy nao tem um SHA-256 valido para verificacao.");
+                        throw new InvalidDataException("O pacote da build nao tem um SHA-256 valido para verificacao.");
                     string actualSha256;
                     using (System.Security.Cryptography.SHA256 sha = System.Security.Cryptography.SHA256.Create())
                     using (FileStream stream = File.OpenRead(archivePath))
                         actualSha256 = BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "").ToLowerInvariant();
                     if (!string.Equals(actualSha256, archiveSha256, StringComparison.OrdinalIgnoreCase))
-                        throw new InvalidDataException("O SHA-256 do pacote Clancy nao corresponde ao publicado pelo release.");
-                }
-                string dir = Workspace.BuildFolder(id);
-                if (id == "clancy" || larp)
-                {
-                    if (Directory.Exists(dir)) throw new IOException("A pasta da build já existe. Use Atualizações para preservar a instalação.");
-                    string stage = Path.Combine(Paths.Cache, "install-" + Guid.NewGuid().ToString("N"));
-                    Net.ExtractZip(archivePath, stage, null);
-                    string executable = larp ? "larp.exe" : "clancy.exe";
-                    string unpacked = stage;
-                    string[] folders = Directory.GetDirectories(stage);
-                    if (folders.Length == 1 && Directory.GetFiles(stage).Length == 0 && !File.Exists(Path.Combine(stage, "bin", executable)))
-                        unpacked = folders[0];
-                    if (!File.Exists(Path.Combine(unpacked, "bin", executable)))
-                        throw new IOException("A release não contém o executável esperado em bin.");
-                    Directory.Move(unpacked, dir);
-                    if (unpacked != stage) Directory.Delete(stage);
-                }
-                else
-                {
-                    Paths.Ensure(dir);
-                    Net.ExtractZip(archivePath, dir, null);
+                        throw new InvalidDataException("O SHA-256 do pacote baixado nao corresponde ao publicado pela release.");
                 }
 
+                string dir = Workspace.BuildFolder(id);
+                if (Directory.Exists(dir) && !string.IsNullOrEmpty(Optimizer.FindExecutableInDirectory(dir)))
+                    throw new IOException("A pasta da build já existe e possui executável. Use Atualizações para preservar a instalação.");
+
+                string stage = Path.Combine(Paths.Cache, "install-" + Guid.NewGuid().ToString("N"));
+                Paths.Ensure(stage);
+                try
+                {
+                    Net.ExtractZip(archivePath, stage, null);
+                    string unpacked = stage;
+                    while (true)
+                    {
+                        string[] subDirs = Directory.GetDirectories(unpacked);
+                        string[] subFiles = Directory.GetFiles(unpacked);
+                        if (subDirs.Length == 1 && subFiles.Length == 0)
+                            unpacked = subDirs[0];
+                        else
+                            break;
+                    }
+
+                    string stagedExe = Optimizer.FindExecutableInDirectory(unpacked);
+                    if (string.IsNullOrEmpty(stagedExe) || !File.Exists(stagedExe))
+                    {
+                        throw new IOException("Este pacote contém apenas código-fonte e não possui executável compilado (.exe) para Windows.");
+                    }
+
+                    // Preserve existing data/ & cache/ if repairing an incomplete build directory
+                    string savedData = null, savedCache = null;
+                    if (Directory.Exists(dir))
+                    {
+                        string tempHold = Path.Combine(Paths.Cache, "preserve-" + Guid.NewGuid().ToString("N"));
+                        if (Directory.Exists(Path.Combine(dir, "data")))
+                        {
+                            Paths.Ensure(tempHold);
+                            savedData = Path.Combine(tempHold, "data");
+                            Directory.Move(Path.Combine(dir, "data"), savedData);
+                        }
+                        if (Directory.Exists(Path.Combine(dir, "cache")))
+                        {
+                            Paths.Ensure(tempHold);
+                            savedCache = Path.Combine(tempHold, "cache");
+                            Directory.Move(Path.Combine(dir, "cache"), savedCache);
+                        }
+                        Directory.Delete(dir, true);
+                    }
+
+                    bool hasBinExe = Directory.Exists(Path.Combine(unpacked, "bin")) &&
+                                     !string.IsNullOrEmpty(Optimizer.FindExecutableInDirectory(Path.Combine(unpacked, "bin")));
+                    if (hasBinExe)
+                    {
+                        Directory.Move(unpacked, dir);
+                    }
+                    else
+                    {
+                        // Standardize root-level releases (like vodka-win64.zip) into builds/<id>/bin/
+                        Paths.Ensure(dir);
+                        Directory.Move(unpacked, Path.Combine(dir, "bin"));
+                    }
+
+                    if (savedData != null && Directory.Exists(savedData) && !Directory.Exists(Path.Combine(dir, "data")))
+                        Directory.Move(savedData, Path.Combine(dir, "data"));
+                    if (savedCache != null && Directory.Exists(savedCache) && !Directory.Exists(Path.Combine(dir, "cache")))
+                        Directory.Move(savedCache, Path.Combine(dir, "cache"));
+                    if (savedData != null || savedCache != null)
+                    {
+                        string holdDir = Path.GetDirectoryName(savedData ?? savedCache);
+                        if (!string.IsNullOrEmpty(holdDir) && Directory.Exists(holdDir))
+                        {
+                            try { Directory.Delete(holdDir, true); } catch { }
+                        }
+                    }
+                }
+                finally
+                {
+                    if (Directory.Exists(stage))
+                    {
+                        try { Directory.Delete(stage, true); } catch { }
+                    }
+                }
+
+                string discovered = Optimizer.FindExecutableInDirectory(dir) ?? "";
                 string manifest = Path.Combine(dir, "build.json");
                 Dictionary<string, object> meta = new Dictionary<string, object>();
                 if (File.Exists(manifest))
@@ -381,23 +516,18 @@ namespace HaruLauncher
                 meta["name"] = name.Length > 0 ? name : id;
                 meta["sourceUrl"] = sourceUrl ?? "";
                 meta["repoUrl"] = repoUrl ?? "";
-                if (!meta.ContainsKey("root")) meta["root"] = dir;
-                if (!meta.ContainsKey("exe"))
-                {
-                    string discovered = larp ? Path.Combine(dir, "bin", "larp.exe") : id == "clancy"
-                        ? Path.Combine(dir, "bin", "clancy.exe")
-                        : Optimizer.FindGameExecutable(id);
-                    if (!string.IsNullOrEmpty(discovered)) meta["exe"] = discovered;
-                }
+                meta["root"] = dir;
+                if (discovered.Length > 0) meta["exe"] = discovered;
                 meta["version"] = version ?? "";
                 meta["installedAt"] = DateTime.Now.ToString("o", CultureInfo.InvariantCulture);
                 File.WriteAllText(manifest, Json.Serialize(meta));
 
-                string dependencyWarning = id == "clancy" ? PrepareClancyDependencies(dir) : "";
+                string dependencyWarning = PreparePortDependencies(id, dir, discovered);
+                LiveSync.ProvisionBuild(id, "new-install");
 
                 result["ok"] = true;
                 result["id"] = id;
-                result["message"] = "Build instalada em builds/" + id + ".";
+                result["message"] = "Port instalado em builds/" + id + " com seus saves, mods e ajustes vinculados!";
                 if (dependencyWarning.Length > 0) result["warning"] = dependencyWarning;
             }
             catch (Exception ex)
@@ -405,6 +535,76 @@ namespace HaruLauncher
                 result["error"] = ex.Message;
             }
             return result;
+        }
+
+        public static string PreparePortDependencies(string id, string buildDir, string exePath)
+        {
+            if (id == "clancy") return PrepareClancyDependencies(buildDir);
+            if (string.IsNullOrEmpty(exePath) || !File.Exists(exePath)) return "";
+
+            string exeDir = Path.GetDirectoryName(exePath);
+            try
+            {
+                // Fast-seed already downloaded D3D12 Agility & FSR DLLs from Clancy if present on disk
+                string clancyBin = Path.Combine(Paths.Builds, "clancy", "bin");
+                string d3dDest = Path.Combine(exeDir, "D3D12", "D3D12Core.dll");
+                string clancyD3d = Path.Combine(clancyBin, "D3D12", "D3D12Core.dll");
+                if (!File.Exists(d3dDest) && File.Exists(clancyD3d))
+                {
+                    Paths.Ensure(Path.Combine(exeDir, "D3D12"));
+                    File.Copy(clancyD3d, d3dDest, true);
+                }
+                string fsrDest = Path.Combine(exeDir, "fsr", "amd_fidelityfx_loader_dx12.dll");
+                string clancyFsrDir = Path.Combine(clancyBin, "fsr");
+                if (!File.Exists(fsrDest) && Directory.Exists(clancyFsrDir))
+                {
+                    Paths.Ensure(Path.Combine(exeDir, "fsr"));
+                    foreach (string dll in Directory.GetFiles(clancyFsrDir, "*.dll"))
+                    {
+                        File.Copy(dll, Path.Combine(exeDir, "fsr", Path.GetFileName(dll)), true);
+                    }
+                }
+
+                // If port ships scripts/get-runtimes.ps1 (e.g. VODKA), fetch SDL3/XeSS/D3D12/FSR/DLSS automatically
+                string runtimeScript = Path.Combine(exeDir, "scripts", "get-runtimes.ps1");
+                if (!File.Exists(runtimeScript)) runtimeScript = Path.Combine(buildDir, "scripts", "get-runtimes.ps1");
+                string vendor = Json.Str(Json.PathGetRaw(Hardware.Report(), "gpu.vendor"), "amd").ToLowerInvariant();
+                bool needNvidiaDlss = vendor == "nvidia" && !File.Exists(Path.Combine(exeDir, "dlss", "nvngx_dlss.dll"));
+                if (File.Exists(runtimeScript) && (!File.Exists(Path.Combine(exeDir, "SDL3.dll")) || !File.Exists(d3dDest) || !File.Exists(fsrDest) || !Directory.Exists(Path.Combine(exeDir, "xess")) || needNvidiaDlss))
+                {
+                    string comps = vendor == "nvidia"
+                        ? "D3D12,DLSS,Streamline,MFG,FSR,XeSS,SDL3"
+                        : "D3D12,FSR,XeSS,SDL3";
+                    string psCmd = "function Get-Command { if ($args -contains 'curl.exe' -or $PSBoundParameters['Name'] -eq 'curl.exe') { return $null }; Microsoft.PowerShell.Core\\Get-Command @PSBoundParameters @args }; & '" + runtimeScript.Replace("'", "''") + "' -Destination '" + exeDir.Replace("'", "''") + "' -Components " + comps;
+                    ProcessStartInfo psi = new ProcessStartInfo("powershell.exe",
+                        "-NoProfile -ExecutionPolicy Bypass -Command \"" + psCmd + "\"");
+                    psi.WorkingDirectory = exeDir;
+                    psi.UseShellExecute = false;
+                    psi.CreateNoWindow = true;
+                    psi.RedirectStandardOutput = true;
+                    psi.RedirectStandardError = true;
+                    using (Process proc = Process.Start(psi))
+                    {
+                        if (proc != null)
+                        {
+                            proc.BeginOutputReadLine();
+                            proc.BeginErrorReadLine();
+                            if (!proc.WaitForExit(180000))
+                            {
+                                try { proc.Kill(); } catch { }
+                                return "Port instalado, mas o download dos runtimes excedeu o tempo limite.";
+                            }
+                            if (proc.ExitCode != 0)
+                                return "Port instalado, mas parte dos runtimes opcionais não pôde ser baixada automaticamente.";
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Write("builds.deps", id + " -> " + ex.Message);
+            }
+            return "";
         }
 
         private static string PrepareClancyDependencies(string buildDir)
@@ -634,14 +834,23 @@ namespace HaruLauncher
 
         internal static void ConfigureVodka(ProcessStartInfo psi, Dictionary<string, object> hardware)
         {
+            ConfigureVodkaForProfile(psi, hardware, Workspace.BuildFolder(VodkaId));
+        }
+
+        internal static void ConfigureVodkaForProfile(ProcessStartInfo psi, Dictionary<string, object> hardware, string profile)
+        {
             string bin = Path.GetDirectoryName(psi.FileName);
-            string profile = Workspace.BuildFolder(VodkaId);
             var env = psi.EnvironmentVariables;
             env["LARP_GAME_DIR"] = GameFolder();
             env["LARP_DATA_DIR"] = Path.Combine(profile, "data");
             env["LARP_CACHE_DIR"] = Path.Combine(profile, "cache");
             env["LARP_CONTROLS_INI"] = Path.Combine(profile, "controls.ini");
             if (env["LARP_HARU_AUTO"] == "0") return;
+
+            bool isExternalCustom = string.Equals(
+                Path.GetFullPath(profile).TrimEnd('\\'),
+                Path.GetFullPath(Workspace.BuildFolder(VodkaId)).TrimEnd('\\'),
+                StringComparison.OrdinalIgnoreCase);
 
             string name = Json.Str(Json.PathGetRaw(hardware, "gpu.name"), "");
             int mb = Json.Int(Json.PathGetRaw(hardware, "gpu.vramMb"), 0);
@@ -658,17 +867,42 @@ namespace HaruLauncher
                     env["LARP_DLSS_INT8_DIR"] = dir;
                     env["LARP_DLSS_INT8_FG"] = "0";
                 }
+                if (!isExternalCustom)
+                {
+                    string slDir = Path.Combine(bin, "streamline");
+                    if (Directory.Exists(slDir)) env["LARP_STREAMLINE_DIR"] = slDir;
+                    string mfgDll = Path.Combine(bin, "mfg", "MFGUnlocker.dll");
+                    if (File.Exists(mfgDll)) env["LARP_MFG_UNLOCKER"] = mfgDll;
+                }
             }
+
             env["LARP_UPSCALER"] = rtx ? "dlss" : "fsr";
             env["LARP_FSR_PATH"] = Path.Combine(bin, "fsr");
             env["LARP_XESS_PATH"] = Path.Combine(bin, "xess");
-            env["LARP_XESS_FG"] = "2";
-            env["LARP_FRAME_GENERATOR"] = "xess";
-            env["LARP_FRAME_GENERATION"] = "2x";
+            if (isExternalCustom || rtx)
+            {
+                env["LARP_XESS_FG"] = "2";
+                env["LARP_FRAME_GENERATOR"] = "xess";
+                env["LARP_FRAME_GENERATION"] = "2x";
+            }
+            else
+            {
+                env.Remove("LARP_XESS_FG");
+                env["LARP_FRAME_GENERATOR"] = "fsr";
+                env["LARP_FRAME_GENERATION"] = "2x";
+            }
             env["LARP_KEPT_MIPS_MB"] = mb >= 12000 ? "2560" : mb >= 8000 ? "1024" : "256";
             env["LARP_VRS"] = "1";
             env["LARP_PRELOAD_NO_DEPTH"] = "auto";
-            env["LARP_HIDE_PIPELINE_BANNER"] = "1";
+            if (isExternalCustom)
+            {
+                env["LARP_HIDE_PIPELINE_BANNER"] = "1";
+            }
+            else
+            {
+                env.Remove("LARP_HIDE_PIPELINE_BANNER");
+                env["LARP_PIPELINE_BANNER"] = "startup";
+            }
             env["LARP_PROMPTS"] = "xbox";
             string bindings = Path.Combine(bin, "bindings.ini");
             if (File.Exists(bindings))
@@ -694,37 +928,65 @@ namespace HaruLauncher
             }
             if (string.IsNullOrEmpty(exe) || !File.Exists(exe))
             {
-                result["error"] = "Executavel do build nao encontrado.";
+                result["error"] = "Executavel do port nao encontrado. Use 'Reparar / Baixar release' para instalar os binarios compilados.";
                 return result;
             }
-            string arguments = extraArgs ?? "";
-            string workingDirectory = Path.GetDirectoryName(exe);
-            bool sharedProfile = buildId == "clancy" || buildId == "kaique" || larp || buildId == "larpcity";
-            bool vodka = buildId == VodkaId;
-            if (buildId == "clancy" || larp || vodka)
+
+            string gameFolder = GameFolder();
+            string gameExe = gameFolder.Length > 0 ? Path.Combine(gameFolder, "game_scarlett_master.exe") : "";
+            if (gameFolder.Length == 0 || !File.Exists(gameExe))
             {
-                string gameFolder = GameFolder();
-                string gameExe = Path.Combine(gameFolder, "game_scarlett_master.exe");
-                if (gameFolder.Length == 0 || !File.Exists(gameExe))
+                result["error"] = "Selecione a pasta do jogo com game_scarlett_master.exe antes de iniciar.";
+                return result;
+            }
+
+            string arguments = extraArgs ?? "";
+            string buildRoot = buildId == VodkaId ? Workspace.BuildFolder(VodkaId) : Workspace.BuildFolder(buildId);
+            string workingDirectory = Path.GetDirectoryName(exe);
+            bool externalVodka = buildId == VodkaId;
+            bool catalogVodka = !externalVodka && IsVodkaBuild(buildId);
+            bool larpCli = UsesLarpCliProtocol(buildId, exe);
+
+            if (!externalVodka)
+            {
+                PreparePortDependencies(buildId, buildRoot, exe);
+            }
+
+            if (larpCli)
+            {
+                if (buildId == "clancy" || larp)
                 {
-                    result["error"] = "Selecione a pasta do jogo com game_scarlett_master.exe antes de iniciar.";
-                    return result;
+                    string expectedExe = Path.Combine(Paths.Builds, buildId, "bin", larp ? "larp.exe" : "clancy.exe");
+                    if (File.Exists(expectedExe)) exe = expectedExe;
                 }
-                string expectedExe = Path.Combine(Paths.Builds, buildId, "bin", larp ? "larp.exe" : "clancy.exe");
-                if (!vodka && File.Exists(expectedExe)) exe = expectedExe;
-                arguments = "run \"" + gameExe.Replace("\"", "\\\"") + "\" --execute --console " + (vodka ? "series-s" : "series-x") +
+                string cfgConsole = Json.Str(Config.Get("graphics.consoleTarget", "auto"), "auto");
+                string consoleArg = (cfgConsole == "series-s" || cfgConsole == "series-x")
+                    ? cfgConsole
+                    : ((externalVodka || catalogVodka) ? "series-s" : "series-x");
+                arguments = "run \"" + gameExe.Replace("\"", "\\\"") + "\" --execute --console " + consoleArg +
                     (string.IsNullOrWhiteSpace(extraArgs) ? "" : " " + extraArgs);
-                if (!vodka) workingDirectory = Path.Combine(Paths.Builds, buildId);
+                if (!externalVodka)
+                {
+                    // For vodka.exe, shader-replace sits next to vodka.exe in bin/, while LARP_DATA_DIR points to buildRoot/data
+                    workingDirectory = catalogVodka ? Path.GetDirectoryName(exe) : buildRoot;
+                }
+            }
+            else if (string.IsNullOrWhiteSpace(arguments))
+            {
+                arguments = "\"" + gameExe.Replace("\"", "\\\"") + "\"";
             }
 
             try
             {
                 RequireGameClosed();
+                if(online && !MultiplayerMods().Exists(m=>{
+                    string target=Json.Str(Json.Opt(m,"targetBuild"),"");
+                    return target==""||target==buildId;
+                }))throw new IOException("Enable a compatible multiplayer mod / Ative um mod multiplayer compatível");
                 Essentials.BeforeLaunch(buildId,online);
-                if (sharedProfile) Saves.SyncProfile(buildId,true);
-                if (!vodka) Graphics.SyncForLaunch(buildId);
-                if (buildId == "clancy")
-                    Mods.SyncClancyPlugins(workingDirectory);
+                Saves.SyncProfile(buildId,true);
+                if (!externalVodka) Graphics.SyncForLaunch(buildId);
+                if (!externalVodka) LiveSync.SyncModsToAllBuilds("pre-launch");
                 ProcessStartInfo psi = new ProcessStartInfo(exe);
                 psi.WorkingDirectory = workingDirectory;
                 psi.UseShellExecute = false;
@@ -733,28 +995,31 @@ namespace HaruLauncher
                 psi.EnvironmentVariables["VICELAUNCH_BUILD"] = buildId;
                 psi.EnvironmentVariables["VICELAUNCH_MODE"] = online ? "online" : "single";
                 psi.EnvironmentVariables["VICELAUNCH_OPTIMIZED"] = "1";
+                psi.EnvironmentVariables["GTA6_GAME_DIR"] = gameFolder;
                 if (online) psi.EnvironmentVariables["VICELAUNCH_ONLINE"] = "1";
-                if (vodka) ConfigureVodka(psi, Hardware.Report());
+                if (externalVodka) ConfigureVodka(psi, Hardware.Report());
+                else if (catalogVodka) ConfigureVodkaForProfile(psi, Hardware.Report(), buildRoot);
                 else if (File.Exists(Path.Combine(Path.GetDirectoryName(exe),"shvi","plugins","NativeSettings.asi"))){
-                    psi.EnvironmentVariables["LARP_DATA_DIR"]=Path.Combine(workingDirectory,"data");
-                    psi.EnvironmentVariables["LARP_CONTROLS_INI"]=Path.Combine(workingDirectory,"controls.ini");
+                    psi.EnvironmentVariables["LARP_DATA_DIR"]=Path.Combine(buildRoot,"data");
+                    psi.EnvironmentVariables["LARP_CONTROLS_INI"]=Path.Combine(buildRoot,"controls.ini");
                 }
-                if (larp)
+                if (larpCli && !externalVodka && !catalogVodka)
                 {
-                    psi.EnvironmentVariables["LARP_GAME_DIR"] = GameFolder();
-                    psi.EnvironmentVariables["LARP_DATA_DIR"] = Path.Combine(workingDirectory, "data");
-                    psi.EnvironmentVariables["LARP_CACHE_DIR"] = Path.Combine(workingDirectory, "cache");
-
+                    psi.EnvironmentVariables["LARP_GAME_DIR"] = gameFolder;
+                    psi.EnvironmentVariables["LARP_DATA_DIR"] = Path.Combine(buildRoot, "data");
+                    psi.EnvironmentVariables["LARP_CACHE_DIR"] = Path.Combine(buildRoot, "cache");
+                    psi.EnvironmentVariables["LARP_CONTROLS_INI"] = Path.Combine(buildRoot, "controls.ini");
+                    string fsrDir = Path.Combine(Path.GetDirectoryName(exe), "fsr");
+                    if (Directory.Exists(fsrDir)) psi.EnvironmentVariables["LARP_FSR_PATH"] = fsrDir;
                 }
                 if (string.Equals(buildId, "clancy", StringComparison.OrdinalIgnoreCase))
                 {
-                    psi.EnvironmentVariables["CLANCY_GAME_DIR"] = GameFolder();
+                    psi.EnvironmentVariables["CLANCY_GAME_DIR"] = gameFolder;
                     psi.EnvironmentVariables["CLANCY_DATA_DIR"] = Path.Combine(Paths.Builds, "clancy", "data");
                     psi.EnvironmentVariables["CLANCY_CACHE_DIR"] = Path.Combine(Paths.Builds, "clancy", "cache");
                     psi.EnvironmentVariables["CLANCY_DISPLAY_SIZE"] = "host";
                     psi.EnvironmentVariables["CLANCY_FSR_PATH"] = Path.Combine(Paths.Builds, "clancy", "bin", "fsr");
                     if (metricsFile.Length > 0) psi.EnvironmentVariables["CLANCY_METRICS"] = metricsFile;
-
                 }
 
                 psi.CreateNoWindow = true;
@@ -794,6 +1059,7 @@ namespace HaruLauncher
                     {
                         process.WaitForExit();
                         int exitCode = process.ExitCode;
+                        if(String.IsNullOrEmpty(metricsFile))RecordExit(buildId,exitCode);
                         lock (ConsoleLock)
                         {
                             if (session == consoleSession) consoleExitCode = exitCode;
@@ -802,7 +1068,7 @@ namespace HaruLauncher
                         lock (Updates.FilesLock) {
                             if (gamePid == pid) {
                                 gamePid = 0;
-                                try { if (sharedProfile) Saves.SyncProfile(buildId,false); }
+                                try { Saves.SyncProfile(buildId,false); }
                                 catch (Exception ex) { Log.Write("saves.sync",ex.Message); WriteConsole(session,ex.Message); }
                             }
                         }
@@ -821,11 +1087,38 @@ namespace HaruLauncher
             return result;
         }
 
+        static readonly object SessionLock = new object();
+        static string SessionPath { get { return Path.Combine(Paths.State,"port-sessions.json"); } }
+        internal static Dictionary<string,object> SessionTotals()
+        {
+            lock(SessionLock) {
+                try { if(File.Exists(SessionPath))return Json.Obj(Json.Parse(File.ReadAllText(SessionPath))); }
+                catch(Exception ex){ Log.Write("sessions",ex.Message); }
+                return new Dictionary<string,object>();
+            }
+        }
+        static void RecordExit(string id,int code)
+        {
+            lock(SessionLock)try {
+                var totals=SessionTotals();
+                var row=Json.Obj(Json.Opt(totals,id));
+                row["total"]=Json.Int(Json.Opt(row,"total"),0)+1;
+                row["clean"]=Json.Int(Json.Opt(row,"clean"),0)+(code==0?1:0);
+                totals[id]=row;
+                Paths.Ensure(Paths.State);
+                string tmp=SessionPath+".tmp";
+                File.WriteAllText(tmp,Json.Serialize(totals));
+                if(File.Exists(SessionPath))File.Replace(tmp,SessionPath,null);
+                else File.Move(tmp,SessionPath);
+            }catch(Exception ex){Log.Write("sessions",ex.Message);}
+        }
+
         public static List<Dictionary<string, object>> MultiplayerMods()
         {
             List<Dictionary<string, object>> result = new List<Dictionary<string, object>>();
             foreach (Dictionary<string, object> mod in Mods.Installed())
             {
+                if(!Json.Bool(Json.Opt(mod,"enabled"),true)||!Directory.Exists(Json.Str(Json.Opt(mod,"path"),"")))continue;
                 string category = Json.Str(Json.Opt(mod, "category"), "").ToLowerInvariant();
                 if (category == "multiplayer" || Json.Str(Json.Opt(mod, "name"), "").ToLowerInvariant().Contains("multiplayer"))
                     result.Add(mod);

@@ -1,13 +1,13 @@
-## Haru Launcher 1.0.6
+## Six Apples (Haru Launcher) 1.0.7
 
 **English**
 
-Native Settings now arrives with the right edition for each build you install: the ScriptHook VI edition for builds that use ScriptHook VI, and the VISE edition for builds that use VISE. Only one provider stays installed per build, as the mod requires, and the game settings screen shows whether the game accepted or refused the plugin, with the reason it reported.
+Six Apples 2.0 brings real-time bidirectional Live Sync across every installed port: save files, graphics settings, TrueKeys controls, and installed mods stay linked automatically when installing new builds or playing across ports.
 
-The game settings tab now lists every option the game exposes, grouped in Display, Graphics, Controller and UI, with search, a section filter, the original help text and a restart hint. The launcher and the game read the same files: a change made in game appears in the launcher, and a change made in the launcher is written for the game.
+This release also enables one-click compiled Windows release downloads and automatic SHA-256-verified runtime setup (D3D12, FSR, XeSS, SDL3, plus DLSS/Streamline/MFG on NVIDIA RTX) for GitHub-hosted ports, adds background/offline pipeline & shader precompilation for VODKA, introduces hardware-aware visual Graphics presets (`Quality`, `Balanced`, `Performance`) with live F10/Native Settings integration, adds 4 ready Save presets with ASAV progress detection and multi-player profiles, refreshes Home with a 60fps intro and `Bebas Neue` + `Inter` typography, removes external manual-only mod links in favor of automatic PortWatch toggles, and updates the Discord invite (`https://discord.gg/YRrU96Wbh9`).
 
 **Português**
 
-O Native Settings agora chega na edição certa para cada build instalada: a edição ScriptHook VI para builds que usam ScriptHook VI, e a edição VISE para builds que usam VISE. Apenas um provedor fica instalado por build, como o mod exige, e a tela de ajustes do jogo mostra se o jogo aceitou ou recusou o plugin, com o motivo informado por ele.
+O Six Apples 2.0 traz sincronização em tempo real bidirecional (Live Sync) entre todos os ports instalados: saves, configurações gráficas, teclas (TrueKeys) e mods permanecem vinculados automaticamente ao instalar novos ports ou alternar entre eles.
 
-A aba Ajustes do jogo agora lista todas as opções que o jogo expõe, agrupadas em Display, Graphics, Controller e UI, com busca, filtro por seção, o texto de ajuda original e aviso de reinício. O launcher e o jogo leem os mesmos arquivos: uma mudança feita no jogo aparece no launcher, e uma mudança feita no launcher é gravada para o jogo.
+Esta versão também habilita a instalação em 1 clique de releases Windows compiladas para todos os ports hospedados no GitHub com download automático e verificado dos runtimes (AMD e NVIDIA RTX), adiciona pré-compilação de shaders/pipelines em segundo plano para o VODKA, traz presets visuais de Gráficos (`Qualidade`, `Equilíbrio`, `Desempenho`) com análise do seu PC e integração com o menu F10/Native Settings, inclui 4 saves prontos com leitura de progresso ASAV e perfis de jogadores, renova a tela inicial com vídeo de abertura em 60fps e tipografia `Bebas Neue` + `Inter`, corrige o toggle dos mods via PortWatch e atualiza o botão do Discord (`https://discord.gg/YRrU96Wbh9`).

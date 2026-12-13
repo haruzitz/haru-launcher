@@ -31,13 +31,25 @@ namespace HaruLauncher
         [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(IntPtr h,int ms);
         [DllImport("kernel32.dll")] static extern bool GetExitCodeProcess(IntPtr h,out int code);
         [DllImport("kernel32.dll",SetLastError=true)] static extern bool TerminateProcess(IntPtr h,int code);
+        delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
+        [DllImport("user32.dll")] static extern bool EnumDesktopWindows(IntPtr hDesktop, EnumWindowsProc lpfn, IntPtr lParam);
+        [DllImport("user32.dll")] static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
         IntPtr desktop, process;
         public int Pid;
+        public bool SelfExits = true;
+        private DateTime closeRequestedUtc = DateTime.MinValue;
         // Forks keep the upstream environment prefix even when the repository changes.
         internal static string Protocol(string exe)
         {
+            bool selfExits, hasPrepare;
+            return Protocol(exe, out selfExits, out hasPrepare);
+        }
+        internal static string Protocol(string exe, out bool selfExits, out bool hasPrepareShaders)
+        {
+            selfExits = false;
+            hasPrepareShaders = false;
             if (!File.Exists(exe)) return "";
-            bool clancy=false, larp=false, completion=false;
+            bool clancy=false, larp=false, preloadExit=false, vodkaDone=false, prepare=false;
             using (var stream=File.OpenRead(exe)) {
                 byte[] bytes=new byte[131072];
                 int n;
@@ -46,15 +58,46 @@ namespace HaruLauncher
                     string data=tail+Encoding.ASCII.GetString(bytes,0,n);
                     clancy |= data.Contains("CLANCY_PRELOAD");
                     larp |= data.Contains("LARP_PRELOAD");
-                    completion |= data.Contains("preload done, leaving");
-                    tail=data.Substring(Math.Max(0,data.Length-64));
+                    preloadExit |= data.Contains("preload done, leaving");
+                    vodkaDone |= data.Contains("every queued pipeline was made") || data.Contains("host pipelines: all made");
+                    prepare |= data.Contains("prepare-shaders");
+                    tail=data.Substring(Math.Max(0,data.Length-96));
                 }
             }
-            return !completion || clancy==larp ? "" : clancy ? "CLANCY_" : "LARP_";
+            hasPrepareShaders = prepare;
+            if (clancy != larp && (preloadExit || vodkaDone)) {
+                selfExits = preloadExit;
+                return clancy ? "CLANCY_" : "LARP_";
+            }
+            if (prepare) {
+                selfExits = true;
+                return "PREPARE_";
+            }
+            return "";
         }
         public string LogFile;
         public bool Done { get { return WaitForSingleObject(process,0)==0; } }
         public int ExitCode { get { int code; return GetExitCodeProcess(process,out code)?code:-1; } }
+        public void RequestGracefulStop()
+        {
+            if (Done) return;
+            if (closeRequestedUtc == DateTime.MinValue)
+            {
+                closeRequestedUtc = DateTime.UtcNow;
+                if (desktop != IntPtr.Zero)
+                {
+                    EnumDesktopWindows(desktop, delegate(IntPtr hwnd, IntPtr lp)
+                    {
+                        PostMessage(hwnd, 0x0010, IntPtr.Zero, IntPtr.Zero);
+                        return true;
+                    }, IntPtr.Zero);
+                }
+            }
+            else if ((DateTime.UtcNow - closeRequestedUtc).TotalSeconds >= 6.0)
+            {
+                TerminateProcess(process, 0);
+            }
+        }
         public void Cancel() {
             if (!Done && !TerminateProcess(process,1223)) throw new Win32Exception();
         }
@@ -63,26 +106,56 @@ namespace HaruLauncher
             if(desktop!=IntPtr.Zero) CloseDesktop(desktop);
             desktop=process=IntPtr.Zero;
         }
-        public static PipelineProcess Start(string exe,string root,string game,string prefix)
+        public static PipelineProcess Start(string exe, string buildId, string root, string game, string prefix, bool selfExits, bool usePrepareCli)
         {
             var p = new PipelineProcess();
+            p.SelfExits = usePrepareCli ? true : selfExits;
+            string envPrefix = prefix == "CLANCY_" ? "CLANCY_" : "LARP_";
+            string exeDir = Path.GetDirectoryName(exe);
             string name="HaruPipelines_"+Guid.NewGuid().ToString("N");
             var env = new SortedDictionary<string,string>(StringComparer.OrdinalIgnoreCase);
             foreach(System.Collections.DictionaryEntry item in Environment.GetEnvironmentVariables())
                 env[(string)item.Key]=(string)item.Value;
-            env[prefix+"PRELOAD"]="1";
-            env[prefix+"PIPELINE_HOLD"]="all";
-            env[prefix+"NO_MODS"]="1";
-            env[prefix+"LOG"]="info";
-            env[prefix+"GAME_DIR"]=game;
-            env[prefix+"DATA_DIR"]=Path.Combine(root,"data");
-            env[prefix+"CACHE_DIR"]=Path.Combine(root,"cache");
-            if(prefix=="CLANCY_") env[prefix+"FSR_PATH"]=Path.Combine(root,"bin","fsr");
+            env[envPrefix+"NO_MODS"]="1";
+            env[envPrefix+"LOG"]="info";
+            env[envPrefix+"GAME_DIR"]=game;
+            env[envPrefix+"DATA_DIR"]=Path.Combine(root,"data");
+            env[envPrefix+"CACHE_DIR"]=Path.Combine(root,"cache");
+            if (Directory.Exists(Path.Combine(exeDir, "fsr")))
+                env[envPrefix+"FSR_PATH"]=Path.Combine(exeDir,"fsr");
+            if (Directory.Exists(Path.Combine(exeDir, "xess")))
+                env[envPrefix+"XESS_PATH"]=Path.Combine(exeDir,"xess");
+            if (!usePrepareCli)
+            {
+                env[envPrefix+"PRELOAD"]="1";
+                env[envPrefix+"PIPELINE_HOLD"]="all";
+                if (Builds.IsVodkaBuild(buildId))
+                {
+                    Dictionary<string, object> hw = Hardware.Report();
+                    string gpuName = Json.Str(Json.PathGetRaw(hw, "gpu.name"), "");
+                    int vramMb = Json.Int(Json.PathGetRaw(hw, "gpu.vramMb"), 0);
+                    bool rtx = Hardware.VendorOf(gpuName) == "nvidia" && gpuName.IndexOf("RTX", StringComparison.OrdinalIgnoreCase) >= 0;
+                    if (rtx) env["LARP_DLSS_PATH"] = Path.Combine(exeDir, "dlss");
+                    env["LARP_UPSCALER"] = rtx ? "dlss" : "fsr";
+                    env["LARP_FRAME_GENERATOR"] = rtx ? "xess" : "fsr";
+                    env["LARP_FRAME_GENERATION"] = "2x";
+                    env["LARP_KEPT_MIPS_MB"] = vramMb >= 12000 ? "2560" : vramMb >= 8000 ? "1024" : "256";
+                    env["LARP_VRS"] = "1";
+                    env["LARP_PRELOAD_NO_DEPTH"] = "auto";
+                }
+            }
             var block=new StringBuilder();
             foreach(var item in env) block.Append(item.Key).Append('=').Append(item.Value).Append((char)0);
             Directory.CreateDirectory(Paths.Logs);
             p.LogFile=Path.Combine(Paths.Logs,"pipelines-"+Path.GetFileName(root)+".log");
-            var command=new StringBuilder("\""+exe+"\" run \""+Path.Combine(game,"game_scarlett_master.exe")+"\" --execute --console series-x");
+            string cfgConsole = Json.Str(Config.Get("graphics.consoleTarget", "auto"), "auto");
+            string consoleArg = (cfgConsole == "series-s" || cfgConsole == "series-x")
+                ? cfgConsole
+                : (Builds.IsVodkaBuild(buildId) ? "series-s" : "series-x");
+            string cwd = Directory.Exists(Path.Combine(exeDir, "shader-replace")) ? exeDir : root;
+            var command = usePrepareCli
+                ? new StringBuilder("\""+exe+"\" prepare-shaders \""+game+"\" --pipelines")
+                : new StringBuilder("\""+exe+"\" run \""+Path.Combine(game,"game_scarlett_master.exe")+"\" --execute --console "+consoleArg);
             IntPtr ptr=Marshal.StringToHGlobalUni(block.ToString());
             try {
                 p.desktop=CreateDesktop(name,IntPtr.Zero,IntPtr.Zero,0,0x01ff,IntPtr.Zero);
@@ -96,7 +169,7 @@ namespace HaruLauncher
                     si.output=si.error=log.SafeFileHandle.DangerousGetHandle();
                     si.input=input.SafeFileHandle.DangerousGetHandle();
                     Handles pi;
-                    if(!CreateProcess(exe,command,IntPtr.Zero,IntPtr.Zero,true,0x08000400,ptr,root,ref si,out pi))
+                    if(!CreateProcess(exe,command,IntPtr.Zero,IntPtr.Zero,true,0x08000400,ptr,cwd,ref si,out pi))
                         throw new Win32Exception();
                     p.process=pi.process;
                     p.Pid=pi.pid;

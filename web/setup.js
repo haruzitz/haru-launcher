@@ -40,9 +40,9 @@
   get('gameBrowse').onclick = () => request('browse');
   get('gameDetect').onclick = () => request('detect');
   get('gameSave').onclick = () => request('location');
-  api('/api/game/location').then(data => {
+  window.addEventListener('six-start',()=>api('/api/game/location').then(data => {
     current = data.path;
     if (data.valid) get('gamePath').textContent = current;
     else if (!dialog.open) open();
-  }).catch(open);
+  }).catch(open),{once:true});
 })();

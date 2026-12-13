@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Xml;
 
 namespace HaruLauncher
@@ -194,8 +195,11 @@ namespace HaruLauncher
             string latest = Path.Combine(Paths.Saves,"shared","7952987A","settings.ini");
             if (!File.Exists(latest)) latest = "";
             DateTime modified = latest.Length == 0 ? DateTime.MinValue : File.GetLastWriteTimeUtc(latest);
-            foreach (string id in new[] { "clancy", "kaique", "larpcity" })
+            foreach (string dir in Directory.Exists(Paths.Builds) ? Directory.GetDirectories(Paths.Builds) : new string[0])
             {
+                string id=Path.GetFileName(dir);
+                if(id.StartsWith("_") || id==Builds.VodkaId || (File.GetAttributes(dir)&FileAttributes.ReparsePoint)!=0)continue;
+                if(id!="clancy" && id!="kaique" && id!="larpcity" && !File.Exists(Path.Combine(dir,"bin","larp.exe")))continue;
                 string file = NativeProfile(id);
                 if (!File.Exists(file) || File.GetLastWriteTimeUtc(file) <= modified) continue;
                 latest = file;
@@ -447,6 +451,312 @@ namespace HaruLauncher
             sb.AppendLine("QualityPreset=" + preset.Label);
             return sb.ToString();
         }
+
+        // ------------------------------------------------------------------ Six Apples Visual Presets, PC Recommendation & Quick Options
+
+        public static Dictionary<string, object> Overview(string buildId)
+        {
+            Dictionary<string, object> hw = Hardware.Report();
+            Dictionary<string, object> gpu = Json.Obj(Json.Opt(hw, "gpu"));
+            Dictionary<string, object> cpu = Json.Obj(Json.Opt(hw, "cpu"));
+            Dictionary<string, object> ram = Json.Obj(Json.Opt(hw, "ram"));
+
+            string gpuName = Json.Str(Json.Opt(gpu, "name"), "GPU");
+            string vendor = Json.Str(Json.Opt(gpu, "vendor"), "amd").ToLowerInvariant();
+            int vramMb = Json.Int(Json.Opt(gpu, "vramMb"), 8192);
+            int ramMb = Json.Int(Json.Opt(ram, "totalMb"), 16384);
+            int cores = Json.Int(Json.Opt(cpu, "cores"), 6);
+
+            bool isNvidiaRtx = vendor == "nvidia" && gpuName.IndexOf("RTX", StringComparison.OrdinalIgnoreCase) >= 0;
+            string bestUpscaler = isNvidiaRtx ? "dlss" : "fsr";
+
+            string recPresetId;
+            string recSummaryPt;
+            string recSummaryEn;
+            string recReasonPt;
+            string recReasonEn;
+
+            if (vramMb >= 11500 && ramMb >= 15000 && cores >= 6)
+            {
+                recPresetId = "qualidade";
+                recSummaryPt = "console=Series X · fps=60 · texturas=completas · upscaler=" + bestUpscaler.ToUpperInvariant() + " Qualidade · frame gen=2x";
+                recSummaryEn = "console=Series X · fps=60 · textures=full · upscaler=" + bestUpscaler.ToUpperInvariant() + " Quality · frame gen=2x";
+                recReasonPt = "Sua " + gpuName + " (" + Math.Round(vramMb / 1024.0) + " GB VRAM) comporta o perfil Series X com texturas completas sem estourar memória.";
+                recReasonEn = "Your " + gpuName + " (" + Math.Round(vramMb / 1024.0) + " GB VRAM) safely handles the Series X profile with full textures.";
+            }
+            else if (vramMb >= 7500)
+            {
+                recPresetId = "equilibrio";
+                recSummaryPt = "console=Series S · fps=40 · texturas=otimizadas (8 GB) · upscaler=" + bestUpscaler.ToUpperInvariant() + " Equilíbrio · frame gen=2x";
+                recSummaryEn = "console=Series S · fps=40 · textures=8 GB safe · upscaler=" + bestUpscaler.ToUpperInvariant() + " Balanced · frame gen=2x";
+                recReasonPt = "Calibrado para " + gpuName + " (" + Math.Round(vramMb / 1024.0) + " GB VRAM) · evita gargalo WDDM em partidas longas mantendo ótima nitidez.";
+                recReasonEn = "Tuned for " + gpuName + " (" + Math.Round(vramMb / 1024.0) + " GB VRAM) · prevents WDDM memory exhaustion in long sessions.";
+            }
+            else
+            {
+                recPresetId = "desempenho";
+                recSummaryPt = "console=Series S · fps=30 · texturas=leves · upscaler=" + bestUpscaler.ToUpperInvariant() + " Desempenho · escala=70%";
+                recSummaryEn = "console=Series S · fps=30 · textures=light · upscaler=" + bestUpscaler.ToUpperInvariant() + " Performance · scale=70%";
+                recReasonPt = "Foco total em estabilidade para " + gpuName + " (" + Math.Max(1, (int)Math.Round(vramMb / 1024.0)) + " GB VRAM), reduzindo travamentos por falta de VRAM.";
+                recReasonEn = "Maximum stability profile for " + gpuName + ", keeping VRAM footprint well within hardware limits.";
+            }
+
+            List<Dictionary<string, object>> cards = new List<Dictionary<string, object>>();
+            cards.Add(MakeVisualPreset("qualidade", "QUALIDADE", "QUALITY",
+                "Series X · 60 FPS · Texturas máximas", "Series X · 60 FPS · Full textures",
+                "photo-4.jpg", 12));
+            cards.Add(MakeVisualPreset("equilibrio", "EQUILÍBRIO", "BALANCED",
+                "Automático pela placa · 40/60 FPS · 8 GB seguro", "Auto for your GPU · 40/60 FPS · 8 GB safe",
+                "photo-11.jpg", 8));
+            cards.Add(MakeVisualPreset("desempenho", "DESEMPENHO", "PERFORMANCE",
+                "Series S · 40 FPS · Máxima fluidez e leveza", "Series S · 40 FPS · Lowest VRAM usage",
+                "photo-17.jpg", 6));
+
+            Dictionary<string, string> current = CurrentMergedOptions(buildId, bestUpscaler);
+            string activePreset = Json.Str(Config.Get("graphics.visualPreset", ""), "");
+            if (activePreset.Length == 0) activePreset = DetectMatchingVisualPreset(current);
+
+            Dictionary<string, object> recommendation = new Dictionary<string, object>();
+            recommendation["presetId"] = recPresetId;
+            recommendation["gpuName"] = gpuName;
+            recommendation["vramGb"] = Math.Max(1, (int)Math.Round(vramMb / 1024.0));
+            recommendation["ramGb"] = Math.Max(1, (int)Math.Round(ramMb / 1024.0));
+            recommendation["vendor"] = vendor;
+            recommendation["summaryPt"] = recSummaryPt;
+            recommendation["summaryEn"] = recSummaryEn;
+            recommendation["reasonPt"] = recReasonPt;
+            recommendation["reasonEn"] = recReasonEn;
+
+            Dictionary<string, object> res = new Dictionary<string, object>();
+            res["ok"] = true;
+            res["buildId"] = buildId ?? "";
+            res["globalSync"] = LiveSync.GlobalSettingsSync;
+            res["activePreset"] = activePreset;
+            res["recommendation"] = recommendation;
+            res["visualPresets"] = cards;
+            res["values"] = current;
+            return res;
+        }
+
+        private static Dictionary<string, object> MakeVisualPreset(string id, string titlePt, string titleEn, string subPt, string subEn, string photo, int minVramGb)
+        {
+            Dictionary<string, object> d = new Dictionary<string, object>();
+            d["id"] = id;
+            d["titlePt"] = titlePt;
+            d["titleEn"] = titleEn;
+            d["subPt"] = subPt;
+            d["subEn"] = subEn;
+            d["photo"] = "assets/" + photo;
+            d["minVramGb"] = minVramGb;
+            return d;
+        }
+
+        public static Dictionary<string, string> CurrentMergedOptions(string buildId, string defaultUpscaler)
+        {
+            Dictionary<string, string> merged = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            merged["console_target"] = Json.Str(Config.Get("graphics.consoleTarget", "auto"), "auto");
+            merged["resolution"] = "default";
+            merged["display_mode"] = "borderless";
+            merged["frame_rate"] = "40";
+            merged["sync_interval"] = "default";
+            merged["hdr"] = "off";
+            merged["upscaler"] = string.IsNullOrEmpty(defaultUpscaler) ? "fsr" : defaultUpscaler;
+            merged["upscaler_mode"] = "balanced";
+            merged["frame_generation"] = "2x";
+            merged["texture_detail"] = "1 level down";
+            merged["draw_scale"] = "90%";
+            merged["traffic_density"] = "75%";
+            merged["crowd_density"] = "75%";
+            merged["motion_blur"] = "off";
+            merged["reflection_quality"] = "medium";
+            merged["directional_shadow_quality"] = "medium";
+
+            string sharedIni = Path.Combine(Paths.Saves, "shared", "7952987A", "settings.ini");
+            foreach (KeyValuePair<string, string> kv in LiveSync.ReadIniPairsShared(sharedIni))
+            {
+                merged[kv.Key] = kv.Value;
+            }
+            if (!string.IsNullOrEmpty(buildId))
+            {
+                string buildIni = NativeProfile(buildId);
+                foreach (KeyValuePair<string, string> kv in LiveSync.ReadIniPairsShared(buildIni))
+                {
+                    merged[kv.Key] = kv.Value;
+                }
+            }
+            return merged;
+        }
+
+        private static string DetectMatchingVisualPreset(Dictionary<string, string> cur)
+        {
+            string tex;
+            cur.TryGetValue("texture_detail", out tex);
+            string mode;
+            cur.TryGetValue("upscaler_mode", out mode);
+            if (string.Equals(tex, "full", StringComparison.OrdinalIgnoreCase) &&
+                (string.Equals(mode, "quality", StringComparison.OrdinalIgnoreCase) || string.Equals(mode, "native", StringComparison.OrdinalIgnoreCase)))
+                return "qualidade";
+            if (string.Equals(tex, "2 levels down", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(mode, "performance", StringComparison.OrdinalIgnoreCase))
+                return "desempenho";
+            return "equilibrio";
+        }
+
+        public static Dictionary<string, object> ApplyPresetUniversal(string presetId, string buildId, bool syncAllPorts)
+        {
+            Dictionary<string, object> res = new Dictionary<string, object>();
+            res["ok"] = false;
+            try
+            {
+                LiveSync.GlobalSettingsSync = syncAllPorts;
+                Dictionary<string, object> hw = Hardware.Report();
+                string gpuName = Json.Str(Json.PathGetRaw(hw, "gpu.name"), "");
+                string vendor = Json.Str(Json.PathGetRaw(hw, "gpu.vendor"), "amd").ToLowerInvariant();
+                bool isRtx = vendor == "nvidia" && gpuName.IndexOf("RTX", StringComparison.OrdinalIgnoreCase) >= 0;
+                string up = isRtx ? "dlss" : "fsr";
+
+                Dictionary<string, string> changes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                string consoleTarget;
+
+                if (presetId == "qualidade")
+                {
+                    consoleTarget = "series-x";
+                    changes["resolution"] = "2560x1440";
+                    changes["display_mode"] = "borderless";
+                    changes["frame_rate"] = "60";
+                    changes["desired_fps"] = "60";
+                    changes["upscaler"] = up;
+                    changes["upscaler_mode"] = "quality";
+                    changes["frame_generation"] = "2x";
+                    changes["frame_generator"] = up;
+                    changes["texture_detail"] = "full";
+                    changes["texture_quality"] = "high";
+                    changes["draw_scale"] = "100%";
+                    changes["traffic_density"] = "100%";
+                    changes["crowd_density"] = "100%";
+                    changes["directional_shadow_quality"] = "high";
+                    changes["reflection_quality"] = "high";
+                    changes["lighting_quality"] = "high";
+                    changes["volumetrics_quality"] = "high";
+                    changes["graphics_quality_preset"] = "2";
+                }
+                else if (presetId == "desempenho")
+                {
+                    consoleTarget = "series-s";
+                    changes["resolution"] = "1920x1080";
+                    changes["display_mode"] = "borderless";
+                    changes["frame_rate"] = "40";
+                    changes["desired_fps"] = "40";
+                    changes["upscaler"] = up;
+                    changes["upscaler_mode"] = "performance";
+                    changes["frame_generation"] = "2x";
+                    changes["frame_generator"] = up;
+                    changes["texture_detail"] = "2 levels down";
+                    changes["texture_quality"] = "low";
+                    changes["draw_scale"] = "70%";
+                    changes["traffic_density"] = "50%";
+                    changes["crowd_density"] = "50%";
+                    changes["directional_shadow_quality"] = "low";
+                    changes["reflection_quality"] = "low";
+                    changes["lighting_quality"] = "medium";
+                    changes["volumetrics_quality"] = "low";
+                    changes["motion_blur"] = "off";
+                    changes["graphics_quality_preset"] = "0";
+                }
+                else
+                {
+                    presetId = "equilibrio";
+                    consoleTarget = "series-s";
+                    changes["resolution"] = "1920x1080";
+                    changes["display_mode"] = "borderless";
+                    changes["frame_rate"] = "40";
+                    changes["desired_fps"] = "40";
+                    changes["upscaler"] = up;
+                    changes["upscaler_mode"] = "balanced";
+                    changes["frame_generation"] = "2x";
+                    changes["frame_generator"] = up;
+                    changes["texture_detail"] = "1 level down";
+                    changes["texture_quality"] = "medium";
+                    changes["draw_scale"] = "90%";
+                    changes["traffic_density"] = "75%";
+                    changes["crowd_density"] = "75%";
+                    changes["directional_shadow_quality"] = "medium";
+                    changes["reflection_quality"] = "medium";
+                    changes["lighting_quality"] = "high";
+                    changes["volumetrics_quality"] = "medium";
+                    changes["motion_blur"] = "off";
+                    changes["graphics_quality_preset"] = "1";
+                }
+
+                Config.Set("graphics.consoleTarget", consoleTarget);
+                Config.Set("graphics.visualPreset", presetId);
+
+                LiveSync.PropagateSettingsFromLauncher(buildId, "settings", changes);
+                res["ok"] = true;
+                res["preset"] = presetId;
+                res["consoleTarget"] = consoleTarget;
+                res["values"] = CurrentMergedOptions(buildId, up);
+                res["message"] = "Preset '" + presetId.ToUpperInvariant() + "' aplicado" + (syncAllPorts ? " e sincronizado em todos os ports!" : " neste port!");
+            }
+            catch (Exception ex)
+            {
+                res["error"] = ex.Message;
+            }
+            return res;
+        }
+
+        public static Dictionary<string, object> SaveQuickOption(string buildId, string key, string value)
+        {
+            Dictionary<string, object> res = new Dictionary<string, object>();
+            res["ok"] = false;
+            try
+            {
+                if (string.IsNullOrEmpty(key) || !Regex.IsMatch(key, @"^[a-zA-Z0-9_]{2,48}$"))
+                {
+                    res["error"] = "Chave inválida.";
+                    return res;
+                }
+                string cleanVal = (value ?? "").Trim();
+                if (!Regex.IsMatch(cleanVal, @"^[a-zA-Z0-9_%., /+-]{1,64}$"))
+                {
+                    res["error"] = "Valor inválido.";
+                    return res;
+                }
+
+                if (string.Equals(key, "console_target", StringComparison.OrdinalIgnoreCase))
+                {
+                    string ct = (cleanVal == "series-s" || cleanVal == "series-x") ? cleanVal : "auto";
+                    Config.Set("graphics.consoleTarget", ct);
+                    LiveSync.Bump("graphics", "Console alvo alterado para " + ct.ToUpperInvariant());
+                    res["ok"] = true;
+                    res["key"] = key;
+                    res["value"] = ct;
+                    return res;
+                }
+
+                Dictionary<string, string> changes = new Dictionary<string, string>();
+                changes[key] = cleanVal;
+                if (key == "frame_rate" && (cleanVal == "30" || cleanVal == "40" || cleanVal == "60"))
+                    changes["desired_fps"] = cleanVal;
+
+                LiveSync.PropagateSettingsFromLauncher(buildId, "settings", changes);
+                res["ok"] = true;
+                res["key"] = key;
+                res["value"] = cleanVal;
+            }
+            catch (Exception ex)
+            {
+                res["error"] = ex.Message;
+            }
+            return res;
+        }
+
+        public static Dictionary<string, object> ResetToDefaults(string buildId)
+        {
+            Config.Set("graphics.consoleTarget", "auto");
+            Config.Set("graphics.visualPreset", "equilibrio");
+            return ApplyPresetUniversal("equilibrio", buildId, LiveSync.GlobalSettingsSync);
+        }
     }
 
     public static class Binds
@@ -604,7 +914,7 @@ namespace HaruLauncher
                 Dictionary<string, object> entry = new Dictionary<string, object>();
                 entry["name"] = Path.GetFileName(file);
                 entry["path"] = file;
-                entry["origin"] = file.Contains(Path.Combine(Workspace.ConfigRoot, "binds")) ? "Haru Launcher" : Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(file)));
+                entry["origin"] = file.Contains(Path.Combine(Workspace.ConfigRoot, "binds")) ? "Six Apples" : Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(file)));
                 entry["content"] = content;
                 list.Add(entry);
             }

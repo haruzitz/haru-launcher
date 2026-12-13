@@ -391,6 +391,10 @@ namespace HaruLauncher
             string[] entries = Directory.GetDirectories(temp);
             if (entries.Length == 1 && Directory.GetFiles(temp).Length == 0) rootOfExtract = entries[0];
 
+            bool mapRootToBin = !Directory.Exists(Path.Combine(rootOfExtract, "bin")) &&
+                                (Directory.Exists(Path.Combine(target, "bin")) || !File.Exists(exe)) &&
+                                Directory.GetFiles(rootOfExtract, "*.exe", SearchOption.TopDirectoryOnly).Length > 0;
+
             var files = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             var oldFiles = new List<string>();
             var added = new List<string>();
@@ -402,6 +406,7 @@ namespace HaruLauncher
                     top == "mods" || top == "profile" || top == "harulaunchermods" ||
                     relative.StartsWith(@"bin\mods\", StringComparison.OrdinalIgnoreCase) ||
                     relative.EndsWith(".ini", StringComparison.OrdinalIgnoreCase) || top == "build.json" || top == ".haru-rollback.json") continue;
+                if (mapRootToBin) relative = Path.Combine("bin", relative);
                 files.Add(relative, file);
             }
             if (files.Count == 0) throw new IOException("O pacote não contém arquivos de atualização.");
@@ -428,11 +433,15 @@ namespace HaruLauncher
                     Paths.Ensure(Path.GetDirectoryName(destination));
                     File.Copy(item.Value, destination, true);
                 }
+                string resolvedExe = Optimizer.FindExecutableInDirectory(target);
+                if (resolvedExe.Length > 0 && (exe.Length == 0 || !File.Exists(exe)))
+                    data["exe"] = resolvedExe;
                 data["version"] = tag;
                 data["updatedAt"] = DateTime.Now.ToString("o", CultureInfo.InvariantCulture);
                 data["lastAsset"] = assetName;
                 File.WriteAllText(manifest, Json.Serialize(data));
                 File.WriteAllText(RollbackFile(buildId), Json.Serialize(journal));
+                Builds.PreparePortDependencies(buildId, target, Json.Str(Json.Opt(data, "exe"), resolvedExe));
             }
             catch { RestoreFiles(buildId, journal); throw; }
 
@@ -474,11 +483,12 @@ namespace HaruLauncher
                 if (!name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) continue;
 
                 string lower = name.ToLowerInvariant();
-                if (lower.Contains("linux") || lower.Contains("macos") || lower.Contains("osx") || lower.Contains("source"))
+                if (lower.Contains("linux") || lower.Contains("macos") || lower.Contains("osx") || lower.Contains("source") ||
+                    lower.Contains("symbols") || lower.Contains("debug") || lower.Contains(".pdb"))
                     continue;
 
                 if (firstZip == null) firstZip = asset;
-                if (lower.Contains("windows") || lower.Contains("win-") || lower.Contains("win_") ||
+                if (lower.Contains("windows") || lower.Contains("win64") || lower.Contains("win-") || lower.Contains("win_") ||
                     lower.Contains("win.") || lower.Contains("x64") || lower.Contains("amd64"))
                     return asset;
             }

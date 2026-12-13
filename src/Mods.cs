@@ -13,114 +13,66 @@ namespace HaruLauncher
         private static DateTime _catalogTime;
         private static readonly object Sync = new object();
 
-        // ------------------------------------------------------------------ catalog
+        // ------------------------------------------------------------------ Seen / New Mods tracking (PortWatch VI only)
 
-        private static readonly object FranceLock=new object();
-        private const string FranceApi="https://gta6-mods.fr/en/wp-json/wp/v2/";
-        private static string FranceUrl(object value,bool image){
-            Uri url;
-            if(!Uri.TryCreate(Json.Str(value,""),UriKind.Absolute,out url)||url.Scheme!="https"||
-               !(url.Host=="gta6-mods.fr"||(image&&url.Host=="img.gta6-mods.fr")))return "";
-            return url.AbsoluteUri;
-        }
-        public static Dictionary<string,object> France(bool force){
-            lock(FranceLock){
-                string file=Path.Combine(Paths.Cache,"mods-fr.json");
-                var cached=File.Exists(file)?Json.List(Json.Parse(File.ReadAllText(file))):new List<Dictionary<string,object>>();
-                if(!force&&cached.Count>0&&DateTime.UtcNow-File.GetLastWriteTimeUtc(file)<TimeSpan.FromMinutes(30))
-                    return new Dictionary<string,object>{{"catalog",cached}};
-                try{
-                    var result=new List<Dictionary<string,object>>();
-                    var categories=new Dictionary<string,string>{{"graphiques","graphics"},{"vehicules","vehicles"},{"joueur","player"},{"outils","tools"},{"peintures","paintjobs"},{"armes","weapons"},{"divers","other"}};
-                    for(int page=1;page<=20;page++){
-                        string raw=Net.Get(FranceApi+"mods?per_page=100&_fields=id,date_gmt,modified_gmt,link,title,featured_media,author,class_list&page="+page,15000);
-                        var rows=Json.List(Json.Parse(raw));
-                        if(rows.Count==0){if(page==1||String.IsNullOrEmpty(raw))throw new IOException("GTA6-Mods.fr unavailable");break;}
-                        var ids=new List<string>();
-                        foreach(var row in rows){
-                            int media=Json.Int(Json.Opt(row,"featured_media"),0);
-                            if(media>0)ids.Add(media.ToString());
-                        }
-                        var images=new Dictionary<int,string>();
-                        if(ids.Count>0){
-                            string mediaJson=Net.Get(FranceApi+"media?per_page=100&include="+String.Join(",",ids.ToArray())+"&_fields=id,source_url",15000);
-                            foreach(var img in Json.List(Json.Parse(mediaJson)))images[Json.Int(Json.Opt(img,"id"),0)]=FranceUrl(Json.Opt(img,"source_url"),true);
-                        }
-                        foreach(var row in rows){
-                            string link=FranceUrl(Json.Opt(row,"link"),false);
-                            string title=System.Net.WebUtility.HtmlDecode(Json.Str(Json.PathGetRaw(row,"title.rendered"),"")).Trim();
-                            string category="other";bool skip=false;
-                            foreach(object item in Json.Arr(Json.Opt(row,"class_list"))){
-                                string c=Json.Str(item,"");
-                                if(c.Contains("launcher")||c.Contains("lanceur"))skip=true;
-                                if(c.StartsWith("mod_category-"))category=c.Substring(13);
-                            }
-                            if(skip||title==""||link==""||Regex.IsMatch(title+" "+link,"launcher|lanceur",RegexOptions.IgnoreCase))continue;
-                            if(categories.ContainsKey(category))category=categories[category];
-                            string image;
-                            images.TryGetValue(Json.Int(Json.Opt(row,"featured_media"),0),out image);
-                            string id="fr-"+Json.Int(Json.Opt(row,"id"),0);
-                            if(String.IsNullOrEmpty(image)){
-                                var old=cached.Find(m=>Json.Str(Json.Opt(m,"id"),"")==id);
-                                if(old!=null)image=FranceUrl(Json.Opt(old,"banner"),true);
-                            }
-                            result.Add(new Dictionary<string,object>{
-                                {"id",id},{"name",title},{"category",category},{"siteUrl",link},{"banner",image},{"icon",image},
-                                {"hasImage",!String.IsNullOrEmpty(image)},{"listedAt",Json.Str(Json.Opt(row,"date_gmt"),"")+"Z"},
-                                {"modifiedAt",Json.Str(Json.Opt(row,"modified_gmt"),"")+"Z"}
-                            });
-                        }
-                        if(rows.Count<100)break;
+        private static readonly object SeenLock = new object();
+
+        internal static Dictionary<string, object> Seen(Dictionary<string, object> body)
+        {
+            lock (SeenLock)
+            {
+                string file = Path.Combine(Paths.Ensure(Paths.State), "mods-seen.json");
+                HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
+                bool exists = File.Exists(file);
+                if (exists)
+                {
+                    foreach (object rawId in Json.Arr(Json.Parse(File.ReadAllText(file))))
+                    {
+                        string s = Json.Str(rawId, "");
+                        if (s.StartsWith("pw:")) seen.Add(s);
                     }
-                    if(result.Count==0)throw new IOException("Empty catalog");
-                    Paths.Ensure(Paths.Cache);
-                    File.WriteAllText(file,Json.Serialize(result));
-                    return new Dictionary<string,object>{{"catalog",result}};
-                }catch(Exception e){
-                    Log.Write("mods.fr",e.Message);
-                    return new Dictionary<string,object>{{"catalog",cached},{"offline",true}};
                 }
-            }
-        }
-
-        private static readonly object SeenLock=new object();
-        internal static Dictionary<string,object> Seen(Dictionary<string,object> body){
-            lock(SeenLock){
-                string file=Path.Combine(Paths.Ensure(Paths.State),"mods-seen.json");
-                var seen=new HashSet<string>(StringComparer.Ordinal);
-                bool exists=File.Exists(file);
-                if(exists){
-                    foreach(object id in Json.Arr(Json.Parse(File.ReadAllText(file))))seen.Add(Json.Str(id,""));
-                }
-                int count=seen.Count;
-                if(!exists){
-                    foreach(string source in new[]{"pw","fr"}){
-                        string cache=Path.Combine(Paths.Cache,source=="pw"?"mods-snapshot.json":"mods-fr.json");
-                        if(!File.Exists(cache))continue;
-                        foreach(var item in Json.List(Json.Parse(File.ReadAllText(cache)))){
-                            string id=Json.Str(Json.Opt(item,"id"),"");
-                            if(id!=""&&!IsLauncher(Json.Opt(item,"category")))seen.Add(source+":"+id);
+                int count = seen.Count;
+                if (!exists)
+                {
+                    string cache = Path.Combine(Paths.Cache, "mods-snapshot.json");
+                    if (File.Exists(cache))
+                    {
+                        foreach (Dictionary<string, object> item in Json.List(Json.Parse(File.ReadAllText(cache))))
+                        {
+                            string id = Json.Str(Json.Opt(item, "id"), "");
+                            if (id != "" && !IsLauncher(Json.Opt(item, "category"))) seen.Add("pw:" + id);
                         }
                     }
                 }
-                if(body!=null)foreach(object item in Json.Arr(Json.Opt(body,"ids"))){
-                    string id=Json.Str(item,"");
-                    if(id.Length<=256&&(id.StartsWith("pw:")||id.StartsWith("fr:")))seen.Add(id);
+                if (body != null)
+                {
+                    foreach (object item in Json.Arr(Json.Opt(body, "ids")))
+                    {
+                        string id = Json.Str(item, "");
+                        if (id.Length <= 256 && id.StartsWith("pw:")) seen.Add(id);
+                    }
                 }
-                if(count!=seen.Count){
-                    string tmp=file+".tmp";
-                    File.WriteAllText(tmp,Json.Serialize(new List<string>(seen)));
-                    if(exists)File.Replace(tmp,file,null);else File.Move(tmp,file);
+                if (count != seen.Count || !exists)
+                {
+                    string tmp = file + ".tmp";
+                    File.WriteAllText(tmp, Json.Serialize(new List<string>(seen)));
+                    if (File.Exists(file)) File.Replace(tmp, file, null);
+                    else File.Move(tmp, file);
                 }
-                return new Dictionary<string,object>{{"ids",new List<string>(seen)}};
+                return new Dictionary<string, object> { { "ids", new List<string>(seen) } };
             }
         }
 
         internal static volatile bool Offline;
-        private static bool IsLauncher(object category){
-            string value=Json.Str(category,"").Trim().ToLowerInvariant();
-            return value=="launcher"||value=="launchers";
+
+        private static bool IsLauncher(object category)
+        {
+            string value = Json.Str(category, "").Trim().ToLowerInvariant();
+            return value == "launcher" || value == "launchers";
         }
+
+        // ------------------------------------------------------------------ PortWatch VI Catalog
 
         public static List<Dictionary<string, object>> Catalog(bool force)
         {
@@ -131,7 +83,6 @@ namespace HaruLauncher
 
                 List<Dictionary<string, object>> mods = new List<Dictionary<string, object>>();
 
-                // API do Lab: mesma fonte do site, com texto completo, banner, galeria e comentarios.
                 string lab = Net.Get(HaruLauncher.Catalog.PortWatchLabModsUrl, 25000);
                 if (!string.IsNullOrEmpty(lab))
                 {
@@ -144,8 +95,13 @@ namespace HaruLauncher
 
                 string raw = Net.Get(HaruLauncher.Catalog.PortWatchModsUrl, 25000);
                 object parsed = null;
-                if (!string.IsNullOrEmpty(raw)) try { parsed=Json.Parse(raw); } catch(Exception e){Log.Write("mods.metadata",e.Message);}
-                if (mods.Count == 0 && parsed!=null)
+                if (!string.IsNullOrEmpty(raw))
+                {
+                    try { parsed = Json.Parse(raw); }
+                    catch (Exception e) { Log.Write("mods.metadata", e.Message); }
+                }
+
+                if (mods.Count == 0 && parsed != null)
                 {
                     foreach (Dictionary<string, object> mod in Json.List(Json.PathGetRaw(parsed, "mods")))
                     {
@@ -182,30 +138,41 @@ namespace HaruLauncher
                     }
                 }
 
-                Offline=mods.Count==0;
+                Offline = mods.Count == 0;
                 if (Offline) mods = LoadOfflineCatalog();
-                mods.RemoveAll(delegate(Dictionary<string,object> m){
-                    if(IsLauncher(Json.Opt(m,"category")))return true;
-                    foreach(object c in Json.Arr(Json.Opt(m,"also")))if(IsLauncher(c))return true;
-                    return false;
+
+                // Exclude competing launchers and mods without an installable repository
+                mods.RemoveAll(delegate(Dictionary<string, object> m)
+                {
+                    if (IsLauncher(Json.Opt(m, "category"))) return true;
+                    foreach (object c in Json.Arr(Json.Opt(m, "also")))
+                        if (IsLauncher(c)) return true;
+                    string repo = Json.Str(Json.Opt(m, "repo"), "").Trim();
+                    return repo.Length == 0;
                 });
-                var index=new Dictionary<string,Dictionary<string,object>>();
-                foreach(string group in new[]{"mods","waiting"})
-                    foreach(var row in Json.List(Json.PathGetRaw(parsed,group)))
-                        index[Json.Str(Json.Opt(row,"id"),"")]=row;
-                foreach(var m in mods){
-                    Dictionary<string,object> meta;
-                    if(!index.TryGetValue(Json.Str(Json.Opt(m,"id"),""),out meta))continue;
-                    var gh=Json.Obj(Json.Opt(meta,"gh"));
-                    if(Json.Opt(m,"listedAt")==null)m["listedAt"]=Json.Opt(meta,"listedAt");
-                    m["stars"]=Json.Int(Json.Opt(gh,"stars"),0);
-                    m["pushedAt"]=Json.Str(Json.Opt(gh,"pushedAt"),"");
-                    m["trending"]=Json.Int(Json.Opt(meta,"trending"),0);
-                    m["stale"]=Json.Bool(Json.Opt(meta,"stale"),false);
-                    m["hasRelease"]=Json.Opt(gh,"release")!=null;
-                    m["hasImage"]=Json.Str(Json.Opt(gh,"image"),"").Length>0;
+
+                Dictionary<string, Dictionary<string, object>> index = new Dictionary<string, Dictionary<string, object>>();
+                foreach (string group in new[] { "mods", "waiting" })
+                {
+                    foreach (Dictionary<string, object> row in Json.List(Json.PathGetRaw(parsed, group)))
+                        index[Json.Str(Json.Opt(row, "id"), "")] = row;
                 }
-                mods.Sort(delegate (Dictionary<string, object> a, Dictionary<string, object> b)
+
+                foreach (Dictionary<string, object> m in mods)
+                {
+                    Dictionary<string, object> meta;
+                    if (!index.TryGetValue(Json.Str(Json.Opt(m, "id"), ""), out meta)) continue;
+                    Dictionary<string, object> gh = Json.Obj(Json.Opt(meta, "gh"));
+                    if (Json.Opt(m, "listedAt") == null) m["listedAt"] = Json.Opt(meta, "listedAt");
+                    m["stars"] = Json.Int(Json.Opt(gh, "stars"), 0);
+                    m["pushedAt"] = Json.Str(Json.Opt(gh, "pushedAt"), "");
+                    m["trending"] = Json.Int(Json.Opt(meta, "trending"), 0);
+                    m["stale"] = Json.Bool(Json.Opt(meta, "stale"), false);
+                    m["hasRelease"] = Json.Opt(gh, "release") != null;
+                    m["hasImage"] = Json.Str(Json.Opt(gh, "image"), "").Length > 0 || Json.Str(Json.Opt(m, "banner"), "").Length > 0;
+                }
+
+                mods.Sort(delegate(Dictionary<string, object> a, Dictionary<string, object> b)
                 {
                     int t = Json.Int(Json.Opt(b, "trending"), 0).CompareTo(Json.Int(Json.Opt(a, "trending"), 0));
                     if (t != 0) return t;
@@ -223,9 +190,6 @@ namespace HaruLauncher
             }
         }
 
-        // ------------------------------------------------------------------ installed state
-
-        /// <summary>Converte um mod do formato da API do Lab (o mesmo do site).</summary>
         private static Dictionary<string, object> FromLab(Dictionary<string, object> mod)
         {
             Dictionary<string, object> entry = new Dictionary<string, object>();
@@ -249,9 +213,9 @@ namespace HaruLauncher
             entry["icon"] = Json.Str(Json.Opt(mod, "iconUrl"), "");
             entry["banner"] = Json.Str(Json.Opt(mod, "bannerUrl"), "");
             entry["avatar"] = Json.Str(Json.Opt(mod, "iconUrl"), "");
-            entry["createdAt"] = Json.Opt(mod,"createdAt");
-            entry["listedAt"] = Json.Opt(mod,"listedAt");
-            entry["updatedAt"] = Json.Opt(mod,"updatedAt");
+            entry["createdAt"] = Json.Opt(mod, "createdAt");
+            entry["listedAt"] = Json.Opt(mod, "listedAt");
+            entry["updatedAt"] = Json.Opt(mod, "updatedAt");
 
             List<Dictionary<string, object>> gallery = new List<Dictionary<string, object>>();
             foreach (Dictionary<string, object> image in Json.List(Json.Opt(mod, "gallery")))
@@ -311,6 +275,8 @@ namespace HaruLauncher
             return entry;
         }
 
+        // ------------------------------------------------------------------ Installed State
+
         public static List<Dictionary<string, object>> Installed()
         {
             List<Dictionary<string, object>> list = new List<Dictionary<string, object>>();
@@ -338,12 +304,12 @@ namespace HaruLauncher
         {
             foreach (Dictionary<string, object> mod in Installed())
             {
-                if (Json.Str(Json.Opt(mod, "id"), "") == id) return mod;
+                if (string.Equals(Json.Str(Json.Opt(mod, "id"), ""), id, StringComparison.OrdinalIgnoreCase)) return mod;
             }
             return null;
         }
 
-        // ------------------------------------------------------------------ install
+        // ------------------------------------------------------------------ 1-Click Automatic Install
 
         public static Dictionary<string, object> Install(string id, string targetBuild)
         {
@@ -365,11 +331,11 @@ namespace HaruLauncher
             string repo = Json.Str(Json.Opt(source, "repo"), "");
             if (repo.Length == 0)
             {
-                result["error"] = "Este mod não expõe um repositório público.";
+                result["error"] = "Este mod não possui pacote público para instalação automática.";
                 return result;
             }
 
-            var previousInstall=InstalledState(id);
+            Dictionary<string, object> previousInstall = InstalledState(id);
             Dictionary<string, object> release = LatestRelease(repo);
             string assetUrl = "";
             string assetName = "";
@@ -383,8 +349,9 @@ namespace HaruLauncher
                 foreach (Dictionary<string, object> asset in assets)
                 {
                     string name = Json.Str(Json.Opt(asset, "name"), "").ToLowerInvariant();
-                    if (name.Contains("source")||name.Contains("linux")||name.Contains("-sdk"))continue;
+                    if (name.Contains("source") || name.Contains("linux") || name.Contains("-sdk")) continue;
                     if (name.EndsWith(".zip")) { best = asset; break; }
+                    if (best == null && (name.EndsWith(".asi") || name.EndsWith(".dll"))) best = asset;
                     if (best == null && name.EndsWith(".7z")) best = asset;
                 }
                 if (best != null)
@@ -396,13 +363,18 @@ namespace HaruLauncher
 
             if (assetUrl.Length == 0)
             {
-                if(previousInstall!=null&&previousInstall.Count>0){result["error"]="No compatible update package / Sem pacote compatível.";return result;}
+                if (previousInstall != null && previousInstall.Count > 0)
+                {
+                    result["error"] = "Nenhum pacote compatível encontrado para atualização.";
+                    return result;
+                }
                 assetUrl = "https://github.com/" + repo + "/archive/refs/heads/main.zip";
                 assetName = repo.Replace('/', '-') + "-source.zip";
                 version = version.Length > 0 ? version : "main";
             }
 
-            string modDir = Path.Combine(Workspace.ModsCatalog, id);
+            bool enabled = previousInstall == null || Json.Bool(Json.Opt(previousInstall, "enabled"), true);
+            string modDir = Path.Combine(Workspace.ModsCatalog, id) + (enabled ? "" : ".disabled");
             Paths.Ensure(modDir);
             string archive = Path.Combine(Paths.Cache, id + "-" + assetName);
 
@@ -413,12 +385,12 @@ namespace HaruLauncher
             DownloadJob job = Downloads.Start(Json.Str(Json.Opt(source, "name"), id) + " (" + version + ")", assetUrl, archive, "mod");
             result["jobId"] = job.Id;
 
-            // Download happens in the background; the UI polls /api/mods/status.
+            Dictionary<string, object> sourceSnapshot = source;
             ThreadPool.QueueUserWorkItem(delegate
             {
                 while (job.Status == "queued" || job.Status == "downloading")
                 {
-                    Thread.Sleep(400);
+                    Thread.Sleep(350);
                 }
                 if (job.Status != "done")
                 {
@@ -428,6 +400,10 @@ namespace HaruLauncher
                 try
                 {
                     string payload = Path.Combine(modDir, "payload");
+                    if (Directory.Exists(payload))
+                    {
+                        try { Directory.Delete(payload, true); } catch { }
+                    }
                     Paths.Ensure(payload);
                     if (assetName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
                         Net.ExtractZip(archive, payload, null);
@@ -439,33 +415,41 @@ namespace HaruLauncher
                     List<Dictionary<string, object>> installed = Installed();
                     Dictionary<string, object> record = new Dictionary<string, object>();
                     record["id"] = id;
-                    record["name"] = Json.Str(Json.Opt(source, "name"), id);
+                    record["name"] = Json.Str(Json.Opt(sourceSnapshot, "name"), id);
                     record["repo"] = repo;
                     record["version"] = version;
-                    record["category"] = Json.Str(Json.Opt(source, "category"), "other");
+                    record["category"] = Json.Str(Json.Opt(sourceSnapshot, "category"), "other");
                     record["path"] = modDir;
                     record["installedAt"] = DateTime.Now.ToString("o", CultureInfo.InvariantCulture);
-                    record["enabled"] = previousInstall==null||Json.Bool(Json.Opt(previousInstall,"enabled"),true);
+                    record["enabled"] = enabled;
                     record["targetBuild"] = targetBuild ?? "";
 
                     bool replaced = false;
                     for (int i = 0; i < installed.Count; i++)
                     {
-                        if (Json.Str(installed[i]["id"], "") == id) { installed[i] = record; replaced = true; break; }
+                        if (string.Equals(Json.Str(installed[i]["id"], ""), id, StringComparison.OrdinalIgnoreCase))
+                        {
+                            installed[i] = record;
+                            replaced = true;
+                            break;
+                        }
                     }
                     if (!replaced) installed.Insert(0, record);
                     SaveInstalled(installed);
 
                     LocalMods.WriteManifest(
                         modDir,
-                        Json.Str(Json.Opt(source, "name"), id),
-                        Json.Str(Json.Opt(source, "description"), Json.Str(Json.Opt(source, "summary"), "")),
-                        "catalogo PortWatch VI",
+                        Json.Str(Json.Opt(sourceSnapshot, "name"), id),
+                        Json.Str(Json.Opt(sourceSnapshot, "description"), Json.Str(Json.Opt(sourceSnapshot, "summary"), "")),
+                        "PortWatch VI",
                         repo,
-                        version);
+                        version,
+                        Json.Str(Json.Opt(sourceSnapshot, "category"), "other"),
+                        Json.Str(Json.Opt(sourceSnapshot, "banner"), ""),
+                        Json.Str(Json.Opt(sourceSnapshot, "icon"), ""));
 
-                    if (!string.IsNullOrEmpty(targetBuild))
-                        DeployToBuild(id, payload, targetBuild);
+                    LiveSync.SyncModsToAllBuilds("install");
+                    LiveSync.Bump("mods", "Mod '" + Json.Str(Json.Opt(sourceSnapshot, "name"), id) + "' instalado e vinculado em todos os ports");
 
                     Log.Write("mods.install", id + " instalado (" + version + ")");
                 }
@@ -476,7 +460,7 @@ namespace HaruLauncher
             });
 
             result["ok"] = true;
-            result["message"] = "Download iniciado. Acompanhe em Downloads.";
+            result["message"] = "Instalando automaticamente '" + Json.Str(Json.Opt(source, "name"), id) + "'…";
             return result;
         }
 
@@ -501,186 +485,26 @@ namespace HaruLauncher
 
         public static void SyncClancyPlugins(string buildDir)
         {
-            string destination = Paths.Ensure(Path.Combine(buildDir, "bin", "mods"));
-            string index = Path.Combine(destination, "haru-managed.txt");
-            HashSet<string> previous = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            if (File.Exists(index))
-                foreach (string name in File.ReadAllLines(index))
-                    if (IsNativePlugin(name)) previous.Add(name);
-            Dictionary<string, string> desired = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            foreach (Dictionary<string, object> mod in Mods.Installed())
-            {
-                if (!Json.Bool(Json.Opt(mod, "enabled"), false)) continue;
-                string target = Json.Str(Json.Opt(mod, "targetBuild"), "");
-                if (target.Length > 0 && target != "clancy") continue;
-                AddClancyPlugins(desired, Path.Combine(Json.Str(Json.Opt(mod, "path"), ""), "payload"));
-            }
-            foreach (Dictionary<string, object> mod in LocalMods.List())
-                if (Json.Str(Json.Opt(mod, "origin"), "") == "local" && Json.Bool(Json.Opt(mod, "enabled"), false))
-                {
-                    string id = Json.Str(Json.Opt(mod, "id"), "");
-                    // Migration kept both packages. The unprefixed copy belongs to old Haru.
-                    if (string.Equals(id, "ViceHook.dll", StringComparison.OrdinalIgnoreCase)) continue;
-                    AddClancyPlugins(desired, Json.Str(Json.Opt(mod, "payload"), ""));
-                }
-
-            if (File.Exists(Path.Combine(buildDir,"bin","haru-essentials.json")) && File.Exists(Path.Combine(buildDir,"bin","dxgi.dll")))
-                desired.Remove("button-icons-dxgi.dll");
-            foreach (string name in desired.Keys)
-                if (File.Exists(Path.Combine(destination, name)) && !previous.Contains(name))
-                    throw new IOException("Já existe um mod manual com o nome " + name + ". Desative o mod duplicado no Haru.");
-
-            HashSet<string> recorded = new HashSet<string>(previous, StringComparer.OrdinalIgnoreCase);
-            recorded.UnionWith(desired.Keys);
-            File.WriteAllLines(index, recorded);
-            foreach (KeyValuePair<string, string> item in desired)
-                File.Copy(item.Value, Path.Combine(destination, item.Key), true);
-            foreach (string old in previous)
-                if (!desired.ContainsKey(old)) File.Delete(Path.Combine(destination, old));
-            File.WriteAllLines(index, desired.Keys);
-        }
-
-        private static bool IsNativePlugin(string name)
-        {
-            return name == Path.GetFileName(name) && (name.EndsWith(".asi", StringComparison.OrdinalIgnoreCase) ||
-                name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase));
-        }
-
-        private static void AddClancyPlugins(Dictionary<string, string> plugins, string folder)
-        {
-            if (!Directory.Exists(folder)) return;
-            foreach (string file in Directory.GetFiles(folder, "*", SearchOption.AllDirectories))
-            {
-                string name = Path.GetFileName(file);
-                if (!IsNativePlugin(name)) continue;
-                if (plugins.ContainsKey(name))
-                    throw new IOException("Dois mods ativos incluem " + name + ". Desative um deles na aba Mods.");
-                plugins.Add(name, file);
-            }
+            LiveSync.SyncModsToAllBuilds("launch");
         }
 
         public static void DeployToBuild(string id, string payloadDir, string buildId)
         {
-            string buildDir = Path.Combine(Paths.Builds, buildId);
-            if (!Directory.Exists(buildDir)) return;
-            string dest = Path.Combine(buildDir, "HaruLauncherMods", id);
-            Paths.Ensure(dest);
-            Net.CopyDirectory(payloadDir, dest);
-            Log.Write("mods.deploy", id + " -> " + dest);
+            LiveSync.SyncModsToAllBuilds("deploy");
         }
 
         public static Dictionary<string, object> Uninstall(string id, bool removeFiles)
         {
-            Dictionary<string, object> result = new Dictionary<string, object>();
-            result["ok"] = false;
-
-            List<Dictionary<string, object>> installed = Installed();
-            Dictionary<string, object> record = null;
-            for (int i = 0; i < installed.Count; i++)
-            {
-                if (Json.Str(installed[i]["id"], "") == id) { record = installed[i]; break; }
-            }
-            if (record == null)
-            {
-                result["error"] = "Mod não está instalado.";
-                return result;
-            }
-
-            string modDir = Json.Str(Json.Opt(record, "path"), Path.Combine(Workspace.ModsCatalog, id));
-            try
-            {
-                if (removeFiles && Directory.Exists(modDir))
-                {
-                    string trash = Path.Combine(Paths.Backups, "mods-removed", id + "-" + DateTime.Now.ToString("yyyyMMdd-HHmmss"));
-                    Paths.Ensure(trash);
-                    Net.CopyDirectory(modDir, trash);
-                    Directory.Delete(modDir, true);
-                }
-                else if (Directory.Exists(modDir))
-                {
-                    string disabled = modDir + ".disabled";
-                    if (Directory.Exists(disabled)) Directory.Delete(disabled, true);
-                    Directory.Move(modDir, disabled);
-                    record["path"] = disabled;
-                    record["enabled"] = false;
-                }
-
-                List<Dictionary<string, object>> next = new List<Dictionary<string, object>>();
-                foreach (Dictionary<string, object> mod in installed)
-                {
-                    if (Json.Str(Json.Opt(mod, "id"), "") != id) next.Add(mod);
-                }
-                SaveInstalled(next);
-                result["ok"] = true;
-                result["message"] = removeFiles ? "Mod removido (backup guardado em backups/mods-removed)." : "Mod desativado.";
-            }
-            catch (Exception ex)
-            {
-                result["error"] = ex.Message;
-            }
-            return result;
+            if (!removeFiles) return LocalMods.Toggle(id, false);
+            return LocalMods.Remove(id);
         }
 
         public static Dictionary<string, object> Toggle(string id, bool enabled)
         {
-            List<Dictionary<string, object>> installed = Installed();
-            Dictionary<string, object> record = null;
-            foreach (Dictionary<string, object> mod in installed)
-            {
-                if (Json.Str(Json.Opt(mod, "id"), "") == id) { record = mod; break; }
-            }
-            if (record == null)
-            {
-                Dictionary<string, object> empty = new Dictionary<string, object>();
-                empty["ok"] = false;
-                empty["error"] = "Mod não instalado.";
-                return empty;
-            }
-
-            string path = Json.Str(Json.Opt(record, "path"), "");
-            string modDir = path.EndsWith(".disabled", StringComparison.OrdinalIgnoreCase)
-                ? path.Substring(0, path.Length - ".disabled".Length) : path;
-
-            try
-            {
-                if (enabled && Directory.Exists(modDir + ".disabled"))
-                {
-                    if (Directory.Exists(modDir)) Directory.Delete(modDir, true);
-                    Directory.Move(modDir + ".disabled", modDir);
-                    record["path"] = modDir;
-                }
-                else if (!enabled && Directory.Exists(modDir))
-                {
-                    string disabled = modDir + ".disabled";
-                    if (Directory.Exists(disabled)) Directory.Delete(disabled, true);
-                    Directory.Move(modDir, disabled);
-                    record["path"] = disabled;
-                }
-                record["enabled"] = enabled;
-            }
-            catch (Exception ex)
-            {
-                Dictionary<string, object> error = new Dictionary<string, object>();
-                error["ok"] = false;
-                error["error"] = ex.Message;
-                return error;
-            }
-
-            List<Dictionary<string, object>> next = new List<Dictionary<string, object>>();
-            foreach (Dictionary<string, object> mod in installed)
-            {
-                if (Json.Str(Json.Opt(mod, "id"), "") == id) next.Add(record);
-                else next.Add(mod);
-            }
-            SaveInstalled(next);
-
-            Dictionary<string, object> result = new Dictionary<string, object>();
-            result["ok"] = true;
-            result["enabled"] = enabled;
-            return result;
+            return LocalMods.Toggle(id, enabled);
         }
 
-        // ------------------------------------------------------------------ github
+        // ------------------------------------------------------------------ GitHub Release Lookup
 
         public static Dictionary<string, object> LatestRelease(string repo)
         {
@@ -714,8 +538,6 @@ namespace HaruLauncher
                     }
                 }
 
-                // Fallback: a API do GitHub pode estar com limite de requisicoes por IP.
-                // Nesse caso lemos a pagina de releases direto.
                 return ReleaseFromHtml(repo);
             }
             catch { return null; }

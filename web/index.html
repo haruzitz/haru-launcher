@@ -1,34 +1,90 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="pt-BR">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>HARU LAUNCHER</title>
+<title>SIX APPLES</title>
 <link rel="icon" href="assets/haru-apple.png" />
 <link rel="stylesheet" href="style.css" />
 </head>
-<body>
+<body class="starting">
+<div id="intro">
+  <video id="introVideo" src="assets/intro.mp4" playsinline preload="auto"></video>
+  <button type="button" id="skipIntro" class="intro-skip">Pular ▸</button>
+</div>
+<dialog id="welcome"></dialog>
+<dialog id="liveSyncDialog" class="sync-dialog">
+  <div class="sync-dialog-head">
+    <div>
+      <span class="eyebrow">SIX APPLES · LIVE SYNC</span>
+      <h2>Vínculo em tempo real</h2>
+    </div>
+    <button type="button" class="ghost-btn small" id="closeLiveSync">Fechar</button>
+  </div>
+  <p class="muted">Saves, gráficos, teclas e mods permanecem vinculados entre o jogo, o launcher e todos os ports instalados.</p>
+  <div id="liveSyncSummary" class="sync-kpi-grid"></div>
+  <div class="sync-controls-bar">
+    <label class="switch-row">
+      <input type="checkbox" id="liveGlobalSyncToggle" checked />
+      <span>Sincronizar gráficos e saves automaticamente em todos os ports</span>
+    </label>
+    <button type="button" class="primary-btn small" id="btnForceSyncNow">Sincronizar tudo agora</button>
+  </div>
+  <div class="grid-2 sync-columns">
+    <div class="panel">
+      <h3 class="panel-title">Atividade em tempo real</h3>
+      <div id="liveSyncEvents" class="spec-list"></div>
+    </div>
+    <div class="panel">
+      <h3 class="panel-title">Comunidade ativa na cena</h3>
+      <div id="liveCommunityPorts" class="spec-list"></div>
+    </div>
+  </div>
+</dialog>
+
 <div class="app">
 
   <!-- ===================== TOP BAR ===================== -->
   <header class="topbar">
     <div class="brand">
-      <img class="brand-mark" src="assets/haru-apple.png" alt="" width="68" height="68" />
+      <img class="brand-mark" src="assets/haru-apple.png" alt="" width="56" height="56" />
       <div class="brand-text">
-        <strong>HARU LAUNCHER</strong>
-        <small id="brandSub">GTA VI &middot; launcher</small>
+        <strong>SIX APPLES</strong>
+        <small id="brandSub">VICE CITY &middot; LIVE SYNC</small>
       </div>
     </div>
 
-    <a id="discordCommunity" href="https://discord.gg/JFxSHgrW2P" target="_blank" rel="noopener noreferrer">
-      <svg aria-hidden="true" viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M20 11a8 8 0 0 1-8 8H9l-5 3 1-6a8 8 0 1 1 15-5Z"/>
-        <path d="M8 11h.2m3.7 0h.2m3.7 0h.2" stroke-width="2.6"/>
-      </svg>
-      <span><strong>Entrar no Discord</strong><small>Acompanhe as notícias e atualizações do Haru.</small></span>
-    </a>
+    <div class="topbar-pills">
+      <a id="btnGithubStars" class="top-pill star-pill" href="https://github.com/haruzitz/haru-launcher" target="_blank" rel="noopener noreferrer" title="Dar estrela no GitHub">
+        <svg aria-hidden="true" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+        <b id="githubStarCount">Star</b>
+      </a>
+
+      <button type="button" id="btnLiveStatus" class="top-pill live-pill" title="Ver status ao vivo e vínculo em tempo real">
+        <span class="live-dot" id="liveDot"></span>
+        <span id="liveStatusText">Vínculo ativo</span>
+      </button>
+    </div>
+
     <div class="topbar-actions">
-      <button class="outline-btn small" id="openPrefs">⚙ Preferências</button>
+      <a id="discordCommunity" class="top-pill discord-pill" href="https://discord.gg/YRrU96Wbh9" target="_blank" rel="noopener noreferrer" title="Entrar no Discord do Six Apples">
+        <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M20 11a8 8 0 0 1-8 8H9l-5 3 1-6a8 8 0 1 1 15-5Z"/>
+          <path d="M8 11h.2m3.7 0h.2m3.7 0h.2" stroke-width="2.5"/>
+        </svg>
+        <span><strong>Discord</strong></span>
+      </a>
+
+      <button type="button" class="top-pill lang-pill" id="btnLangToggle" title="Alternar idioma / Switch language">
+        <svg aria-hidden="true" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>
+        </svg>
+        <b id="langPillCode">PT</b>
+      </button>
+
+      <button class="ghost-btn small" id="btnOpenFolder" title="Abrir pasta do launcher">Pasta</button>
+      <button class="outline-btn small" id="openPrefs" title="Preferências">⚙ Preferências</button>
+
       <dialog id="prefs">
         <form method="dialog"><button class="ghost-btn small">OK</button></form>
         <h2>Preferências</h2>
@@ -39,10 +95,10 @@
         <label>Discord Rich Presence<input type="checkbox" id="discordEnabled"></label>
         <details><summary>Discord · Application ID</summary><label>ID<input id="discordId" class="text-input" style="width:205px" maxlength="20" inputmode="numeric" pattern="[0-9]{17,20}" placeholder="Discord Application ID"></label></details>
         <label>Idioma<select id="launcherLanguage" class="select" aria-label="Idioma / Language">
-        <option value="pt-BR">Português</option>
-        <option value="en" selected>English</option>
-      </select></label></dialog>
-      <button class="ghost-btn" id="btnOpenFolder" title="Abrir pasta do launcher">Pasta do Haru</button>
+          <option value="pt-BR" selected>Português</option>
+          <option value="en">English</option>
+        </select></label>
+      </dialog>
     </div>
   </header>
 
@@ -53,63 +109,106 @@
     <button class="tab" data-view="mods"><span>Mods</span> <b id="newModCount" aria-live="polite" hidden></b></button>
     <button class="tab" data-view="saves"><span>Saves</span></button>
     <button class="tab" data-view="keys"><span>Teclas</span></button>
+    <button class="tab" data-view="graphics"><span>Gráficos</span></button>
     <button class="tab" data-view="game"><span>Ajustes do jogo</span></button>
+    <button class="tab" data-view="online"><span>Online</span></button>
     <button class="tab" data-view="downloads"><span>Downloads</span></button>
   </nav>
-
 
   <!-- ===================== CONTENT ===================== -->
   <main class="content" id="content">
 
     <!-- ---------- HOME ---------- -->
     <section class="view active" id="view-home">
-      <div class="hero">
-        <div class="hero-bg"></div>
+      <div class="hero" id="homeHero">
+        <div class="hero-bg" id="heroBg"></div>
+        <div class="hero-ribbon">SIX APPLES · LIVE SYNC</div>
         <div class="hero-inner">
           <div class="hero-copy">
-            <h1>HARU LAUNCHER</h1><div class="signature">Vice City</div>
+            <div class="hero-eyebrow" id="heroTags">GTA VI · VICE CITY · LIVE SYNC</div>
+            <div class="hero-title-row">
+              <h1 id="heroPortTitle">SIX APPLES</h1>
+              <span class="hero-accent" id="heroPortAccent">VICE CITY</span>
+            </div>
+            <div class="hero-meta-strip" id="heroMetaStrip"></div>
             <div class="hero-actions">
-              <button class="primary-btn" id="btnPlay">Jogar</button>
-              <button class="primary-btn" id="btnWarmupHome" title="Compila os pipelines registrados em segundo plano. Mantenha o Haru aberto.">Pré-compilar pipelines</button>
+              <button class="primary-btn" id="btnWarmupHome" title="Compila os pipelines registrados em segundo plano. Mantenha o Six Apples aberto.">Pré-compilar pipelines</button>
               <button class="outline-btn" id="btnPlayOnline">Jogar online</button>
               <button class="ghost-btn" id="btnOpenBuilds">Ver builds</button>
+              <button class="ghost-btn" id="btnHeroSwitchPort" type="button">Trocar port</button>
             </div>
-            <p class="hero-note" id="heroNote">Selecione uma build para jogar.</p>
           </div>
-          </div></div>
+
+          <aside class="hero-dock">
+            <div class="dock-versions">
+              <div>
+                <span>Port em uso</span>
+                <strong id="dockInstalledVer">—</strong>
+              </div>
+              <div>
+                <span>Release</span>
+                <strong id="dockLatestVer">Atualizado</strong>
+              </div>
+            </div>
+            <button class="primary-btn dock-play-btn" id="btnPlay">Jogar</button>
+            <button class="primary-btn dock-folder-btn hidden" id="btnChooseGameHero" type="button">📁 Escolher a pasta do jogo</button>
+            <p class="hero-note" id="heroNote">Selecione uma build para jogar.</p>
+            <div class="dock-stats">
+              <div>
+                <span>Sua placa</span>
+                <strong id="dockGpuStat">Detectando…</strong>
+              </div>
+              <div>
+                <span>Save ativo</span>
+                <strong id="dockSaveStat">—</strong>
+              </div>
+              <div>
+                <span>Vínculo</span>
+                <strong id="dockSyncStat" class="good-txt">Tempo real ✓</strong>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </div>
+
+      <div class="home-section-label">Funções padrão vinculadas &amp; acesso rápido</div>
+      <div id="quick" class="quick-cards"></div>
+
       <section id="ramPanel" class="panel">
         <div><strong id="ramTotal">RAM</strong><meter id="ramMeter" min="0" max="100" value="0" aria-label="RAM"></meter></div>
         <div class="ramInfo"><span id="ramGame"></span><output id="ramResult" class="muted"></output></div>
         <button type="button" id="ramTrim" class="outline-btn small">Limpar RAM</button>
         <button type="button" id="ramAuto" class="outline-btn small" aria-pressed="false" disabled>Auto</button>
       </section>
+
       <section id="essentials" class="panel"></section>
       <div class="cacheGraph" hidden></div>
-      <div class="panel">
-        <h2 class="panel-title">Builds instaladas <span class="muted" style="font-size:12px;letter-spacing:0">— clique para escolher com qual jogar</span></h2>
+
+      <div class="panel" id="homeBuildsPanel">
+        <h2 class="panel-title">Ports instalados neste PC <span class="muted" style="font-size:12px;letter-spacing:0">— clique para alternar (saves, mods e gráficos acompanham sozinhos)</span></h2>
         <div id="homeBuilds" class="card-grid"></div>
         <p id="gameReadiness" class="muted" aria-live="polite"></p>
       </div>
 
       <details class="game-console" id="gameConsole">
-    <summary id="gameConsoleTitle">Console do jogo</summary>
-    <pre id="gameConsoleOutput" tabindex="0">Aguardando o jogo.</pre>
-  </details>
-</section>
+        <summary id="gameConsoleTitle">Console do jogo</summary>
+        <pre id="gameConsoleOutput" tabindex="0">Aguardando o jogo.</pre>
+      </details>
+    </section>
 
     <!-- ---------- BUILDS ---------- -->
     <section class="view" id="view-builds">
       <div class="view-head">
         <div>
           <h2>Repositórios e builds</h2>
-          <p class="muted">Consulte cada fonte na ordem publicada. Em Todas, as listas ficam separadas.</p>
+          <p class="muted">Instale qualquer port: seus saves, teclas, gráficos e mods ativos já entram vinculados automaticamente.</p>
         </div>
         <div class="view-tools">
           <div class="source-tabs" role="tablist" aria-label="Filtrar builds por fonte">
             <button class="source-tab active" type="button" data-build-source="all" role="tab" aria-selected="true">Todas</button>
             <button class="source-tab" type="button" data-build-source="buildwatch" role="tab" aria-selected="false">BuildWatch</button>
             <button class="source-tab" type="button" data-build-source="portwatch" role="tab" aria-selected="false">PortWatch</button>
-            <button class="source-tab" type="button" data-build-source="haru" role="tab" aria-selected="false">Destaques Haru</button>
+            <button class="source-tab" type="button" data-build-source="haru" role="tab" aria-selected="false">Destaques Six Apples</button>
           </div>
           <select id="buildFilterVendor" class="select">
             <option value="">Todos os fabricantes</option>
@@ -122,7 +221,7 @@
       </div>
       <div id="buildRecommendation" class="recommendation hidden"></div>
       <details class="panel"><summary>Benchmark no seu PC</summary>
-        <p class="muted">Use o mesmo preset e trecho de jogo em cada build. Aguarde os shaders, jogue por pelo menos 60 segundos e volte ao Haru sem fechar o jogo para salvar a medição.</p>
+        <p class="muted">Use o mesmo preset e trecho de jogo em cada build. Aguarde os shaders, jogue por pelo menos 60 segundos e volte ao Six Apples sem fechar o jogo para salvar a medição.</p>
         <div id="benchmarkPanel" class="spec-list"></div>
       </details>
       <div id="buildGrid" class="build-source-list"></div>
@@ -137,16 +236,28 @@
 
     <!-- ---------- MODS ---------- -->
     <section class="view" id="view-mods">
-      <details class="panel"><summary>Meus mods</summary><div class="view-tools"><button class="primary-btn small" id="btnImportMod">Importar mod</button></div><div id="localModsGrid" class="card-grid"></div></details>
-      <div class="view-head">
+      <div id="nativeMod" class="panel" hidden></div>
+
+      <section class="panel installed-mods-panel">
+        <div class="view-head" style="margin-bottom:14px">
+          <div>
+            <h2>Mods instalados &amp; vinculados</h2>
+            <p class="muted" id="installedModsSubtitle">Ative ou desative com um clique — o Six Apples aplica em todos os seus ports automaticamente.</p>
+          </div>
+          <div class="view-tools">
+            <button class="ghost-btn small" id="btnOpenModsFolder" type="button">Abrir pasta de mods</button>
+            <button class="primary-btn small" id="btnImportMod" type="button">+ Importar mod</button>
+          </div>
+        </div>
+        <div id="localModsGrid" class="installed-mods-grid"></div>
+      </section>
+
+      <div class="view-head" style="margin-top:24px">
         <div>
-          <h2>Mods</h2>
-          <p class="muted" id="modSources">PortWatch VI · GTA6-Mods.fr</p>
+          <h2>Catálogo automático · PortWatch VI</h2>
+          <p class="muted" id="modSources">PortWatch VI · instalação automática em 1 clique</p>
         </div>
         <div class="view-tools">
-          <select id="modSource" class="select" aria-label="Fonte dos mods">
-            <option value="">Todas as fontes</option><option value="pw">PortWatch VI</option><option value="fr">GTA6-Mods.fr</option>
-          </select>
           <input id="modFilterSearch" class="text-input" type="search" placeholder="Nome, repositório ou autor" aria-label="Buscar mods por nome, repositório ou autor" />
           <select id="modFilterCategory" class="select">
             <option value="">Todas as categorias</option>
@@ -180,45 +291,145 @@
         </div>
       </div>
       <div id="modNews" hidden><button class="primary-btn small" id="showNewMods"></button> <button class="ghost-btn small" id="seenMods">Marcar todos como vistos</button></div>
-      <div id="installedMods" class="installed-strip"></div>
       <div id="modGrid" class="card-grid"></div>
     </section>
 
-    <!-- ---------- MEUS MODS (locais / outras origens) ---------- -->
-
-
+    <!-- ---------- SAVES ---------- -->
     <section class="view" id="view-saves">
-      <div class="view-head">
-        <div>
-          <h2>Saves e backups</h2>
-          <div id="saveTransfer"></div>
-          <p class="muted">Organize, faça backup e restaure seus saves.</p>
+      <div class="saves-topbar">
+        <div class="saves-title-group">
+          <h2>Saves</h2>
+          <label class="neon-switch" title="Cria um backup em ZIP automaticamente toda vez que você clicar em JOGAR">
+            <input type="checkbox" id="autoBackupToggle" checked />
+            <span class="neon-slider"></span>
+            <strong>Backup automático ao clicar em JOGAR</strong>
+          </label>
+          <span class="badge ok" id="savesLinkedBadge">Vinculado em tempo real</span>
         </div>
         <div class="view-tools">
-          <input id="saveBackupLabel" class="text-input" placeholder="Nome do backup" />
-          <button class="primary-btn small" id="btnBackupSaves">Criar backup</button>
+          <button class="ghost-btn small" id="btnImportSaveZip" type="button">Importar ZIP</button>
+          <input id="saveBackupLabel" class="text-input" placeholder="Nome do backup (opcional)" style="min-width:170px" />
+          <button class="primary-btn small" id="btnBackupSaves" type="button">Fazer backup agora</button>
         </div>
       </div>
+
+      <div id="saveTransfer" hidden></div>
+
+      <div class="grid-2 saves-hero-grid">
+        <section class="panel save-active-panel">
+          <div class="panel-head-inline">
+            <h3 class="panel-title">Save ativo neste momento</h3>
+            <span class="badge pink" id="activePlayerPill">Principal</span>
+          </div>
+          <div id="activeSaveCard"></div>
+        </section>
+
+        <section class="panel save-presets-panel">
+          <div class="panel-head-inline">
+            <h3 class="panel-title">Presets de saves prontos</h3>
+            <span class="muted small-text">1 clique · faz backup do seu save atual antes</span>
+          </div>
+          <div id="savePresetsGrid" class="save-presets-grid"></div>
+        </section>
+      </div>
+
       <div class="grid-2">
-        <div class="panel">
-          <h2 class="panel-title">Arquivos de save</h2>
-          <div id="saveList" class="spec-list"></div>
-        </div>
-        <div class="panel">
-          <h2 class="panel-title">Backups</h2>
+        <section class="panel">
+          <div class="panel-head-inline">
+            <h3 class="panel-title">Quem joga neste PC</h3>
+            <button class="outline-btn small" id="btnAddPlayer" type="button">+ Novo jogador</button>
+          </div>
+          <p class="muted small-text" style="margin-bottom:12px">Mais de uma pessoa joga neste PC? Cada perfil guarda seus próprios saves sem misturar, sincronizado em todos os ports.</p>
+          <div id="savePlayersList" class="spec-list"></div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head-inline">
+            <h3 class="panel-title">Pastas &amp; backups salvos</h3>
+            <div style="display:flex;gap:6px">
+              <button class="ghost-btn small" id="btnOpenSavesVault" type="button">Pasta de saves</button>
+              <button class="ghost-btn small" id="btnOpenBackupsDir" type="button">Pasta de backups</button>
+            </div>
+          </div>
           <div id="backupList" class="spec-list"></div>
-        </div>
+          <details style="margin-top:12px">
+            <summary class="muted small-text">Ver arquivos brutos por pasta</summary>
+            <div id="saveList" class="spec-list" style="margin-top:8px"></div>
+          </details>
+        </section>
       </div>
     </section>
 
     <!-- ---------- CONTROLES ---------- -->
     <section class="view" id="view-keys"><div id="tk"></div></section>
-    <section class="view" id="view-game">
-      <div class="view-head"><h2>Ajustes do jogo</h2></div>
-      <div class="panel"><h3 class="panel-title">GTA VI</h3><div class="game-location"><button class="outline-btn small" id="chooseGame">Pasta do jogo</button><span id="gamePath"></span></div></div>
+
+    <!-- ---------- ONLINE ---------- -->
+    <section class="view" id="view-online"><div class="panel" id="onlineDesk"></div></section>
+
+    <!-- ---------- GRÁFICOS ---------- -->
+    <section class="view" id="view-graphics">
+      <div id="gfxRecBanner" class="gfx-rec-banner">
+        <div class="gfx-rec-copy">
+          <span class="gfx-rec-tag">RECOMENDADO PARA A SUA PLACA</span>
+          <strong id="gfxRecHeadline">Analisando hardware do seu PC…</strong>
+          <p id="gfxRecDetails" class="muted">Verificando GPU, VRAM, processador e memória RAM.</p>
+        </div>
+        <div class="gfx-rec-actions">
+          <button type="button" class="ghost-btn small" id="btnVerifyPcGfx">Verificar meu PC</button>
+          <button type="button" class="primary-btn small" id="btnApplyRecommendedGfx">Aplicar</button>
+        </div>
+      </div>
+
+      <section class="gfx-presets-section">
+        <div class="gfx-presets-head">
+          <div>
+            <h2>PRESET</h2>
+            <p class="muted small-text">Muda várias opções gráficas de uma vez. Depois você pode refinar cada item abaixo ou apertando F10 dentro do jogo.</p>
+          </div>
+          <button type="button" class="ghost-btn small danger" id="btnResetGfxDefaults">Voltar ao padrão</button>
+        </div>
+
+        <div class="gfx-preset-cards" id="gfxPresetCards">
+          <button type="button" class="gfx-preset-card" data-preset="qualidade">
+            <img src="assets/photo-14.jpg" alt="" loading="lazy" />
+            <div class="gfx-preset-overlay">
+              <strong>QUALIDADE</strong>
+              <span>Series X · 60 FPS · Nitidez e sombras altas</span>
+            </div>
+          </button>
+          <button type="button" class="gfx-preset-card" data-preset="equilibrio">
+            <img src="assets/photo-9.jpg" alt="" loading="lazy" />
+            <div class="gfx-preset-overlay">
+              <strong>EQUILÍBRIO</strong>
+              <span>Ajustado pela placa · 40–60 FPS · Upscaler equilibrado</span>
+            </div>
+          </button>
+          <button type="button" class="gfx-preset-card" data-preset="desempenho">
+            <img src="assets/photo-19.jpg" alt="" loading="lazy" />
+            <div class="gfx-preset-overlay">
+              <strong>DESEMPENHO</strong>
+              <span>Series S · Mais FPS · Menor consumo de VRAM</span>
+            </div>
+          </button>
+        </div>
+
+        <label class="gfx-sync-check">
+          <input type="checkbox" id="gfxSyncAllPorts" checked />
+          <span>Usar e sincronizar estas configurações em todos os ports (atuais e novos que você instalar)</span>
+        </label>
+      </section>
+
+      <section class="panel gfx-quick-panel">
+        <div class="panel-head-inline">
+          <h3 class="panel-title">Ajustes principais de imagem e desempenho</h3>
+          <span class="badge ok">Jogo ↔ Launcher em tempo real</span>
+        </div>
+        <div id="gfxQuickRows" class="gfx-quick-rows"></div>
+      </section>
+
       <section class="panel" id="nativeSettings">
         <div class="native-head">
-          <h2 class="panel-title">Native Settings</h2>
+          <h2 class="panel-title">Ajustes avançados in-game · Native Settings / F10</h2>
           <span id="nativeBadge" class="native-badge" hidden></span>
         </div>
         <p class="muted native-hint" id="nativeHint"></p>
@@ -228,10 +439,10 @@
           <select id="nativeSection" class="select"></select>
           <label class="native-toggle"><input type="checkbox" id="nativeAll" /> <span id="nativeAllText"></span></label>
         </div>
-        <div id="nativeList" class="native-list"></div>
+        <div class="gfxBody"><aside id="gfxSections"></aside><div id="nativeList" class="native-list"></div><aside id="gfxHelp"></aside></div>
       </section>
+
       <details class="panel" id="gameVideo"><summary>GTA VI · settings.xml</summary><div></div></details>
-      <div id="profileHint" class="panel">Instale o Clancy Larp para editar gráficos e controles.</div>
       <details class="panel" data-clancy-profile="graphics">
         <summary>Perfil gráfico do Clancy Larp</summary>
         <div data-fields></div>
@@ -239,15 +450,24 @@
         <button class="ghost-btn" type="button" data-transfer="import">Importar perfil</button>
         <button class="ghost-btn" type="button" data-transfer="export">Exportar perfil</button>
       </details>
-<details class="panel" data-clancy-profile="controls">
+    </section>
+
+    <!-- ---------- AJUSTES DO JOGO ---------- -->
+    <section class="view" id="view-game">
+      <div class="view-head"><h2>Ajustes do jogo</h2></div>
+      <div class="panel"><h3 class="panel-title">GTA VI</h3><div class="game-location"><button class="outline-btn small" id="chooseGame">Pasta do jogo</button><span id="gamePath"></span></div></div>
+      <div id="profileHint" hidden>Clancy Larp</div>
+      <details class="panel" data-clancy-profile="controls">
         <summary>Perfil de controles do Clancy Larp</summary>
         <div data-fields></div>
         <button class="ghost-btn" type="button" disabled>Salvar perfil</button>
         <button class="ghost-btn" type="button" data-transfer="import">Importar perfil</button>
         <button class="ghost-btn" type="button" data-transfer="export">Exportar perfil</button>
       </details>
-      <details class="panel"><summary>Hardware detectado</summary><div id="hardwareSummary" class="spec-list"></div></details>
+      <details class="panel" open><summary>Hardware detectado</summary><div id="hardwareSummary" class="spec-list"></div></details>
     </section>
+
+    <!-- ---------- DOWNLOADS ---------- -->
     <section class="view" id="view-downloads">
       <div class="view-head">
         <div>
@@ -292,15 +512,14 @@
 <dialog id="gameSetup">
   <img src="assets/haru-apple.png" width="72" height="72" alt="">
   <h2>Onde o GTA VI está instalado?</h2>
-  <p>Selecione o arquivo game_scarlett_master.exe ou cole o caminho da pasta. O Haru salva apenas a localização.</p>
+  <p>Selecione o arquivo game_scarlett_master.exe ou cole o caminho da pasta. O Six Apples salva apenas a localização.</p>
   <input id="gameInput" class="text-input" aria-label="GTA VI" autocomplete="off" placeholder="C:&#92;Games&#92;GTA VI">
   <div><button class="outline-btn small" id="gameBrowse">Procurar arquivo</button><button class="outline-btn small" id="gameDetect">Buscar no PC</button></div>
   <div id="gameMatches"></div><p id="gameMessage" role="status"></p>
   <div><button class="primary-btn small" id="gameSave">Confirmar pasta</button><button class="ghost-btn small" id="gameSkip">Agora não</button></div>
 </dialog>
-<script src="language.js"></script>
-<script src="appearance.js"></script><script src="app.js"></script>
-<script src="keys.js"></script><script src="essentials.js"></script><script src="setup.js"></script>
+<script src="pt.js"></script><script src="language.js"></script>
+<script src="appearance.js"></script><script src="ports.js"></script><script src="app.js"></script>
+<script src="keys.js"></script><script src="essentials.js"></script><script src="setup.js"></script><script src="start.js"></script>
 </body>
 </html>
-

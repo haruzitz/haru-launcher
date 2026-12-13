@@ -1,4 +1,4 @@
-$ErrorActionPreference = "Stop"
+﻿$ErrorActionPreference = "Stop"
 $csc = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 if (-not (Test-Path $csc)) { throw "csc.exe nao encontrado em $csc" }
 
@@ -24,6 +24,7 @@ $sources = @(
   "$src\Updates.cs",
   "$src\Essentials.cs",
   "$src\TrueKeys.cs",
+  "$src\LiveSync.cs",
   "$src\Server.cs",
   "$src\GameSetup.cs",
   "$src\DiscordPresence.cs",

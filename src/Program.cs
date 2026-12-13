@@ -10,19 +10,19 @@ namespace HaruLauncher
     public class LauncherForm : Form
     {
         private WebView2 _web;
-        private Label _loading;
+        private PictureBox _loading;
 
         public LauncherForm(int port)
         {
             _port = port;
-            Text = "HARU LAUNCHER";
+            Text = "SIX APPLES";
             using (var stream = typeof(LauncherForm).Assembly.GetManifestResourceStream("Haru.AppIcon"))
             using (var icon = new Icon(stream, SystemInformation.IconSize))
                 Icon = (Icon)icon.Clone();
             StartPosition = FormStartPosition.CenterScreen;
             ClientSize = new Size(1420, 900);
             MinimumSize = new Size(1120, 720);
-            BackColor = Color.FromArgb(26, 12, 38);
+            BackColor = Color.Black;
             DoubleBuffered = true;
             KeyPreview = true;
 
@@ -32,13 +32,14 @@ namespace HaruLauncher
             _web.CoreWebView2InitializationCompleted += OnCoreReady;
             Controls.Add(_web);
 
-            _loading = new Label();
-            _loading.Text = "  Loading Haru Launcher…";
-            _loading.ForeColor = Color.FromArgb(240, 200, 220);
-            _loading.Font = new Font("Bahnschrift", 14F, FontStyle.Regular);
-            _loading.AutoSize = true;
-            _loading.Location = new Point(28, 28);
-            _loading.BackColor = Color.FromArgb(26, 12, 38);
+            _web.DefaultBackgroundColor = BackColor;
+            _loading = new PictureBox { BackColor=BackColor, SizeMode=PictureBoxSizeMode.Zoom };
+            Action center=delegate {
+                int size=(int)Math.Min(ClientSize.Height*.49, ClientSize.Width*.54);
+                _loading.Bounds=new Rectangle((ClientSize.Width-size)/2,(ClientSize.Height-size)/2,size,size);
+            };
+            Resize+=delegate {center();};
+            center();
             Controls.Add(_loading);
             _loading.BringToFront();
 
@@ -68,13 +69,14 @@ namespace HaruLauncher
                 if (_web.CoreWebView2 == null) return;
                 _navigated = true;
                 _web.Visible = true;
-                _loading.Visible = false;
-                _web.BringToFront();
-                _web.CoreWebView2.Navigate("http://127.0.0.1:" + port + "/");
+
                 _web.CoreWebView2.NavigationCompleted += delegate (object s, CoreWebView2NavigationCompletedEventArgs args)
                 {
+                    _loading.Visible=false;
+                    _web.BringToFront();
                     Log.Write("ui.navigate", "navegacao concluida: " + args.IsSuccess + " " + args.WebErrorStatus + " (" + port + ")");
                 };
+                _web.CoreWebView2.Navigate("http://127.0.0.1:" + port + "/");
             }
             catch (Exception ex)
             {
@@ -88,7 +90,7 @@ namespace HaruLauncher
             {
                 string userData = Path.Combine(Paths.State, "webview");
                 Paths.Ensure(userData);
-                CoreWebView2Environment env = await CoreWebView2Environment.CreateAsync(null, userData);
+                CoreWebView2Environment env = await CoreWebView2Environment.CreateAsync(null, userData, new CoreWebView2EnvironmentOptions("--autoplay-policy=no-user-gesture-required"));
                 await _web.EnsureCoreWebView2Async(env);
                 ShowUi(port);
             }
@@ -97,8 +99,8 @@ namespace HaruLauncher
                 Log.Write("ui.webview", ex.Message);
                 bool english = Convert.ToString(Config.Get("ui.language","en"))=="en";
                 MessageBox.Show((english ? "Could not start WebView2." : "Não foi possível iniciar o WebView2.") + "\n\n" + ex.Message +
-                                (english ? "\n\nOpening Haru in your default browser." : "\n\nA interface será aberta no navegador padrão."),
-                                "HARU LAUNCHER", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                                (english ? "\n\nOpening Six Apples in your default browser." : "\n\nA interface será aberta no navegador padrão."),
+                                "SIX APPLES", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 try
                 {
                     System.Diagnostics.Process.Start("http://127.0.0.1:" + port + "/");
@@ -129,7 +131,7 @@ namespace HaruLauncher
                 {
                     args.Handled = true;
                     Uri url; if (Uri.TryCreate(args.Uri,UriKind.Absolute,out url) && (url.Scheme == "https" || url.Scheme == "http"))
-                        try { System.Diagnostics.Process.Start(url.AbsoluteUri); } catch { }
+                        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url.AbsoluteUri) { UseShellExecute = true }); } catch { }
                 };
             }
             catch (Exception ex)
@@ -165,7 +167,7 @@ namespace HaruLauncher
             Workspace.EnsureLayout();
             DiscordPresence.Configure(Json.Obj(Config.Get("ui.preferences",new System.Collections.Generic.Dictionary<string,object>())));
             Migration.WriteFolderMapDoc();
-            Log.Write("app", "HARU LAUNCHER iniciado em " + Paths.Root);
+            Log.Write("app", "SIX APPLES iniciado em " + Paths.Root);
 
             int port = 0;
             bool headless = false;
@@ -185,11 +187,12 @@ namespace HaruLauncher
             try
             {
                 Server.Start(port);
+                LiveSync.Start();
             }
             catch (Exception ex)
             {
                 MessageBox.Show((Convert.ToString(Config.Get("ui.language","en"))=="en" ? "Could not start the local launcher server.\n" : "Falha ao iniciar o servidor local do launcher.\n") + ex.Message,
-                                "HARU LAUNCHER", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                                "SIX APPLES", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return;
             }
 
@@ -202,7 +205,7 @@ namespace HaruLauncher
             }
             Application.Run(new LauncherForm(Server.Port));
             Optimizer.StopWarmup();
-            Log.Write("app", "HARU LAUNCHER encerrado");
+            Log.Write("app", "SIX APPLES encerrado");
         }
 
         /// <summary>Verifica atualizacoes das builds periodicamente, sem travar a interface.</summary>

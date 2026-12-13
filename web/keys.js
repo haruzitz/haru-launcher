@@ -2,7 +2,7 @@
 const root=document.querySelector('#tk'), video=document.querySelector('#gameVideo'), box=video.querySelector('div');
 const t=(en,pt)=>document.documentElement.lang.startsWith('pt')?pt:en;
 const names={foot:'A pé',native:'Ações nativas',common:'Geral',aim:'Mira',vehicle:'Veículos',car:'Carro',motorbike:'Moto',bicycle:'Bicicleta',boat:'Barco',heli:'Helicóptero',plane:'Avião',passenger:'Passageiro',menu:'Menus',map:'Mapa',mouse:'Mouse',options:'Opções',groups:'Grupos',pool_ball:'Sinuca · bola',pool_cue:'Sinuca · taco',radio:'Rádio',wheel:'Roda',talk:'Conversa',radio_tabs:'Rádio · abas',radio_episodes:'Rádio · episódios'};
-const human=s=>s.replace(/_/g,' ').replace(/([a-z])([A-Z])/g,'$1 $2').replace(/^./,c=>c.toUpperCase());
+const human=s=>settingText(s.replace(/_/g,' ').replace(/([a-z])([A-Z])/g,'$1 $2').replace(/^./,c=>c.toUpperCase()));
 const title=s=>t(({foot:'On foot',native:'Native actions',heli:'Helicopter'})[s]||human(s),names[s]||human(s));
 const labels={'@LS_UP':['Forward','Frente'],'@LS_DOWN':['Back','Trás'],'@LS_LEFT':['Left','Esquerda'],'@LS_RIGHT':['Right','Direita'],JUMP:['Jump','Pular'],SPRINT:['Sprint','Correr'],DUCK:['Crouch','Agachar'],ENTER:['Enter vehicle','Entrar no veículo'],CONTEXT:['Interact','Interagir'],COVER:['Cover','Cobertura'],RELOAD:['Reload','Recarregar'],'tap:key:Tab':['Holster','Guardar'],'key:C':['Look behind','Olhar para trás']};
 let group='foot',data,sections,query='',busy=false,version='',vBusy=false,vVersion='';
@@ -123,7 +123,7 @@ async function graphics(body){
  box.innerHTML='<p>'+t('Latest game profile · Close the game before editing.','Último perfil do jogo · Feche o jogo antes de editar.')+'</p>';
  for(const [key,val] of Object.entries(d.values)){
   const row=document.createElement('div');row.className='spec-row';
-  row.innerHTML=`<span>${esc(human(key))}</span><strong>${esc(val)}</strong>`;
+  row.innerHTML=`<span>${esc(human(key))}</span><strong>${esc(settingText(val,true))}</strong>`;
   const options={hdr:['true','false'],hdrFilmicMode:['true','false'],desiredFPS:['30','60']}[key];
   if(options||['gamma','hdrIntensity','hdrBlackLevels'].includes(key)){
     const button=document.createElement('button');button.className='ghost-btn small';button.textContent=t('Edit','Editar');
@@ -135,6 +135,6 @@ async function graphics(body){
 video.ontoggle=()=>graphics();
 function poll(){if(!document.hidden){refresh();graphics()}}
 document.querySelector('#tabStrip').addEventListener('click',poll);
-window.addEventListener('focus',poll);
+window.addEventListener('focus',poll);window.addEventListener('language-ready',poll);
 setInterval(poll,1800);
 })();

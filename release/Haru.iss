@@ -1,12 +1,12 @@
 #define AppVersion ReadIni(SourcePath + "\..\.pack\version.ini", "Build", "Version")
 [Setup]
 AppId={{17F74195-282A-4C18-90F8-17412BF1484E}
-AppName=Haru Launcher
+AppName=Six Apples
 AppVersion={#AppVersion}
 AppPublisher=haruzitz
 AppPublisherURL=https://github.com/haruzitz/haru-launcher
 DefaultDirName={localappdata}\Programs\Haru Launcher
-DefaultGroupName=Haru Launcher
+DefaultGroupName=Six Apples
 DisableDirPage=no
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
@@ -31,7 +31,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [Files]
 Source: "..\.pack\payload\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 [Icons]
-Name: "{userprograms}\Haru Launcher"; Filename: "{app}\Haru Launcher.exe"; WorkingDir: "{app}"
-Name: "{userdesktop}\Haru Launcher"; Filename: "{app}\Haru Launcher.exe"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{userprograms}\Six Apples"; Filename: "{app}\Haru Launcher.exe"; WorkingDir: "{app}"
+Name: "{userdesktop}\Six Apples"; Filename: "{app}\Haru Launcher.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 [Run]
-Filename: "{app}\Haru Launcher.exe"; Description: "{cm:LaunchProgram,Haru Launcher}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\Haru Launcher.exe"; Description: "{cm:LaunchProgram,Six Apples}"; Flags: nowait postinstall skipifsilent

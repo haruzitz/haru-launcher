@@ -26,3 +26,15 @@
 !/libs/Microsoft.Web.WebView2.Core.dll
 !/libs/Microsoft.Web.WebView2.WinForms.dll
 !/web/assets/apple-*.mp3
+!/web/assets/six-apples.png
+!/web/assets/photo-*.jpg
+!/web/assets/bite-*.png
+!/web/assets/intro.mp4
+!/web/assets/fonts/
+!/web/assets/fonts/**
+!/saves/
+/saves/*
+!/saves/presets/
+!/saves/presets/*.zip
+!/tests/
+!/tests/**

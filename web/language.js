@@ -4,7 +4,7 @@
     ...Object.entries({
   "Pasta do jogo": "Game folder",
   "Onde o GTA VI está instalado?": "Where is GTA VI installed?",
-  "Selecione o arquivo game_scarlett_master.exe ou cole o caminho da pasta. O Haru salva apenas a localização.": "Choose game_scarlett_master.exe or paste its folder path. Haru saves only the location.",
+  "Selecione o arquivo game_scarlett_master.exe ou cole o caminho da pasta. O Six Apples salva apenas a localização.": "Choose game_scarlett_master.exe or paste its folder path. Six Apples saves only the location.",
   "Procurar arquivo": "Browse files",
   "Buscar no PC": "Search this PC",
   "Agora não": "Not now",
@@ -28,8 +28,8 @@
   "Abrir pasta do launcher": "Open launcher folder",
   "Nome, repositório ou autor": "Name, repository or author",
   "Nome do backup": "Backup name",
-  "Compila os pipelines registrados em segundo plano. Mantenha o Haru aberto.": "Compile recorded pipelines in the background. Keep Haru open.",
-  "Clancy e LarpCity usam a lista registrada em sessões anteriores. Mantenha o Haru aberto até terminar.": "Clancy and LarpCity use pipelines recorded in earlier sessions. Keep Haru open until the queue finishes.",
+  "Compila os pipelines registrados em segundo plano. Mantenha o Six Apples aberto.": "Compile recorded pipelines in the background. Keep Six Apples open.",
+  "Clancy e LarpCity usam a lista registrada em sessões anteriores. Mantenha o Six Apples aberto até terminar.": "Clancy and LarpCity use pipelines recorded in earlier sessions. Keep Six Apples open until the queue finishes.",
   "Catálogo do PortWatch VI. Instalação em um clique, com desinstalação limpa.": "PortWatch VI catalog. One-click installation and clean removal.",
   "Nenhuma build instalada para conferir ainda.": "No installed builds to check.",
   "Nenhum build encontrado para esse filtro.": "No builds match this filter.",
@@ -50,12 +50,12 @@
   "sem registro": "not recorded",
   "Cache de pipelines": "Pipeline cache"
 }),
-    ['Entrar no Discord','Join our Discord'],['Acompanhe as notícias e atualizações do Haru.','Stay up to date with Haru news and updates.'],
+    ['Entrar no Discord','Join our Discord'],['Acompanhe as notícias e atualizações do Six Apples.','Stay up to date with Six Apples news and updates.'],
     ['⚙ Preferências','⚙ Preferences'],['Preferências','Preferences'],['Tema','Theme'],['Limpar RAM','Clean RAM'],['Mordidas de maçã','Apple bite clicks'],['Sons dos botões','Button sounds'],['Animações','Animations'],['Idioma','Language'],['Oceano','Ocean'],['Meia-noite','Midnight'],['Pré-compilar pipelines','Precompile pipelines'],['Compilando…','Compiling…'],
     ['Início', 'Home'], ['Meus mods', 'My mods'], ['Migração', 'Migration'],
     ['Controles', 'Controls'], ['Gráficos', 'Graphics'], ['Otimizar', 'Optimize'],
     ['Recarregar catálogo','Refresh catalog'], ['Atualizar', 'Refresh'], ['Pasta', 'Folder'], ['Jogar', 'Play'], ['Jogar online', 'Play online'],
-    ['Ver builds', 'Browse builds'], ['Todas', 'All'], ['Todos', 'All'], ['Destaques Haru', 'Haru picks'],
+    ['Ver builds', 'Browse builds'], ['Todas', 'All'], ['Todos', 'All'], ['Destaques Six Apples', 'Six Apples picks'],
     ['Hardware detectado', 'Detected hardware'], ['Dicas de otimização', 'Optimization tips'],
     ['Repositórios e builds', 'Repositories and builds'], ['Todos os fabricantes', 'All GPU vendors'],
     ['Verificar atualizações', 'Check for updates'], ['Benchmark no seu PC', 'Benchmark on your PC'],
@@ -101,7 +101,7 @@
     ['Selecione uma ação para configurar.', 'Select an action to configure.'],
     ['Gerencie a memória e prepare os shaders antes de jogar.', 'Manage memory and prepare shaders before playing.'],
     ['Organize, faça backup e restaure seus saves.', 'Organize, back up and restore your saves.'],
-    ['Use o mesmo preset e trecho de jogo em cada build. Aguarde os shaders, jogue por pelo menos 60 segundos e volte ao Haru sem fechar o jogo para salvar a medição.', 'Use the same preset and gameplay route for each build. Wait for shaders, play for at least 60 seconds, then return to Haru to save the measurement while the game is still open.'],
+    ['Use o mesmo preset e trecho de jogo em cada build. Aguarde os shaders, jogue por pelo menos 60 segundos e volte ao Six Apples sem fechar o jogo para salvar a medição.', 'Use the same preset and gameplay route for each build. Wait for shaders, play for at least 60 seconds, then return to Six Apples to save the measurement while the game is still open.'],
     ['São necessárias medições de duas builds para comparar.', 'Measure two builds before comparing results.'],
     ['Resolução', 'Resolution'], ['Limite de FPS', 'FPS cap'], ['Modo do upscaler', 'Upscaling mode'],
     ['Geração de quadros', 'Frame generation'], ['Frente', 'Forward'], ['Trás', 'Back'],
@@ -137,7 +137,7 @@
     ["Nenhum mod encontrado com esses filtros.","No mods match these filters."],
     ["Nao foi possivel ler os mods locais.","Could not read local mods."],
     ["Nenhum mod local ainda.","No local mods yet."],
-    ["para trazer um .zip ou uma pasta, ou rode a migracao para trazer os mods do Haru.","to add a ZIP file or folder, or run migration to import your Haru mods."],
+    ["para trazer um .zip ou uma pasta, ou rode a migracao para trazer os mods do Six Apples.","to add a ZIP file or folder, or run migration to import your Six Apples mods."],
     ["Nada a migrar: nenhuma origem foi encontrada.","No migration sources found."],
     ["Transferir saves","Transfer saves"],
     ["Nenhuma pasta de save encontrada. O launcher procura em Documents/Rockstar Games.","No saves found under Documents/Rockstar Games."],
@@ -165,7 +165,7 @@
     ["Build desinstalada.","Build uninstalled."],
     ["Nao foi possivel verificar agora.","Could not check right now."],
     ["Instale um mod de multiplayer para habilitar o modo online","Install a multiplayer mod to enable online play"],
-    ["Destaque Haru","Haru pick"],
+    ["Destaque Six Apples","Six Apples pick"],
     ["Restaurar versão anterior","Restore previous version"],
     ["Trocar os arquivos da build pela versão guardada?","Replace this build with its previous version?"],
     ["Nao foi possivel iniciar o download.","Could not start the download."],
@@ -281,7 +281,7 @@
     ["Dirigir","Steer"],
     ["Buzina","Horn"],
     ["Recarregar","Reload"],
-    ["O launcher confere sozinho a release mais recente de cada build (a cada 20 minutos e na abertura). Ao atualizar, os arquivos trocados ficam guardados em","Haru checks each build for updates on startup and every 20 minutes. Replaced files are saved in"],
+    ["O launcher confere sozinho a release mais recente de cada build (a cada 20 minutos e na abertura). Ao atualizar, os arquivos trocados ficam guardados em","Six Apples checks each build for updates on startup and every 20 minutes. Replaced files are saved in"],
     ["Mods que você fez para uso pessoal ou que vieram de outra fonte. Ficam em","Your own mods and mods from other sources are stored in"],
     [", com o conteudo em",", with their files in"],
     ["Importa o que esta no Haru Launcher (builds, saves, mods e teclas) para a organização nova. Nada e movido ou apagado na origem: a migração so copia.","Copy builds, saves, mods and key bindings into the new layout. The original files stay in place."],
@@ -299,7 +299,7 @@
     ["Fixe o preset de graficos antes de jogar","Choose a graphics preset before playing"],
     ["Trocar resolucao, sombras ou upscaler invalida os pipelines ja compilados e o jogo recompila tudo de novo. Escolha um preset, jogue com ele e so mude quando sair uma atualizacao do build.","Changing resolution, shadows or upscaling may require pipeline recompilation. Stick to one preset across sessions."],
     ["Nao limpe a pasta de shaders/pipelines","Keep your shader and pipeline cache"],
-    ["O cache de pipelines e o que evita o travamento. Apagar essa pasta faz o jogo recompilar tudo na sua frente. O launcher nunca a remove.","Deleting the cache forces the game to compile pipelines again. Haru preserves it."],
+    ["O cache de pipelines e o que evita o travamento. Apagar essa pasta faz o jogo recompilar tudo na sua frente. O launcher nunca a remove.","Deleting the cache forces the game to compile pipelines again. Six Apples preserves it."],
     ["Pré-compilação em segundo plano","Background precompilation"],
     ["Use a lista registrada pela build.","Use the list recorded by your build."],
     ["Use SSD para o build e o cache","Use an SSD for builds and cache"],
@@ -358,7 +358,7 @@
   "Mod removido (backup guardado em backups/mods-removed).": "Mod removed. A backup is stored in backups/mods-removed.",
   "Plano de energia 'Alto Desempenho' ativado.": "High performance power plan enabled.",
   "Arquivo de configurações do jogo não encontrado. Selecione um build instalado ou configure o caminho manualmente.": "Game settings file not found. Select an installed build or set the path manually.",
-  "Pasta do titulo. Nao e copiada: o launcher apenas registra o caminho.": "Game folder. Haru records its path without copying it.",
+  "Pasta do titulo. Nao e copiada: o launcher apenas registra o caminho.": "Game folder. Six Apples records its path without copying it.",
   "Nenhuma build instalada.": "No builds installed.",
   "Operação cancelada.": "Operation canceled.",
   "Não foi possível iniciar o download.": "Could not start the download.",
@@ -391,8 +391,72 @@
   labels.set('para adicionar um ZIP ou uma pasta.', 'to add a ZIP file or folder.');
   labels.set('Gerenciar build','Manage build');
   labels.set('Ajustes do jogo','Game settings');
-  labels.set('Pasta do Haru','Haru folder');
+  labels.set('Pasta do Six Apples','Six Apples folder');
   labels.set('Build selecionada','Selected build');
+  for (const [k, v] of Object.entries({
+    'Vínculo em tempo real': 'Real-time Live Sync',
+    'Fechar': 'Close',
+    'Saves, gráficos, teclas e mods permanecem vinculados entre o jogo, o launcher e todos os ports instalados.': 'Saves, graphics, keys and mods stay linked across the game, launcher and every installed port.',
+    'Sincronizar gráficos e saves automaticamente em todos os ports': 'Automatically sync graphics and saves across all ports',
+    'Sincronizar tudo agora': 'Sync everything now',
+    'Atividade em tempo real': 'Real-time activity',
+    'Comunidade ativa na cena': 'Active community',
+    'Dar estrela no GitHub': 'Star on GitHub',
+    'Ver status ao vivo e vínculo em tempo real': 'View live status and real-time sync',
+    'Vínculo ativo': 'Live Sync ready',
+    'Entrar no Discord do Six Apples': 'Join Six Apples Discord',
+    'Alternar idioma / Switch language': 'Switch language / Alternar idioma',
+    'Port em uso': 'Active port',
+    'Save ativo': 'Active save',
+    'Vínculo': 'Live Sync',
+    'Sua placa': 'Your GPU',
+    'Trocar port': 'Switch port',
+    '📁 Escolher a pasta do jogo': '📁 Choose game folder',
+    'Aponte a pasta onde está o seu dump do GTA VI (game_scarlett_master.exe).': 'Point to the folder containing your GTA VI dump (game_scarlett_master.exe).',
+    'Port pronto · saves, teclas e mods vinculados automaticamente': 'Port ready · saves, keys and mods linked automatically',
+    'Funções padrão vinculadas & acesso rápido': 'Linked built-in features & quick access',
+    'Ports instalados neste PC': 'Installed ports on this PC',
+    '— clique para alternar (saves, mods e gráficos acompanham sozinhos)': '— click to switch (saves, mods and graphics follow automatically)',
+    'em uso': 'in use',
+    'vinculada': 'linked',
+    'Instale qualquer port: seus saves, teclas, gráficos e mods ativos já entram vinculados automaticamente.': 'Install any port: your saves, keys, graphics and active mods are provisioned automatically.',
+    'Mods instalados & vinculados': 'Installed & linked mods',
+    'Ative ou desative com um clique — o Six Apples aplica em todos os seus ports automaticamente.': 'Enable or disable in one click — Six Apples applies across all your ports automatically.',
+    'Abrir pasta de mods': 'Open mods folder',
+    '+ Importar mod': '+ Import mod',
+    'Catálogo automático · PortWatch VI': 'Automatic catalog · PortWatch VI',
+    'PortWatch VI · instalação automática em 1 clique': 'PortWatch VI · automatic 1-click install',
+    'Baixar e ativar': 'Download & enable',
+    'Backup automático ao clicar em JOGAR': 'Auto-backup when clicking PLAY',
+    'Vinculado em tempo real': 'Real-time linked',
+    'Importar ZIP': 'Import ZIP',
+    'Nome do backup (opcional)': 'Backup name (optional)',
+    'Fazer backup agora': 'Back up now',
+    'Save ativo neste momento': 'Currently active save',
+    'Presets de saves prontos': 'Ready save presets',
+    '1 clique · faz backup do seu save atual antes': '1-click · backs up your current save first',
+    'Quem joga neste PC': 'Who plays on this PC',
+    '+ Novo jogador': '+ New player',
+    'Mais de uma pessoa joga neste PC? Cada perfil guarda seus próprios saves sem misturar, sincronizado em todos os ports.': 'Multiple players on this PC? Each profile keeps its own saves without mixing, synced across all ports.',
+    'Pastas & backups salvos': 'Folders & saved backups',
+    'Pasta de saves': 'Saves folder',
+    'Pasta de backups': 'Backups folder',
+    'Ver arquivos brutos por pasta': 'View raw files by folder',
+    'RECOMENDADO PARA A SUA PLACA': 'RECOMMENDED FOR YOUR GPU',
+    'Verificar meu PC': 'Check my PC',
+    'Voltar ao padrão': 'Reset to default',
+    'Muda várias opções gráficas de uma vez. Depois você pode refinar cada item abaixo ou apertando F10 dentro do jogo.': 'Changes multiple graphics options at once. Refine individual settings below or press F10 in-game.',
+    'QUALIDADE': 'QUALITY',
+    'Series X · 60 FPS · Nitidez e sombras altas': 'Series X · 60 FPS · Sharp image & high shadows',
+    'EQUILÍBRIO': 'BALANCED',
+    'Ajustado pela placa · 40–60 FPS · Upscaler equilibrado': 'Tuned to your GPU · 40–60 FPS · Balanced upscaling',
+    'DESEMPENHO': 'PERFORMANCE',
+    'Series S · Mais FPS · Menor consumo de VRAM': 'Series S · Higher FPS · Lower VRAM usage',
+    'Usar e sincronizar estas configurações em todos os ports (atuais e novos que você instalar)': 'Use and sync these settings across all ports (current and newly installed)',
+    'Ajustes principais de imagem e desempenho': 'Core image & performance settings',
+    'Jogo ↔ Launcher em tempo real': 'Game ↔ Launcher real-time',
+    'Ajustes avançados in-game · Native Settings / F10': 'Advanced in-game settings · Native Settings / F10'
+  })) labels.set(k, v);
   const lookup = new Map([...labels].map(([k,v])=>[normalized(k),v]));
   function english(value) {
     const direct = labels.get(value) || lookup.get(normalized(value));
@@ -418,7 +482,8 @@
       .replace(/^falhou · código /,'Failed · code ').replace(/^código /,'Code ').replace(/^Erro: /,'Error: ')
     ).join(' · ');
   }
-  window.haruText = text => picker.value === 'en' ? english(text) : text;
+  const moreEnglish={'Notas originais do autor':'Original author notes','Descrição original do mod':'Original mod description','Multijogador':'Multiplayer','Método de ampliação':'Upscaler','Modo de ampliação':'Upscaling mode'};
+  window.haruText = text => picker.value === 'en' ? (Object.hasOwn(moreEnglish,text)?moreEnglish[text]:english(text)) : text;
   const attrs = new WeakMap();
   function attributes(element) {
     if (!element || element.nodeType !== 1) return;
@@ -436,7 +501,7 @@
   const originals = new WeakMap();
   function translate(node) {
     if (node.nodeType !== Node.TEXT_NODE || !node.parentElement ||
-        node.parentElement.closest('script, style, pre, code, textarea, #nativeSettings, #essentials, #tk, #tkEdit, #gameVideo, #launcherLanguage')) return;
+        node.parentElement.closest('script, style, pre, code, textarea, #nativeSettings, #essentials, #onlineDesk, #quick, #welcome, #tk, #tkEdit, #gameVideo, #launcherLanguage, #gfxQuickRows, #savePresetsGrid, #activeSaveCard, #savePlayersList, #liveSyncSummary, #liveSyncEvents, #liveCommunityPorts, #heroMetaStrip')) return;
     const previous = originals.get(node);
     const raw = previous && node.data === previous.rendered ? previous.raw : node.data;
     const rendered = raw.replace(/\S[\s\S]*\S|\S/, window.haruText);
@@ -453,6 +518,7 @@
   function apply() {
     document.documentElement.lang = picker.value;
     walk(document.body);
+    window.dispatchEvent(new Event('language-ready'));
   }
   apply();
   let changed = false;

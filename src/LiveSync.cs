@@ -1,0 +1,1568 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.IO.Compression;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+
+namespace HaruLauncher
+{
+    public static class LiveSync
+    {
+        private static readonly object Gate = new object();
+        private static readonly List<FileSystemWatcher> Watchers = new List<FileSystemWatcher>();
+        private static readonly Dictionary<string, string> KnownFileHashes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        private static readonly HashSet<string> ProvisionedBuilds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private static readonly List<Dictionary<string, object>> Events = new List<Dictionary<string, object>>();
+
+        private static Timer _debounceTimer;
+        private static Timer _pollTimer;
+        private static Timer _communityTimer;
+        private static volatile bool _started;
+        private static volatile bool _reconciling;
+        private static volatile bool _pendingModSync;
+        private static long _revision = 1;
+        private static DateTime _lastSyncUtc = DateTime.UtcNow;
+        private static string _lastSummary = "Vínculo em tempo real ativo";
+        private static DateTime _playStartedUtc = DateTime.MinValue;
+        private static int _lastTrackedPid;
+
+        // Cached community metrics
+        private static readonly object CommunityLock = new object();
+        private static int _githubStars = -1;
+        private static int _activeTesters = 0;
+        private static int _totalReports = 0;
+        private static List<Dictionary<string, object>> _topActivePorts = new List<Dictionary<string, object>>();
+        private static DateTime _communityFetchedUtc = DateTime.MinValue;
+
+        public const string PublicRepoUrl = "https://github.com/haruzitz/haru-launcher";
+        public const string PublicRepoSlug = "haruzitz/haru-launcher";
+
+        public static long Revision { get { return Interlocked.Read(ref _revision); } }
+
+        public static bool GlobalSettingsSync
+        {
+            get { return Json.Bool(Config.Get("sync.allPorts", true), true); }
+            set
+            {
+                Config.Set("sync.allPorts", value);
+                Bump("graphics", value ? "Sincronização global de gráficos ativada" : "Gráficos isolados por port");
+            }
+        }
+
+        public static void Start()
+        {
+            if (_started) return;
+            _started = true;
+
+            LoadProvisionedSet();
+            LoadCachedCommunity();
+
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    HealInstalledModsPaths();
+                    Reconcile("startup");
+                    SyncModsToAllBuilds("startup");
+                    SetupWatchers();
+                }
+                catch (Exception ex)
+                {
+                    Log.Write("livesync.start", ex.Message);
+                }
+            });
+
+            _pollTimer = new Timer(delegate { PeriodicTick(); }, null, 2500, 2500);
+            _communityTimer = new Timer(delegate { RefreshCommunityLive(false); }, null, 600, 10 * 60 * 1000);
+        }
+
+        private static void PeriodicTick()
+        {
+            try
+            {
+                int pid = Builds.GamePid;
+                if (pid != 0 && _lastTrackedPid != pid)
+                {
+                    _lastTrackedPid = pid;
+                    _playStartedUtc = DateTime.UtcNow;
+                    Bump("session", "Partida iniciada · monitorando saves e ajustes ao vivo");
+                }
+                else if (pid == 0 && _lastTrackedPid != 0)
+                {
+                    _lastTrackedPid = 0;
+                    _playStartedUtc = DateTime.MinValue;
+                    Reconcile("game-exit");
+                    if (_pendingModSync)
+                    {
+                        SyncModsToAllBuilds("deferred-after-exit");
+                    }
+                    Bump("session", "Partida encerrada · progresso sincronizado em todos os ports");
+                    return;
+                }
+
+                Reconcile("poll");
+                if (_pendingModSync && pid == 0)
+                {
+                    SyncModsToAllBuilds("retry-unlocked");
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Write("livesync.tick", ex.Message);
+            }
+        }
+
+        public static void SetupWatchers()
+        {
+            lock (Gate)
+            {
+                foreach (FileSystemWatcher w in Watchers)
+                {
+                    try { w.EnableRaisingEvents = false; w.Dispose(); } catch { }
+                }
+                Watchers.Clear();
+
+                WatchDir(Paths.Ensure(Paths.Builds), true);
+                WatchDir(Paths.Ensure(Path.Combine(Paths.Saves, "shared")), true);
+                WatchDir(Paths.Ensure(Paths.Mods), true);
+
+                string gameDir = Builds.GameFolder();
+                if (!string.IsNullOrEmpty(gameDir) && Directory.Exists(gameDir))
+                {
+                    WatchDir(gameDir, false);
+                }
+            }
+        }
+
+        private static void WatchDir(string path, bool recursive)
+        {
+            try
+            {
+                if (!Directory.Exists(path)) return;
+                FileSystemWatcher watcher = new FileSystemWatcher(path);
+                watcher.IncludeSubdirectories = recursive;
+                watcher.NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.Size;
+                FileSystemEventHandler handler = delegate(object s, FileSystemEventArgs e)
+                {
+                    if (ShouldIgnorePath(e.FullPath)) return;
+                    ScheduleDebouncedReconcile();
+                };
+                RenamedEventHandler renamed = delegate(object s, RenamedEventArgs e)
+                {
+                    if (ShouldIgnorePath(e.FullPath)) return;
+                    ScheduleDebouncedReconcile();
+                };
+                watcher.Changed += handler;
+                watcher.Created += handler;
+                watcher.Deleted += handler;
+                watcher.Renamed += renamed;
+                watcher.EnableRaisingEvents = true;
+                Watchers.Add(watcher);
+            }
+            catch (Exception ex)
+            {
+                Log.Write("livesync.watch", path + " -> " + ex.Message);
+            }
+        }
+
+        private static bool ShouldIgnorePath(string fullPath)
+        {
+            if (string.IsNullOrEmpty(fullPath)) return true;
+            string lower = fullPath.ToLowerInvariant();
+            if (lower.EndsWith(".tmp") || lower.EndsWith(".bak") || lower.EndsWith(".log")) return true;
+            if (lower.Contains("\\cache\\pipelines\\") || lower.Contains("\\cache\\shaders\\") || lower.Contains("\\cache\\images\\") || lower.Contains("\\cache\\dstorage\\"))
+                return true;
+            if (lower.Contains("\\logs\\") || lower.Contains("\\temp\\")) return true;
+            // For root game dump directory, only care about truekeys.ini
+            string gameDir = Builds.GameFolder();
+            if (!string.IsNullOrEmpty(gameDir) && lower.StartsWith(gameDir.ToLowerInvariant().TrimEnd('\\') + "\\"))
+            {
+                return !lower.EndsWith("\\truekeys.ini");
+            }
+            return false;
+        }
+
+        private static void ScheduleDebouncedReconcile()
+        {
+            lock (Gate)
+            {
+                if (_debounceTimer == null)
+                {
+                    _debounceTimer = new Timer(delegate { Reconcile("fs-event"); }, null, 450, Timeout.Infinite);
+                }
+                else
+                {
+                    _debounceTimer.Change(450, Timeout.Infinite);
+                }
+            }
+        }
+
+        public static void Bump(string kind, string message)
+        {
+            Interlocked.Increment(ref _revision);
+            _lastSyncUtc = DateTime.UtcNow;
+            if (!string.IsNullOrEmpty(message)) _lastSummary = message;
+
+            lock (Events)
+            {
+                Dictionary<string, object> ev = new Dictionary<string, object>();
+                ev["at"] = DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture);
+                ev["kind"] = kind ?? "sync";
+                ev["message"] = message ?? "";
+                ev["revision"] = Interlocked.Read(ref _revision);
+                Events.Insert(0, ev);
+                while (Events.Count > 18) Events.RemoveAt(Events.Count - 1);
+            }
+        }
+
+        // ------------------------------------------------------------------ Core Reconciler
+
+        public static Dictionary<string, object> Reconcile(string trigger)
+        {
+            if (_reconciling)
+            {
+                return Status();
+            }
+
+            _reconciling = true;
+            int savesMerged = 0;
+            int settingsSynced = 0;
+            int portsProvisioned = 0;
+
+            try
+            {
+                lock (Updates.FilesLock)
+                {
+                    string shared79 = Paths.Ensure(Path.Combine(Paths.Saves, "shared", "7952987A"));
+                    string activeTitleFolder = DetectActiveTitleFolder();
+
+                    List<Dictionary<string, object>> installed = Builds.Installed();
+
+                    // 1. Auto-provision any newly installed build immediately
+                    foreach (Dictionary<string, object> b in installed)
+                    {
+                        string bid = Json.Str(Json.Opt(b, "id"), "");
+                        bool exeExists = Json.Bool(Json.Opt(b, "exeExists"), false);
+                        if (string.IsNullOrEmpty(bid) || !exeExists) continue;
+                        if (!ProvisionedBuilds.Contains(bid))
+                        {
+                            ProvisionBuildInternal(bid, "auto-new-port");
+                            portsProvisioned++;
+                        }
+                    }
+
+                    // 2. Harvest newer saves from all ports & %LOCALAPPDATA% runners into Canonical Vault
+                    List<string> harvestRoots = CollectAllDataRoots(installed, activeTitleFolder, true);
+                    foreach (string dataRoot in harvestRoots)
+                    {
+                        savesMerged += HarvestSavesToVault(dataRoot, shared79);
+                    }
+
+                    // 3. Distribute Canonical Vault saves out to all non-running installed ports
+                    bool gameRunning = Builds.GamePid != 0 || AnyRunnerProcessOpen();
+                    foreach (Dictionary<string, object> b in installed)
+                    {
+                        string bid = Json.Str(Json.Opt(b, "id"), "");
+                        if (string.IsNullOrEmpty(bid)) continue;
+                        if (gameRunning && IsBuildLikelyRunning(bid)) continue;
+
+                        string portDir = Workspace.BuildFolder(bid);
+                        if (!Directory.Exists(portDir)) continue;
+
+                        string target79 = Paths.Ensure(Path.Combine(portDir, "data", "7952987A"));
+                        savesMerged += DistributeVaultSavesToPort(shared79, target79);
+
+                        if (activeTitleFolder != "7952987A")
+                        {
+                            string targetAlt = Paths.Ensure(Path.Combine(portDir, "data", activeTitleFolder));
+                            savesMerged += DistributeVaultSavesToPort(shared79, targetAlt);
+                        }
+                    }
+
+                    // 4. Sync Graphics & Controls INIs / XMLs bidirectionally
+                    settingsSynced += ReconcileSettingsFiles(installed, shared79);
+
+                    // 5. Watch TrueKeys live changes in game folder
+                    settingsSynced += ReconcileTrueKeys();
+                }
+
+                if (portsProvisioned > 0)
+                {
+                    Bump("port", "Novo port vinculado com seus saves, mods e configurações");
+                }
+                else if (savesMerged > 0)
+                {
+                    Dictionary<string, object> topSave = Saves.LatestSaveSummary();
+                    string mission = Json.Str(Json.Opt(topSave, "mission"), "");
+                    int pct = Json.Int(Json.Opt(topSave, "percent"), -1);
+                    string detail = mission.Length > 0
+                        ? ("Save sincronizado · " + mission + (pct >= 0 ? " (" + pct + "%)" : ""))
+                        : "Saves sincronizados em tempo real";
+                    Bump("saves", detail);
+                }
+                else if (settingsSynced > 0)
+                {
+                    Bump("graphics", "Configurações sincronizadas entre jogo e launcher");
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Write("livesync.reconcile", trigger + " -> " + ex.Message);
+            }
+            finally
+            {
+                _reconciling = false;
+            }
+
+            return Status();
+        }
+
+        public static string DetectActiveTitleFolder()
+        {
+            try
+            {
+                string gameDir = Builds.GameFolder();
+                if (string.IsNullOrEmpty(gameDir) || !Directory.Exists(gameDir)) return "7952987A";
+                string manifest = Path.Combine(gameDir, "MicrosoftGame.config");
+                if (!File.Exists(manifest)) return "00000000";
+                string text = Regex.Replace(File.ReadAllText(manifest), "<!--.*?-->", "", RegexOptions.Singleline);
+                Match m = Regex.Match(text, @"<TitleId>\s*([0-9A-Fa-f]{1,8})\s*</TitleId>");
+                if (!m.Success) return "00000000";
+                uint val = Convert.ToUInt32(m.Groups[1].Value, 16);
+                return val.ToString("X8", CultureInfo.InvariantCulture);
+            }
+            catch
+            {
+                return "7952987A";
+            }
+        }
+
+        private static List<string> CollectAllDataRoots(List<Dictionary<string, object>> installed, string activeTitleFolder, bool includeLocalAppData)
+        {
+            List<string> list = new List<string>();
+            foreach (Dictionary<string, object> b in installed)
+            {
+                string bid = Json.Str(Json.Opt(b, "id"), "");
+                if (string.IsNullOrEmpty(bid)) continue;
+                string dir = Workspace.BuildFolder(bid);
+                AddIfExists(list, Path.Combine(dir, "data", "7952987A"));
+                if (activeTitleFolder != "7952987A")
+                    AddIfExists(list, Path.Combine(dir, "data", activeTitleFolder));
+            }
+            if (includeLocalAppData)
+            {
+                string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                foreach (string runner in new[] { "clancy", "larp", "victory", "sixmoon", "donnie" })
+                {
+                    AddIfExists(list, Path.Combine(local, runner, "data", "7952987A"));
+                    AddIfExists(list, Path.Combine(local, runner, "data", "00000000"));
+                }
+            }
+            return list;
+        }
+
+        private static void AddIfExists(List<string> list, string dir)
+        {
+            if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir) && !list.Contains(dir))
+            {
+                try
+                {
+                    if ((File.GetAttributes(dir) & FileAttributes.ReparsePoint) == 0)
+                        list.Add(dir);
+                }
+                catch { }
+            }
+        }
+
+        private static bool AnyRunnerProcessOpen()
+        {
+            foreach (string name in new[] { "clancy", "larp", "vodka", "vodka-custom", "victory", "sherex", "donnie" })
+            {
+                try
+                {
+                    Process[] procs = Process.GetProcessesByName(name);
+                    bool active = false;
+                    foreach (Process p in procs)
+                    {
+                        using (p) { if (!p.HasExited) active = true; }
+                    }
+                    if (active) return true;
+                }
+                catch { }
+            }
+            return false;
+        }
+
+        private static bool IsBuildLikelyRunning(string buildId)
+        {
+            Dictionary<string, object> console = Builds.GameConsole();
+            string active = Json.Str(Json.Opt(console, "build"), "");
+            if (string.Equals(active, buildId, StringComparison.OrdinalIgnoreCase) && Builds.GamePid != 0)
+                return true;
+            return AnyRunnerProcessOpen();
+        }
+
+        // ------------------------------------------------------------------ Save Slot Sync (Live-Safe with FileShare.ReadWrite)
+
+        private static int HarvestSavesToVault(string sourceRoot, string vaultRoot)
+        {
+            return SyncDataTree(sourceRoot, vaultRoot);
+        }
+
+        private static int DistributeVaultSavesToPort(string vaultRoot, string targetRoot)
+        {
+            return SyncDataTree(vaultRoot, targetRoot);
+        }
+
+        private static int SyncDataTree(string sourceRoot, string targetRoot)
+        {
+            if (!Directory.Exists(sourceRoot)) return 0;
+            if (string.Equals(Path.GetFullPath(sourceRoot).TrimEnd('\\'), Path.GetFullPath(targetRoot).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+                return 0;
+
+            int copiedUnits = 0;
+            Paths.Ensure(targetRoot);
+
+            // 1. Save containers (each slot version vN is copied atomically when newer & complete)
+            string srcSaves = Path.Combine(sourceRoot, "saves");
+            if (Directory.Exists(srcSaves))
+            {
+                HashSet<string> processedSlots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                string[] allFiles;
+                try { allFiles = Directory.GetFiles(srcSaves, "manifest", SearchOption.AllDirectories); }
+                catch { allFiles = new string[0]; }
+
+                foreach (string manifestFile in allFiles)
+                {
+                    try
+                    {
+                        string versionDir = Path.GetDirectoryName(manifestFile);
+                        if (string.IsNullOrEmpty(versionDir)) continue;
+                        string vName = Path.GetFileName(versionDir);
+                        if (!Regex.IsMatch(vName, @"^v\d+$", RegexOptions.IgnoreCase)) continue;
+
+                        string blob0 = Path.Combine(versionDir, "0");
+                        if (!File.Exists(blob0)) continue;
+
+                        FileInfo mInfo = new FileInfo(manifestFile);
+                        FileInfo bInfo = new FileInfo(blob0);
+                        if (mInfo.Length == 0 || bInfo.Length == 0) continue;
+
+                        // Ensure game finished flushing (at least 250ms quiet)
+                        DateTime newestSrc = bInfo.LastWriteTimeUtc > mInfo.LastWriteTimeUtc ? bInfo.LastWriteTimeUtc : mInfo.LastWriteTimeUtc;
+                        if ((DateTime.UtcNow - newestSrc).TotalMilliseconds < 250) continue;
+
+                        string slotDir = Path.GetDirectoryName(versionDir);
+                        if (string.IsNullOrEmpty(slotDir) || !Path.GetFileName(slotDir).Contains("~")) continue;
+
+                        // Find highest version inside this slotDir
+                        string bestVersionDir = HighestValidVersionDir(slotDir);
+                        if (string.IsNullOrEmpty(bestVersionDir) || !processedSlots.Add(slotDir)) continue;
+
+                        string relSlot = slotDir.Substring(sourceRoot.Length).TrimStart('\\');
+                        string dstSlot = Path.Combine(targetRoot, relSlot);
+
+                        DateTime srcTime = MaxWriteTimeUtc(bestVersionDir);
+                        string dstBest = Directory.Exists(dstSlot) ? HighestValidVersionDir(dstSlot) : "";
+                        DateTime dstTime = string.IsNullOrEmpty(dstBest) ? DateTime.MinValue : MaxWriteTimeUtc(dstBest);
+
+                        // Skip if target already has equal or newer save (1s tolerance for filesystem precision)
+                        if (!string.IsNullOrEmpty(dstBest) && (srcTime - dstTime).TotalSeconds <= 0.5)
+                        {
+                            // Also check hash of blob 0 if timestamps are close
+                            if (SharedReadHash(Path.Combine(bestVersionDir, "0")) == SharedReadHash(Path.Combine(dstBest, "0")))
+                                continue;
+                            if (srcTime <= dstTime) continue;
+                        }
+
+                        CopySlotContainerShared(slotDir, dstSlot);
+                        copiedUnits++;
+                    }
+                    catch (Exception ex)
+                    {
+                        Log.Write("livesync.slot", ex.Message);
+                    }
+                }
+            }
+
+            // 2. Storage files (excluding settings.xml which is handled by settings reconciler, or sync if missing)
+            string srcStorage = Path.Combine(sourceRoot, "storage");
+            if (Directory.Exists(srcStorage))
+            {
+                string[] storageFiles;
+                try { storageFiles = Directory.GetFiles(srcStorage, "*", SearchOption.AllDirectories); }
+                catch { storageFiles = new string[0]; }
+
+                foreach (string sf in storageFiles)
+                {
+                    try
+                    {
+                        string rel = sf.Substring(sourceRoot.Length).TrimStart('\\');
+                        string df = Path.Combine(targetRoot, rel);
+                        if (File.Exists(df))
+                        {
+                            DateTime st = File.GetLastWriteTimeUtc(sf);
+                            DateTime dt = File.GetLastWriteTimeUtc(df);
+                            if ((st - dt).TotalSeconds <= 1.0) continue;
+                            if (SharedReadHash(sf) == SharedReadHash(df)) continue;
+                        }
+                        CopyFileShared(sf, df);
+                        copiedUnits++;
+                    }
+                    catch { }
+                }
+            }
+
+            return copiedUnits;
+        }
+
+        private static string HighestValidVersionDir(string slotDir)
+        {
+            string best = "";
+            int bestVer = -1;
+            DateTime bestTime = DateTime.MinValue;
+            try
+            {
+                foreach (string dir in Directory.GetDirectories(slotDir))
+                {
+                    Match m = Regex.Match(Path.GetFileName(dir), @"^v(\d+)$", RegexOptions.IgnoreCase);
+                    if (!m.Success) continue;
+                    string mf = Path.Combine(dir, "manifest");
+                    string b0 = Path.Combine(dir, "0");
+                    if (!File.Exists(mf) || !File.Exists(b0)) continue;
+                    if (new FileInfo(mf).Length == 0 || new FileInfo(b0).Length == 0) continue;
+                    int ver;
+                    if (!int.TryParse(m.Groups[1].Value, out ver)) continue;
+                    DateTime t = MaxWriteTimeUtc(dir);
+                    if (t > bestTime || (t == bestTime && ver > bestVer))
+                    {
+                        bestVer = ver;
+                        bestTime = t;
+                        best = dir;
+                    }
+                }
+            }
+            catch { }
+            return best;
+        }
+
+        private static DateTime MaxWriteTimeUtc(string dir)
+        {
+            DateTime max = DateTime.MinValue;
+            try
+            {
+                foreach (string f in Directory.GetFiles(dir))
+                {
+                    DateTime t = File.GetLastWriteTimeUtc(f);
+                    if (t > max) max = t;
+                }
+            }
+            catch { }
+            return max;
+        }
+
+        private static void CopySlotContainerShared(string srcSlot, string dstSlot)
+        {
+            string stage = dstSlot + ".sync-" + Guid.NewGuid().ToString("N");
+            Paths.Ensure(stage);
+            try
+            {
+                CopyTreeShared(srcSlot, stage);
+                if (Directory.Exists(dstSlot))
+                {
+                    string bak = Path.Combine(Paths.Ensure(Path.Combine(Paths.Backups, "sync-slots")),
+                        Path.GetFileName(dstSlot) + "-" + DateTime.UtcNow.ToString("yyyyMMddHHmmssfff") + "-" + Guid.NewGuid().ToString("N").Substring(0, 6));
+                    Directory.Move(dstSlot, bak);
+                    PruneOldSlotBackups();
+                }
+                else
+                {
+                    Paths.Ensure(Path.GetDirectoryName(dstSlot));
+                }
+                Directory.Move(stage, dstSlot);
+            }
+            finally
+            {
+                if (Directory.Exists(stage))
+                {
+                    try { Directory.Delete(stage, true); } catch { }
+                }
+            }
+        }
+
+        private static void PruneOldSlotBackups()
+        {
+            try
+            {
+                string dir = Path.Combine(Paths.Backups, "sync-slots");
+                if (!Directory.Exists(dir)) return;
+                string[] subdirs = Directory.GetDirectories(dir);
+                if (subdirs.Length <= 24) return;
+                Array.Sort(subdirs, delegate(string a, string b)
+                {
+                    return Directory.GetCreationTimeUtc(b).CompareTo(Directory.GetCreationTimeUtc(a));
+                });
+                for (int i = 24; i < subdirs.Length; i++)
+                {
+                    try { Directory.Delete(subdirs[i], true); } catch { }
+                }
+            }
+            catch { }
+        }
+
+        private static void CopyTreeShared(string srcDir, string dstDir)
+        {
+            Paths.Ensure(dstDir);
+            foreach (string file in Directory.GetFiles(srcDir))
+            {
+                CopyFileShared(file, Path.Combine(dstDir, Path.GetFileName(file)));
+            }
+            foreach (string sub in Directory.GetDirectories(srcDir))
+            {
+                CopyTreeShared(sub, Path.Combine(dstDir, Path.GetFileName(sub)));
+            }
+        }
+
+        public static void CopyFileShared(string srcFile, string dstFile)
+        {
+            Paths.Ensure(Path.GetDirectoryName(dstFile));
+            string tmp = dstFile + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            DateTime writeUtc = File.GetLastWriteTimeUtc(srcFile);
+            try
+            {
+                using (FileStream input = new FileStream(srcFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                using (FileStream output = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
+                {
+                    input.CopyTo(output);
+                }
+                File.SetLastWriteTimeUtc(tmp, writeUtc);
+                if (File.Exists(dstFile))
+                {
+                    File.Copy(tmp, dstFile, true);
+                    File.SetLastWriteTimeUtc(dstFile, writeUtc);
+                    File.Delete(tmp);
+                }
+                else
+                {
+                    File.Move(tmp, dstFile);
+                }
+            }
+            finally
+            {
+                if (File.Exists(tmp)) { try { File.Delete(tmp); } catch { } }
+            }
+        }
+
+        public static string SharedReadHash(string file)
+        {
+            try
+            {
+                if (!File.Exists(file)) return "";
+                using (FileStream fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                using (SHA256 sha = SHA256.Create())
+                {
+                    return BitConverter.ToString(sha.ComputeHash(fs)).Replace("-", "");
+                }
+            }
+            catch { return ""; }
+        }
+
+        // ------------------------------------------------------------------ Bidirectional Settings Sync
+
+        private static int ReconcileSettingsFiles(List<Dictionary<string, object>> installed, string shared79)
+        {
+            int changes = 0;
+            if (!GlobalSettingsSync) return 0;
+
+            // Track settings.ini, menu_style.ini, and controls.ini across vault and all installed ports
+            string[] trackedRelatives = new[]
+            {
+                "data\\7952987A\\settings.ini",
+                "data\\7952987A\\menu_style.ini",
+                "controls.ini"
+            };
+
+            foreach (string rel in trackedRelatives)
+            {
+                string vaultFile = rel == "controls.ini"
+                    ? Path.Combine(shared79, "controls.ini")
+                    : Path.Combine(shared79, Path.GetFileName(rel));
+
+                string winnerFile = "";
+                DateTime winnerTime = DateTime.MinValue;
+                bool anyChangedSinceLastCheck = false;
+
+                List<string> candidates = new List<string>();
+                if (File.Exists(vaultFile)) candidates.Add(vaultFile);
+
+                foreach (Dictionary<string, object> b in installed)
+                {
+                    string bid = Json.Str(Json.Opt(b, "id"), "");
+                    if (string.IsNullOrEmpty(bid) || bid == Builds.VodkaId) continue;
+                    string pf = Path.Combine(Workspace.BuildFolder(bid), rel);
+                    if (File.Exists(pf)) candidates.Add(pf);
+                }
+
+                string vaultHash = File.Exists(vaultFile) ? SharedReadHash(vaultFile) : "";
+                DateTime vaultTime = File.Exists(vaultFile) ? File.GetLastWriteTimeUtc(vaultFile) : DateTime.MinValue;
+
+                foreach (string c in candidates)
+                {
+                    string h = SharedReadHash(c);
+                    if (h.Length == 0) continue;
+                    string prev;
+                    if (!KnownFileHashes.TryGetValue(c, out prev))
+                    {
+                        KnownFileHashes[c] = h;
+                        DateTime wt = File.GetLastWriteTimeUtc(c);
+                        if (vaultHash.Length > 0 && h != vaultHash && (wt - vaultTime).TotalSeconds > 0.2)
+                        {
+                            anyChangedSinceLastCheck = true;
+                            if (wt > winnerTime)
+                            {
+                                winnerTime = wt;
+                                winnerFile = c;
+                            }
+                        }
+                    }
+                    else if (prev != h)
+                    {
+                        KnownFileHashes[c] = h;
+                        anyChangedSinceLastCheck = true;
+                        DateTime wt = File.GetLastWriteTimeUtc(c);
+                        if (wt > winnerTime)
+                        {
+                            winnerTime = wt;
+                            winnerFile = c;
+                        }
+                    }
+                }
+
+                // On first boot if vault doesn't exist yet, pick newest existing port file
+                if (!File.Exists(vaultFile) && candidates.Count > 0)
+                {
+                    foreach (string c in candidates)
+                    {
+                        DateTime wt = File.GetLastWriteTimeUtc(c);
+                        if (wt > winnerTime) { winnerTime = wt; winnerFile = c; }
+                    }
+                }
+
+                if (string.IsNullOrEmpty(winnerFile)) continue;
+
+                // Merge winner's INI key-values into vault and into every other port's file (preserving build-unique keys!)
+                Dictionary<string, string> winnerPairs = ReadIniPairsShared(winnerFile);
+                if (winnerPairs.Count == 0) continue;
+
+                if (MergeIniPairsIntoFile(vaultFile, winnerPairs, true))
+                {
+                    KnownFileHashes[vaultFile] = SharedReadHash(vaultFile);
+                    if (anyChangedSinceLastCheck) changes++;
+                }
+
+                foreach (Dictionary<string, object> b in installed)
+                {
+                    string bid = Json.Str(Json.Opt(b, "id"), "");
+                    if (string.IsNullOrEmpty(bid) || bid == Builds.VodkaId) continue;
+                    string dir = Workspace.BuildFolder(bid);
+                    if (!Directory.Exists(dir)) continue;
+                    string targetFile = Path.Combine(dir, rel);
+                    if (string.Equals(Path.GetFullPath(targetFile), Path.GetFullPath(winnerFile), StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    // Only update keys that exist in target OR core shared keys if target doesn't exist yet
+                    bool createIfMissing = File.Exists(Path.Combine(dir, "bin", "clancy.exe")) ||
+                                           File.Exists(Path.Combine(dir, "bin", "larp.exe")) ||
+                                           bid == Builds.VodkaId;
+                    if (!File.Exists(targetFile) && !createIfMissing) continue;
+
+                    if (MergeIniPairsIntoFile(targetFile, winnerPairs, !File.Exists(targetFile)))
+                    {
+                        KnownFileHashes[targetFile] = SharedReadHash(targetFile);
+                        if (anyChangedSinceLastCheck) changes++;
+                    }
+                }
+            }
+
+            return changes;
+        }
+
+        private static int ReconcileTrueKeys()
+        {
+            try
+            {
+                string gameDir = Builds.GameFolder();
+                if (string.IsNullOrEmpty(gameDir) || !Directory.Exists(gameDir)) return 0;
+                string tkIni = Path.Combine(gameDir, "truekeys.ini");
+                string masterIni = Path.Combine(Paths.Ensure(Workspace.ConfigRoot), "truekeys-master.ini");
+
+                if (File.Exists(tkIni))
+                {
+                    string h = SharedReadHash(tkIni);
+                    string prev;
+                    if (!KnownFileHashes.TryGetValue(tkIni, out prev))
+                    {
+                        KnownFileHashes[tkIni] = h;
+                        if (!File.Exists(masterIni) || SharedReadHash(masterIni) != h)
+                            CopyFileShared(tkIni, masterIni);
+                        return 0;
+                    }
+                    if (prev != h && h.Length > 0)
+                    {
+                        KnownFileHashes[tkIni] = h;
+                        CopyFileShared(tkIni, masterIni);
+                        return 1;
+                    }
+                }
+                else if (File.Exists(masterIni) && File.Exists(Path.Combine(gameDir, "input_icons_truekeys.gfx")))
+                {
+                    CopyFileShared(masterIni, tkIni);
+                    KnownFileHashes[tkIni] = SharedReadHash(tkIni);
+                    return 1;
+                }
+            }
+            catch { }
+            return 0;
+        }
+
+        public static Dictionary<string, string> ReadIniPairsShared(string path)
+        {
+            Dictionary<string, string> map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                if (!File.Exists(path)) return map;
+                using (FileStream fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                using (StreamReader sr = new StreamReader(fs, Encoding.UTF8))
+                {
+                    string line;
+                    while ((line = sr.ReadLine()) != null)
+                    {
+                        string trimmed = line.Trim();
+                        if (trimmed.Length == 0 || trimmed.StartsWith("#") || trimmed.StartsWith(";") || trimmed.StartsWith("["))
+                            continue;
+                        int eq = line.IndexOf('=');
+                        if (eq <= 0) continue;
+                        string key = line.Substring(0, eq).Trim();
+                        string val = line.Substring(eq + 1).Split(new[] { ';', '#' }, 2)[0].Trim();
+                        if (key.Length > 0) map[key] = val;
+                    }
+                }
+            }
+            catch { }
+            return map;
+        }
+
+        public static bool MergeIniPairsIntoFile(string filePath, Dictionary<string, string> incoming, bool allowNewKeys)
+        {
+            try
+            {
+                List<string> lines = new List<string>();
+                if (File.Exists(filePath))
+                {
+                    using (FileStream fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                    using (StreamReader sr = new StreamReader(fs, Encoding.UTF8))
+                    {
+                        string l;
+                        while ((l = sr.ReadLine()) != null) lines.Add(l);
+                    }
+                }
+
+                bool modified = false;
+                Dictionary<string, int> keyLineIndex = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+                for (int i = 0; i < lines.Count; i++)
+                {
+                    string t = lines[i].Trim();
+                    if (t.Length == 0 || t.StartsWith("#") || t.StartsWith(";") || t.StartsWith("[")) continue;
+                    int eq = lines[i].IndexOf('=');
+                    if (eq > 0)
+                    {
+                        string k = lines[i].Substring(0, eq).Trim();
+                        if (!keyLineIndex.ContainsKey(k)) keyLineIndex[k] = i;
+                    }
+                }
+
+                foreach (KeyValuePair<string, string> kv in incoming)
+                {
+                    int idx;
+                    if (keyLineIndex.TryGetValue(kv.Key, out idx))
+                    {
+                        string oldLine = lines[idx];
+                        int eq = oldLine.IndexOf('=');
+                        string oldValPart = oldLine.Substring(eq + 1);
+                        int commentIdx = oldValPart.IndexOfAny(new[] { ';', '#' });
+                        string oldVal = (commentIdx >= 0 ? oldValPart.Substring(0, commentIdx) : oldValPart).Trim();
+                        string commentSuffix = commentIdx >= 0 ? " " + oldValPart.Substring(commentIdx).Trim() : "";
+                        if (oldVal != kv.Value)
+                        {
+                            lines[idx] = kv.Key + " = " + kv.Value + commentSuffix;
+                            modified = true;
+                        }
+                    }
+                    else if (allowNewKeys || IsUniversalGraphicsKey(kv.Key))
+                    {
+                        lines.Add(kv.Key + " = " + kv.Value);
+                        modified = true;
+                    }
+                }
+
+                if (!modified) return false;
+
+                Paths.Ensure(Path.GetDirectoryName(filePath));
+                string tmp = filePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                File.WriteAllLines(tmp, lines.ToArray(), new UTF8Encoding(false));
+                if (File.Exists(filePath))
+                {
+                    File.Copy(tmp, filePath, true);
+                    File.Delete(tmp);
+                }
+                else
+                {
+                    File.Move(tmp, filePath);
+                }
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Log.Write("livesync.ini", filePath + " -> " + ex.Message);
+                return false;
+            }
+        }
+
+        private static bool IsUniversalGraphicsKey(string key)
+        {
+            string[] core = new[]
+            {
+                "resolution", "display_mode", "frame_rate", "desired_fps", "hdr", "sync_interval",
+                "upscaler", "upscaler_mode", "upscaler_sharpening", "frame_generation", "frame_generator",
+                "reflex", "texture_detail", "texture_quality", "draw_scale", "crowd_density", "traffic_density",
+                "motion_blur", "depth_of_field", "gamma", "graphics_quality_preset", "shadow_grass_shadows",
+                "directional_shadow_quality", "reflection_quality", "lighting_quality", "volumetrics_quality", "water_quality"
+            };
+            for (int i = 0; i < core.Length; i++)
+            {
+                if (string.Equals(core[i], key, StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            return false;
+        }
+
+        public static void PropagateSettingsFromLauncher(string primaryBuildId, string fileKind, Dictionary<string, string> changes)
+        {
+            if (changes == null || changes.Count == 0) return;
+            lock (Updates.FilesLock)
+            {
+                string shared79 = Paths.Ensure(Path.Combine(Paths.Saves, "shared", "7952987A"));
+                string rel = fileKind == "controls"
+                    ? "controls.ini"
+                    : (fileKind == "menu" ? "data\\7952987A\\menu_style.ini" : "data\\7952987A\\settings.ini");
+
+                string vaultFile = fileKind == "controls"
+                    ? Path.Combine(shared79, "controls.ini")
+                    : Path.Combine(shared79, fileKind == "menu" ? "menu_style.ini" : "settings.ini");
+
+                if (GlobalSettingsSync)
+                {
+                    MergeIniPairsIntoFile(vaultFile, changes, true);
+                    KnownFileHashes[vaultFile] = SharedReadHash(vaultFile);
+                }
+
+                foreach (Dictionary<string, object> b in Builds.Installed())
+                {
+                    string bid = Json.Str(Json.Opt(b, "id"), "");
+                    if (string.IsNullOrEmpty(bid)) continue;
+                    if (bid == Builds.VodkaId && !string.Equals(bid, primaryBuildId, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (!GlobalSettingsSync && !string.Equals(bid, primaryBuildId, StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    string dir = Workspace.BuildFolder(bid);
+                    if (!Directory.Exists(dir)) continue;
+                    string tf = Path.Combine(dir, rel);
+                    bool allowNew = string.Equals(bid, primaryBuildId, StringComparison.OrdinalIgnoreCase) || !File.Exists(tf);
+                    if (MergeIniPairsIntoFile(tf, changes, allowNew))
+                    {
+                        KnownFileHashes[tf] = SharedReadHash(tf);
+                    }
+                }
+            }
+            Bump("graphics", "Ajustes aplicados e vinculados" + (GlobalSettingsSync ? " em todos os ports" : ""));
+        }
+
+        // ------------------------------------------------------------------ Mod Path Healing & Universal Mod Sync
+
+        public static void HealInstalledModsPaths()
+        {
+            try
+            {
+                List<Dictionary<string, object>> list = Mods.Installed();
+                bool changed = false;
+                foreach (Dictionary<string, object> mod in list)
+                {
+                    string id = Json.Str(Json.Opt(mod, "id"), "");
+                    if (string.IsNullOrEmpty(id)) continue;
+                    string activeDir = Path.Combine(Workspace.ModsCatalog, id);
+                    string disabledDir = activeDir + ".disabled";
+                    string expected = Directory.Exists(disabledDir) && !Directory.Exists(activeDir) ? disabledDir : activeDir;
+                    bool actualEnabled = !expected.EndsWith(".disabled", StringComparison.OrdinalIgnoreCase);
+
+                    if (Json.Str(Json.Opt(mod, "path"), "") != expected)
+                    {
+                        mod["path"] = expected;
+                        changed = true;
+                    }
+                    if (Json.Bool(Json.Opt(mod, "enabled"), true) != actualEnabled && (Directory.Exists(activeDir) || Directory.Exists(disabledDir)))
+                    {
+                        mod["enabled"] = actualEnabled;
+                        changed = true;
+                    }
+                }
+
+                // Also discover any catalog mod folders on disk that are missing from installed-mods.json
+                if (Directory.Exists(Workspace.ModsCatalog))
+                {
+                    foreach (string dir in Directory.GetDirectories(Workspace.ModsCatalog))
+                    {
+                        string folderName = Path.GetFileName(dir);
+                        bool disabled = folderName.EndsWith(".disabled", StringComparison.OrdinalIgnoreCase);
+                        string id = disabled ? folderName.Substring(0, folderName.Length - ".disabled".Length) : folderName;
+                        bool found = false;
+                        foreach (Dictionary<string, object> m in list)
+                        {
+                            if (string.Equals(Json.Str(Json.Opt(m, "id"), ""), id, StringComparison.OrdinalIgnoreCase))
+                            {
+                                found = true;
+                                break;
+                            }
+                        }
+                        if (!found)
+                        {
+                            Dictionary<string, object> manifest = new Dictionary<string, object>();
+                            string mf = Path.Combine(dir, "mod.json");
+                            if (File.Exists(mf)) { try { manifest = Json.Obj(Json.Parse(File.ReadAllText(mf))); } catch { } }
+                            Dictionary<string, object> entry = new Dictionary<string, object>();
+                            entry["id"] = id;
+                            entry["name"] = Json.Str(Json.Opt(manifest, "name"), id);
+                            entry["repo"] = Json.Str(Json.Opt(manifest, "repo"), "");
+                            entry["version"] = Json.Str(Json.Opt(manifest, "version"), "");
+                            entry["category"] = Json.Str(Json.Opt(manifest, "category"), "other");
+                            entry["path"] = dir;
+                            entry["installedAt"] = Json.Str(Json.Opt(manifest, "installedAt"), DateTime.Now.ToString("o", CultureInfo.InvariantCulture));
+                            entry["enabled"] = !disabled;
+                            entry["targetBuild"] = "";
+                            list.Add(entry);
+                            changed = true;
+                        }
+                    }
+                }
+
+                if (changed)
+                {
+                    Paths.Ensure(Paths.State);
+                    File.WriteAllText(Paths.InstalledModsFile, Json.Serialize(list));
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Write("livesync.healmods", ex.Message);
+            }
+        }
+
+        public static Dictionary<string, object> SyncModsToAllBuilds(string trigger)
+        {
+            Dictionary<string, object> summary = new Dictionary<string, object>();
+            summary["ok"] = true;
+            int syncedPorts = 0;
+            bool deferred = false;
+
+            lock (Updates.FilesLock)
+            {
+                HealInstalledModsPaths();
+                List<Dictionary<string, object>> installedBuilds = Builds.Installed();
+                List<Dictionary<string, object>> allLocalAndCatalog = LocalMods.List();
+
+                foreach (Dictionary<string, object> b in installedBuilds)
+                {
+                    string bid = Json.Str(Json.Opt(b, "id"), "");
+                    if (string.IsNullOrEmpty(bid) || bid == Builds.VodkaId) continue;
+                    string buildDir = Workspace.BuildFolder(bid);
+                    string exePath = Json.Str(Json.Opt(b, "exe"), "");
+                    string binDir = Path.Combine(buildDir, "bin");
+                    if (!Directory.Exists(binDir) && !string.IsNullOrEmpty(exePath) && File.Exists(exePath))
+                        binDir = Path.GetDirectoryName(exePath);
+                    if (string.IsNullOrEmpty(binDir) || !Directory.Exists(binDir)) continue;
+
+                    try
+                    {
+                        DeployModsToSingleBuild(bid, buildDir, binDir, allLocalAndCatalog);
+                        syncedPorts++;
+                    }
+                    catch (IOException ioEx)
+                    {
+                        deferred = true;
+                        _pendingModSync = true;
+                        Log.Write("livesync.mods", bid + " deferred (" + ioEx.Message + ")");
+                    }
+                    catch (Exception ex)
+                    {
+                        Log.Write("livesync.mods", bid + " -> " + ex.Message);
+                    }
+                }
+            }
+
+            if (!deferred) _pendingModSync = false;
+            summary["syncedPorts"] = syncedPorts;
+            summary["deferred"] = deferred;
+            if (trigger != "startup" && trigger != "poll")
+            {
+                Bump("mods", deferred
+                    ? "Mod salvo · será aplicado assim que o jogo fechar"
+                    : ("Mods sincronizados em " + syncedPorts + " port(s)"));
+            }
+            return summary;
+        }
+
+        private static void DeployModsToSingleBuild(string buildId, string buildDir, string binDir, List<Dictionary<string, object>> allMods)
+        {
+            string modsDest = Paths.Ensure(Path.Combine(binDir, "mods"));
+            string managedIndexFile = Path.Combine(modsDest, "haru-managed.txt");
+
+            HashSet<string> previousManaged = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (File.Exists(managedIndexFile))
+            {
+                foreach (string line in File.ReadAllLines(managedIndexFile))
+                {
+                    string clean = line.Trim();
+                    if (clean.Length > 0 && !clean.Contains("..")) previousManaged.Add(clean);
+                }
+            }
+
+            bool isClancyFamily = buildId == "clancy" || buildId == "kaique" || File.Exists(Path.Combine(binDir, "clancy.exe"));
+            bool hasEssentialIcons = File.Exists(Path.Combine(binDir, "haru-essentials.json")) && File.Exists(Path.Combine(binDir, "dxgi.dll"));
+
+            // Map relative path inside bin/mods -> source file path
+            Dictionary<string, string> desired = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (Dictionary<string, object> mod in allMods)
+            {
+                if (!Json.Bool(Json.Opt(mod, "enabled"), false)) continue;
+                string modId = Json.Str(Json.Opt(mod, "id"), "");
+                string targetBuild = Json.Str(Json.Opt(mod, "targetBuild"), "");
+                if (!string.IsNullOrEmpty(targetBuild) && !string.Equals(targetBuild, buildId, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                // Automatic ViceHook variant selection per build family
+                if (isClancyFamily && string.Equals(modId, "ViceHook.dll", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (!isClancyFamily && string.Equals(modId, "clancy-ViceHook.dll", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                string payload = Json.Str(Json.Opt(mod, "payload"), "");
+                if (string.IsNullOrEmpty(payload) || !Directory.Exists(payload)) continue;
+
+                CollectPayloadFilesForBuild(modId, payload, desired, hasEssentialIcons);
+            }
+
+            // Copy desired files
+            HashSet<string> written = new HashSet<string>(previousManaged, StringComparer.OrdinalIgnoreCase);
+            foreach (KeyValuePair<string, string> kv in desired)
+            {
+                string destPath = Path.Combine(modsDest, kv.Key.Replace('/', '\\'));
+                Paths.Ensure(Path.GetDirectoryName(destPath));
+                if (!File.Exists(destPath) || SharedReadHash(destPath) != SharedReadHash(kv.Value))
+                {
+                    File.Copy(kv.Value, destPath, true);
+                }
+                written.Add(kv.Key);
+            }
+
+            // Remove previously managed files that are now disabled or removed
+            foreach (string oldRel in previousManaged)
+            {
+                if (desired.ContainsKey(oldRel)) continue;
+                string oldPath = Path.Combine(modsDest, oldRel.Replace('/', '\\'));
+                if (File.Exists(oldPath))
+                {
+                    File.Delete(oldPath);
+                }
+            }
+
+            // Clean empty subdirectories in bin/mods
+            CleanEmptySubdirs(modsDest);
+
+            List<string> finalManaged = new List<string>(desired.Keys);
+            finalManaged.Sort(StringComparer.OrdinalIgnoreCase);
+            File.WriteAllLines(managedIndexFile, finalManaged.ToArray(), new UTF8Encoding(false));
+        }
+
+        private static void CollectPayloadFilesForBuild(string modId, string payloadDir, Dictionary<string, string> desired, bool skipButtonIconsDll)
+        {
+            string[] files = Directory.GetFiles(payloadDir, "*", SearchOption.AllDirectories);
+            bool hasPlugin = false;
+            foreach (string f in files)
+            {
+                string ext = Path.GetExtension(f).ToLowerInvariant();
+                if (ext == ".asi" || ext == ".dll") { hasPlugin = true; break; }
+            }
+
+            foreach (string f in files)
+            {
+                string name = Path.GetFileName(f);
+                if (string.Equals(name, "mod.json", StringComparison.OrdinalIgnoreCase)) continue;
+                if (name.EndsWith(".bak", StringComparison.OrdinalIgnoreCase) || name.Contains(".bak-")) continue;
+                if (skipButtonIconsDll && string.Equals(name, "button-icons-dxgi.dll", StringComparison.OrdinalIgnoreCase)) continue;
+
+                string ext = Path.GetExtension(name).ToLowerInvariant();
+                if (ext == ".asi" || ext == ".dll")
+                {
+                    if (!desired.ContainsKey(name))
+                        desired[name] = f;
+                }
+                else if (!hasPlugin)
+                {
+                    // Companion data/config mod folder (e.g. HaruMenu -> bin/mods/HaruMenu/...)
+                    string relInsidePayload = f.Substring(payloadDir.Length).TrimStart('\\', '/').Replace('\\', '/');
+                    string targetRel = modId + "/" + relInsidePayload;
+                    desired[targetRel] = f;
+                }
+                else
+                {
+                    // Companion config/assets alongside a plugin in the same payload
+                    if (ext == ".ini" || ext == ".toml" || ext == ".json" || ext == ".xml" || ext == ".cfg" || ext == ".gfx")
+                    {
+                        string relInsidePayload = f.Substring(payloadDir.Length).TrimStart('\\', '/').Replace('\\', '/');
+                        desired[relInsidePayload] = f;
+                    }
+                }
+            }
+        }
+
+        private static void CleanEmptySubdirs(string root)
+        {
+            try
+            {
+                foreach (string sub in Directory.GetDirectories(root))
+                {
+                    CleanEmptySubdirs(sub);
+                    if (Directory.GetFiles(sub).Length == 0 && Directory.GetDirectories(sub).Length == 0)
+                    {
+                        try { Directory.Delete(sub); } catch { }
+                    }
+                }
+            }
+            catch { }
+        }
+
+        // ------------------------------------------------------------------ New Port Provisioning
+
+        public static Dictionary<string, object> ProvisionBuild(string buildId, string reason)
+        {
+            lock (Updates.FilesLock)
+            {
+                return ProvisionBuildInternal(buildId, reason);
+            }
+        }
+
+        private static Dictionary<string, object> ProvisionBuildInternal(string buildId, string reason)
+        {
+            Dictionary<string, object> res = new Dictionary<string, object>();
+            res["ok"] = false;
+            if (string.IsNullOrEmpty(buildId))
+            {
+                res["error"] = "Build inválida.";
+                return res;
+            }
+
+            try
+            {
+                string buildDir = Workspace.BuildFolder(buildId);
+                if (!Directory.Exists(buildDir))
+                {
+                    res["error"] = "Pasta do port não encontrada.";
+                    return res;
+                }
+
+                string shared79 = Paths.Ensure(Path.Combine(Paths.Saves, "shared", "7952987A"));
+                string activeTitle = DetectActiveTitleFolder();
+
+                // 1. Sync unified saves & storage into this port
+                string target79 = Paths.Ensure(Path.Combine(buildDir, "data", "7952987A"));
+                DistributeVaultSavesToPort(shared79, target79);
+                if (activeTitle != "7952987A")
+                {
+                    DistributeVaultSavesToPort(shared79, Paths.Ensure(Path.Combine(buildDir, "data", activeTitle)));
+                }
+
+                // 2. Apply unified settings & controls
+                string vaultSettings = Path.Combine(shared79, "settings.ini");
+                if (File.Exists(vaultSettings))
+                {
+                    MergeIniPairsIntoFile(Path.Combine(target79, "settings.ini"), ReadIniPairsShared(vaultSettings), true);
+                }
+                string vaultMenu = Path.Combine(shared79, "menu_style.ini");
+                if (File.Exists(vaultMenu))
+                {
+                    MergeIniPairsIntoFile(Path.Combine(target79, "menu_style.ini"), ReadIniPairsShared(vaultMenu), true);
+                }
+                string vaultControls = Path.Combine(shared79, "controls.ini");
+                if (File.Exists(vaultControls))
+                {
+                    MergeIniPairsIntoFile(Path.Combine(buildDir, "controls.ini"), ReadIniPairsShared(vaultControls), true);
+                }
+
+                // 3. Deploy all active user mods
+                string binDir = Path.Combine(buildDir, "bin");
+                if (!Directory.Exists(binDir))
+                {
+                    string foundExe = Optimizer.FindExecutableInDirectory(buildDir);
+                    if (!string.IsNullOrEmpty(foundExe)) binDir = Path.GetDirectoryName(foundExe);
+                }
+                if (!string.IsNullOrEmpty(binDir) && Directory.Exists(binDir) && buildId != Builds.VodkaId)
+                {
+                    HealInstalledModsPaths();
+                    DeployModsToSingleBuild(buildId, buildDir, binDir, LocalMods.List());
+
+                    // 4. Deploy Essential Mods in background if auto-essentials enabled & game closed
+                    if (!Builds.IsVodkaBuild(buildId) && Json.Bool(Config.Get("essentials.auto", true), true) && Builds.GamePid == 0 && !AnyRunnerProcessOpen())
+                    {
+                        string bidCopy = buildId;
+                        ThreadPool.QueueUserWorkItem(delegate
+                        {
+                            try { Essentials.Apply(bidCopy, false, ""); }
+                            catch (Exception ex) { Log.Write("livesync.essentials", bidCopy + " -> " + ex.Message); }
+                        });
+                    }
+                }
+
+                ProvisionedBuilds.Add(buildId);
+                SaveProvisionedSet();
+                SetupWatchers();
+
+                res["ok"] = true;
+                res["buildId"] = buildId;
+                res["message"] = "Port vinculado com saves, configurações e mods ativos.";
+                Log.Write("livesync.provision", buildId + " provisioned (" + reason + ")");
+            }
+            catch (Exception ex)
+            {
+                res["error"] = ex.Message;
+                Log.Write("livesync.provision", buildId + " failed: " + ex.Message);
+            }
+            return res;
+        }
+
+        private static string ProvisionedFile
+        {
+            get { return Path.Combine(Paths.Ensure(Paths.State), "provisioned-builds.json"); }
+        }
+
+        private static void LoadProvisionedSet()
+        {
+            try
+            {
+                if (!File.Exists(ProvisionedFile)) return;
+                foreach (object item in Json.Arr(Json.Parse(File.ReadAllText(ProvisionedFile))))
+                {
+                    string s = Json.Str(item, "");
+                    if (s.Length > 0) ProvisionedBuilds.Add(s);
+                }
+            }
+            catch { }
+        }
+
+        private static void SaveProvisionedSet()
+        {
+            try
+            {
+                List<string> items = new List<string>(ProvisionedBuilds);
+                File.WriteAllText(ProvisionedFile, Json.Serialize(items));
+            }
+            catch { }
+        }
+
+        // ------------------------------------------------------------------ Live Status & Community API
+
+        public static Dictionary<string, object> Status()
+        {
+            Dictionary<string, object> d = new Dictionary<string, object>();
+            List<Dictionary<string, object>> installed = Builds.Installed();
+            int readyPorts = 0;
+            foreach (Dictionary<string, object> b in installed)
+            {
+                if (Json.Bool(Json.Opt(b, "exeExists"), false)) readyPorts++;
+            }
+
+            List<Dictionary<string, object>> mods = LocalMods.List();
+            int enabledMods = 0;
+            foreach (Dictionary<string, object> m in mods)
+            {
+                if (Json.Bool(Json.Opt(m, "enabled"), false)) enabledMods++;
+            }
+
+            d["ok"] = true;
+            d["revision"] = Interlocked.Read(ref _revision);
+            d["lastSync"] = _lastSyncUtc.ToLocalTime().ToString("HH:mm:ss", CultureInfo.InvariantCulture);
+            d["summary"] = _lastSummary;
+            d["globalSettingsSync"] = GlobalSettingsSync;
+            d["autoSaveBackup"] = Saves.AutoBackupOnPlay;
+            d["linkedPorts"] = readyPorts;
+            d["enabledMods"] = enabledMods;
+            d["pendingModSync"] = _pendingModSync;
+            d["isPlaying"] = Builds.GamePid != 0;
+            d["playingBuild"] = Builds.GamePid != 0 ? Json.Str(Json.Opt(Builds.GameConsole(), "build"), "") : "";
+            d["playingMinutes"] = (_playStartedUtc != DateTime.MinValue && Builds.GamePid != 0)
+                ? Math.Max(1, (int)(DateTime.UtcNow - _playStartedUtc).TotalMinutes) : 0;
+            d["activeSave"] = Saves.LatestSaveSummary();
+
+            lock (Events)
+            {
+                d["events"] = new List<Dictionary<string, object>>(Events);
+            }
+            return d;
+        }
+
+        public static Dictionary<string, object> CommunityStatus(bool force)
+        {
+            if (force || (DateTime.UtcNow - _communityFetchedUtc).TotalMinutes >= 10)
+            {
+                ThreadPool.QueueUserWorkItem(delegate { RefreshCommunityLive(force); });
+            }
+
+            Dictionary<string, object> res = Status();
+            lock (CommunityLock)
+            {
+                res["repoUrl"] = PublicRepoUrl;
+                res["stars"] = _githubStars >= 0 ? _githubStars : 0;
+                res["starsKnown"] = _githubStars >= 0;
+                res["activeTesters"] = _activeTesters;
+                res["totalReports"] = _totalReports;
+                res["topPorts"] = _topActivePorts;
+                res["updatedAt"] = _communityFetchedUtc == DateTime.MinValue ? "" : _communityFetchedUtc.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture);
+            }
+            return res;
+        }
+
+        private static string CommunityCacheFile
+        {
+            get { return Path.Combine(Paths.Ensure(Paths.State), "community-stats.json"); }
+        }
+
+        private static void LoadCachedCommunity()
+        {
+            try
+            {
+                if (!File.Exists(CommunityCacheFile)) return;
+                Dictionary<string, object> data = Json.Obj(Json.Parse(File.ReadAllText(CommunityCacheFile)));
+                lock (CommunityLock)
+                {
+                    _githubStars = Json.Int(Json.Opt(data, "stars"), -1);
+                    _activeTesters = Json.Int(Json.Opt(data, "activeTesters"), 0);
+                    _totalReports = Json.Int(Json.Opt(data, "totalReports"), 0);
+                    _topActivePorts = Json.List(Json.Opt(data, "topPorts"));
+                }
+            }
+            catch { }
+        }
+
+        private static void RefreshCommunityLive(bool force)
+        {
+            try
+            {
+                if (!force && (DateTime.UtcNow - _communityFetchedUtc).TotalMinutes < 5) return;
+
+                int stars = FetchGitHubStarsHtml(PublicRepoSlug);
+                int testers = 0;
+                int reports = 0;
+                List<Dictionary<string, object>> top = new List<Dictionary<string, object>>();
+
+                string pwRaw = Net.Get("https://raw.githubusercontent.com/4lwayz/portwatch-vi/main/data/community.json", 15000);
+                if (!string.IsNullOrEmpty(pwRaw))
+                {
+                    object parsed = Json.Parse(pwRaw);
+                    Dictionary<string, object> totals = Json.PathGet(parsed, "totals");
+                    testers = Json.Int(Json.Opt(totals, "testers"), 0);
+                    reports = Json.Int(Json.Opt(totals, "reports"), 0);
+
+                    object rawBuilds = Json.PathGetRaw(parsed, "builds");
+                    List<Dictionary<string, object>> builds = Json.List(rawBuilds);
+                    if (builds.Count == 0 && rawBuilds is Dictionary<string, object>)
+                    {
+                        foreach (KeyValuePair<string, object> kv in (Dictionary<string, object>)rawBuilds)
+                        {
+                            Dictionary<string, object> entry = Json.Obj(kv.Value);
+                            if (entry.Count > 0)
+                            {
+                                if (!entry.ContainsKey("name")) entry["name"] = kv.Key;
+                                builds.Add(entry);
+                            }
+                        }
+                    }
+                    builds.Sort(delegate(Dictionary<string, object> a, Dictionary<string, object> b)
+                    {
+                        int ra = Json.Int(Json.Opt(a, "reports"), Json.Int(Json.Opt(a, "n"), 0));
+                        int rb = Json.Int(Json.Opt(b, "reports"), Json.Int(Json.Opt(b, "n"), 0));
+                        if (rb != ra) return rb.CompareTo(ra);
+                        return Json.Dbl(Json.Opt(b, "score"), 0).CompareTo(Json.Dbl(Json.Opt(a, "score"), 0));
+                    });
+                    for (int i = 0; i < Math.Min(5, builds.Count); i++)
+                    {
+                        Dictionary<string, object> row = builds[i];
+                        Dictionary<string, object> item = new Dictionary<string, object>();
+                        item["name"] = Json.Str(Json.Opt(row, "name"), Json.Str(Json.Opt(row, "id"), "Port"));
+                        item["score"] = Json.Dbl(Json.Opt(row, "score"), 0);
+                        item["reports"] = Json.Int(Json.Opt(row, "reports"), Json.Int(Json.Opt(row, "n"), 0));
+                        top.Add(item);
+                    }
+                }
+
+                lock (CommunityLock)
+                {
+                    if (stars >= 0) _githubStars = stars;
+                    if (testers > 0) _activeTesters = testers;
+                    if (reports > 0) _totalReports = reports;
+                    if (top.Count > 0) _topActivePorts = top;
+                    _communityFetchedUtc = DateTime.UtcNow;
+
+                    Dictionary<string, object> cache = new Dictionary<string, object>();
+                    cache["stars"] = _githubStars;
+                    cache["activeTesters"] = _activeTesters;
+                    cache["totalReports"] = _totalReports;
+                    cache["topPorts"] = _topActivePorts;
+                    File.WriteAllText(CommunityCacheFile, Json.Serialize(cache));
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Write("community.refresh", ex.Message);
+            }
+        }
+
+        private static int FetchGitHubStarsHtml(string repoSlug)
+        {
+            try
+            {
+                string html = Net.Get("https://github.com/" + repoSlug, 12000);
+                if (!string.IsNullOrEmpty(html))
+                {
+                    Match m = Regex.Match(html, "\"stargazerCount\"\\s*:\\s*(\\d+)");
+                    if (m.Success)
+                    {
+                        int count;
+                        if (int.TryParse(m.Groups[1].Value, out count)) return count;
+                    }
+                    Match m2 = Regex.Match(html, "id=\"repo-stars-counter-star\"[^>]*>\\s*([0-9,.kK]+)\\s*<");
+                    if (m2.Success)
+                    {
+                        string raw = m2.Groups[1].Value.Trim().Replace(",", "").Replace(".", "");
+                        int count2;
+                        if (int.TryParse(raw, out count2)) return count2;
+                    }
+                }
+            }
+            catch { }
+            return -1;
+        }
+    }
+}
