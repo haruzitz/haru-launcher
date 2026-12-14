@@ -1348,15 +1348,10 @@ namespace HaruLauncher
 
             if (!string.Equals(Path.GetFullPath(buildDir).TrimEnd('\\'), Path.GetFullPath(binDir).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
             {
-                string rootGtmDir = Path.Combine(buildDir, "mods", "GTM");
-                string binGtmDir = Path.Combine(modsDest, "GTM");
-                if (hasGtmHost && Directory.Exists(binGtmDir))
+                string staleRootGtmDir = Path.Combine(buildDir, "mods", "GTM");
+                if (Directory.Exists(staleRootGtmDir))
                 {
-                    try { CopyTreeShared(binGtmDir, rootGtmDir); } catch { }
-                }
-                else if (!hasGtmHost && Directory.Exists(rootGtmDir))
-                {
-                    try { Directory.Delete(rootGtmDir, true); } catch { }
+                    try { Directory.Delete(staleRootGtmDir, true); } catch { }
                 }
             }
         }

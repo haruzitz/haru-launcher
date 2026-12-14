@@ -2561,33 +2561,33 @@ function renderOptimizerPage() {
     {
       id: 'smart',
       title: tr('Smart (Recommended)', 'Inteligente (Recomendado)'),
-      desc: tr('Cleans RAM + Standby pre-launch and every 4 min or +850 MB game growth. Caps 8 GB VRAM cleanly without popping.',
-               'Limpa RAM + Standby antes de abrir e a cada 4 min ou +850 MB do jogo. Protege GPUs de 8 GB contra spillover sem travar.')
+      desc: tr('Balances RAM and VRAM limits automatically under memory pressure.',
+               'Equilibra uso de RAM e VRAM automaticamente quando há pressão de memória.')
     },
     {
       id: 'aggressive',
-      title: tr('Aggressive (Long Sessions / 8 GB GPU)', 'Agressivo (Sessões Longas / GPU 6–8 GB)'),
-      desc: tr('Tighter VRAM streaming budget, Arena Keep 0 MB and sweeps every 2.5 min or +550 MB pipeline growth.',
-               'Orçamento de VRAM mais enxuto, Arena Keep em 0 MB e varreduras a cada 2,5 min ou +550 MB de pipelines.')
+      title: tr('Aggressive (6–8 GB GPU)', 'Agressivo (GPU 6–8 GB)'),
+      desc: tr('Tighter VRAM streaming budget and earlier memory relief.',
+               'Limite de VRAM mais enxuto e alívio antecipado de memória.')
     },
     {
       id: 'conservative',
       title: tr('Conservative', 'Conservador'),
-      desc: tr('Keeps background apps lightly touched and disables dynamic card/stream budget overrides.',
-               'Intervém apenas sob pressão alta (>84%) e desativa limites extras de VRAM/streaming.')
+      desc: tr('Minimal background adjustments, only acting under high RAM load.',
+               'Intervém apenas quando o uso de memória estiver bem elevado.')
     }
   ];
 
   box.innerHTML = `
     <div class="view-head">
       <div>
-        <h2>${esc(tr('Smart Session Optimizer', 'Otimizador de Sessão Longa'))}</h2>
-        <p class="muted">${esc(tr('Prevents progressive FPS drops from pipelines, streamed arenas and background RAM bloat — without ever closing Discord or apps.',
-          'Evita queda progressiva de FPS por acúmulo de pipelines, arenas de streaming e RAM em 2º plano — sem fechar Discord ou outros programas.'))}</p>
+        <h2>${esc(tr('Performance Optimizer', 'Otimizador de Desempenho'))}</h2>
+        <p class="muted">${esc(tr('Keeps FPS stable during long sessions by managing RAM and VRAM budgets.',
+          'Mantém o FPS estável em sessões longas gerenciando RAM e orçamento de VRAM.'))}</p>
       </div>
       <div class="view-tools">
-        <button type="button" class="primary-btn small" id="optBtnTrimNow">${esc(tr('⚡ Clean RAM & Standby Now', '⚡ Limpar RAM & Standby Agora'))}</button>
-        <button type="button" class="outline-btn small" id="optBtnCleanTemp">${esc(tr('🧹 Clean Temp Caches', '🧹 Limpar Caches Temp.'))}</button>
+        <button type="button" class="primary-btn small" id="optBtnTrimNow">${esc(tr('⚡ Clean RAM Now', '⚡ Limpar RAM Agora'))}</button>
+        <button type="button" class="outline-btn small" id="optBtnCleanTemp">${esc(tr('Limpar Caches Temp.', 'Limpar Caches Temp.'))}</button>
         <button type="button" class="ghost-btn small" id="optBtnHighPower">${esc(power.highPerformance ? tr('✓ High Performance Power', '✓ Energia: Alto Desempenho') : tr('🚀 Enable High Performance Power', '🚀 Ativar Alto Desempenho'))}</button>
       </div>
     </div>
@@ -2599,14 +2599,14 @@ function renderOptimizerPage() {
         <p class="muted">${esc(tr('Used:', 'Em uso:'))} ${esc(fmtGb(ram.usedMb || 0))} / ${esc(fmtGb(ram.totalMb || 0))} (${esc(ram.loadPercent || 0)}%)</p>
       </div>
       <div class="panel opt-kpi">
-        <span class="eyebrow">VRAM GUARD &amp; PIPELINES</span>
-        <strong>${esc(vg.enabled && vg.cardBudgetMb ? (fmtGb(vg.cardBudgetMb) + ' cap') : (vg.vramMb ? fmtGb(vg.vramMb) + ' GPU' : 'Auto'))}</strong>
-        <p class="muted">${esc(vg.streamBudgetMb ? ('Stream: ' + vg.streamBudgetMb + ' MB · Driver Cache Trim ON · Arena Decommit') : tr('Driver Cache Trim ON · Background workers offloaded', 'Driver Cache Trim ON · Arena Decommit · E-Cores'))}</p>
+        <span class="eyebrow">${esc(tr('VRAM BUDGET', 'ORÇAMENTO DE VRAM'))}</span>
+        <strong>${esc(vg.enabled && vg.cardBudgetMb ? (fmtGb(vg.cardBudgetMb) + ' max') : (vg.vramMb ? fmtGb(vg.vramMb) + ' GPU' : 'Auto'))}</strong>
+        <p class="muted">${esc(vg.streamBudgetMb ? ('Streaming: ' + vg.streamBudgetMb + ' MB') : tr('Automatic GPU profile', 'Perfil automático da GPU'))}</p>
       </div>
       <div class="panel opt-kpi">
-        <span class="eyebrow">${esc(tr('LIVE SESSION ENGINE', 'MONITOR DE SESSÃO'))}</span>
-        <strong>${esc(sess.active ? (sess.sweeps + ' ' + tr('sweeps', 'varreduras') + ' (+' + fmtMbVal(sess.reclaimedMb || 0) + ')') : (d.automatic ? tr('Armed · 10s Watchdog', 'Armado · Monitor 10s') : tr('Manual only', 'Apenas manual')))}</strong>
-        <p class="muted">${esc(sess.active ? (`1ms Timer: ${sess.timer1ms ? 'ON' : 'OFF'} · EcoQoS Launcher: ${sess.ecoMode ? 'ON' : 'OFF'}`) : tr('Auto-boosts game AboveNormal + 1ms timer + Launcher EcoQoS', 'No jogo: Prioridade Acima do Normal + Timer 1ms + EcoQoS no launcher'))}</p>
+        <span class="eyebrow">${esc(tr('SESSION STATUS', 'STATUS DA SESSÃO'))}</span>
+        <strong>${esc(sess.active ? (sess.sweeps + ' ' + tr('optimizations', 'otimizações') + ' (+' + fmtMbVal(sess.reclaimedMb || 0) + ')') : (d.automatic ? tr('Auto Enabled', 'Automático Ativo') : tr('Manual', 'Manual')))}</strong>
+        <p class="muted">${esc(sess.active ? tr('Game boost active', 'Prioridade de jogo ativa') : tr('Ready for next session', 'Pronto para a próxima sessão'))}</p>
       </div>
       <div class="panel opt-kpi">
         <span class="eyebrow">${esc(tr('WINDOWS TUNING', 'SISTEMA & ENERGIA'))}</span>
@@ -2668,7 +2668,6 @@ function renderOptimizerPage() {
       <section class="panel">
         <div class="panel-head-inline">
           <h3 class="panel-title">${esc(tr('Processes in Memory', 'Processos em Memória'))}</h3>
-          <span class="badge ok">${esc(tr('Zero apps force-closed', 'Nenhum app é fechado'))}</span>
         </div>
         <div class="spec-list">
           ${procs.map(p => {

@@ -166,34 +166,31 @@ function showCache(result, id, wasRunning) {
      el('ramMeter').value=d.loadPercent;
      el('ramMeter').title=d.loadPercent+'%';
      if(discordBadge){
-       discordBadge.textContent=t('Discord & Game protected','Discord & Voz protegidos');
+       discordBadge.style.display='none';
      }
      if(d.gameMb){
        const sweepTxt=sess.sweeps?(t(' · Sweeps: ',' · Limpezas: ')+sess.sweeps+' (+'+fmtMb(sess.reclaimedMb||0)+')'):'';
-       const vramTxt=vg.cardBudgetMb?(t(' · VRAM Guard ',' · VRAM Guard ')+gb(vg.cardBudgetMb)):'';
-       el('ramGame').textContent=t('Game ','Jogo ')+gb(d.gameMb)+t(' · Peak ',' · Pico ')+gb(d.peakMb)+sweepTxt+vramTxt;
+       el('ramGame').textContent=t('Game ','Jogo ')+gb(d.gameMb)+t(' · Peak ',' · Pico ')+gb(d.peakMb)+sweepTxt;
      }else{
-       const vgReady=vg.enabled&&vg.cardBudgetMb?t('VRAM Guard '+gb(vg.cardBudgetMb)+' ready','VRAM Guard '+gb(vg.cardBudgetMb)+' pronto · '):'';
-       el('ramGame').textContent=vgReady+t('Reclaims Standby & background RAM without closing Discord','Libera RAM + Standby em 2º plano sem fechar Discord ou jogos');
+       el('ramGame').textContent=t('Frees background memory automatically while you play','Otimização automática de memória ativa em segundo plano');
      }
      auto.setAttribute('aria-pressed',String(d.automatic));
-     auto.textContent=d.automatic?t('🛡️ Auto Anti-Lag: On','🛡️ Auto Anti-Lag: Ligado'):t('🛡️ Auto Anti-Lag: Off','🛡️ Auto Anti-Lag: Desligado');
-     auto.title=t('Auto-optimizes pre-launch + every 4 min or on pipeline/RAM growth during long sessions.','Otimiza antes de abrir e monitora crescimento de pipelines/RAM em sessões longas.');
+     auto.textContent=d.automatic?t('Auto: On','Auto: Ligado'):t('Auto: Off','Auto: Desligado');
+     auto.title=t('Automatically manages memory during long game sessions.','Gerencia a memória automaticamente durante sessões longas.');
      const r=trimRes||d.last;
      const left=r?Math.ceil(3-(Date.now()-Date.parse(r.at))/1000):0;
      if(trimRes&&typeof toast==='function'){
        const freed=trimRes.reclaimedMb||0;
        toast(t(
-         `✓ Reclaimed ${fmtMb(freed)} across ${trimRes.trimmed} processes · Discord & voice intact`,
-         `✓ ${fmtMb(freed)} liberados em ${trimRes.trimmed} processos · Discord e voz intactos!`
+         `✓ Reclaimed ${fmtMb(freed)} of memory`,
+         `✓ ${fmtMb(freed)} de memória liberados!`
        ),'ok');
      }
      if(r){
        const freed=r.reclaimedMb!==undefined?r.reclaimedMb:Math.max(0,(r.availableAfterMb||0)-(r.availableBeforeMb||0));
-       const sb=r.standbyPurged?t(' + Standby',' + Standby'):'';
-       out.textContent=new Date(r.at).toLocaleTimeString()+' · '+fmtMb(freed)+sb+t(' reclaimed · ',' liberados · ')+(r.trimmed||0)+t(' procs (Discord safe)',' processos (Discord salvo)');
+       out.textContent=new Date(r.at).toLocaleTimeString()+' · '+fmtMb(freed)+t(' freed',' liberados');
      }else{
-       out.textContent=d.pressure?t('High RAM usage — Auto Anti-Lag armed','RAM alta — Auto Anti-Lag preparado'):t('10s watchdog active · Pipeline cache preserved','Monitor a cada 10s ativo · Cache de pipelines preservado');
+       out.textContent=d.pressure?t('High RAM usage detected','Uso de RAM elevado'):t('Monitoring active','Monitoramento ativo');
      }
      trim.disabled=left>0;auto.disabled=false;
      trim.textContent=t('⚡ Clean RAM','⚡ Limpar RAM')+(left>0?' · '+left+'s':'');

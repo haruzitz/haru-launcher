@@ -269,7 +269,7 @@ class ProfileTests
         Touch(fakeBudgetExe);
         File.WriteAllText(fakeBudgetExe, "usage: --card-budget <MB> --stream-budget <MB>");
         string budgetArgs = Optimizer.BuildLaunchBudgetArgs(fakeBudgetExe, "--console series-s", new Map { { "gpu", new Map { { "vramMb", 8192 } } } });
-        Check(budgetArgs.Contains("--card-budget 7232") && budgetArgs.Contains("--stream-budget 2550"), "VRAM Guard emits --card-budget 7232 and --stream-budget 2550 for 8 GB GPU");
+        Check(budgetArgs.Contains("--card-budget 7168") && budgetArgs.Contains("--stream-budget 2200"), "VRAM Guard emits --card-budget 7168 and --stream-budget 2200 for 8 GB GPU");
         string noDupArgs = Optimizer.BuildLaunchBudgetArgs(fakeBudgetExe, "--card-budget 6500 --stream-budget 1500", new Map { { "gpu", new Map { { "vramMb", 8192 } } } });
         Check(noDupArgs == "", "VRAM Guard does not duplicate user budget args");
 
@@ -316,12 +316,27 @@ class ProfileTests
         Touch(Path.Combine(gtmModDir, "payload", "payload", "GTM", "plugins", "GTM_PC.asi"));
         Touch(Path.Combine(Paths.Builds, "clancy", "bin", "mods", "GTM_PC.asi"));
         Touch(Path.Combine(Paths.Builds, "clancy", "bin", "shvi", "ScriptHookVI.dll"));
+        Touch(Path.Combine(Paths.Builds, "clancy", "mods", "GTM", "plugins", "GTM_PC.asi"));
         LiveSync.SyncModsToAllBuilds("test-gtm");
         string clBin = Path.Combine(Paths.Builds, "clancy", "bin");
         Check(File.Exists(Path.Combine(clBin, "mods", "GTM_Host.dll")) &&
               File.Exists(Path.Combine(clBin, "mods", "GTM", "plugins", "GTM_PC.asi")) &&
               !File.Exists(Path.Combine(clBin, "mods", "GTM_PC.asi")) &&
-              !Directory.Exists(Path.Combine(clBin, "shvi")), "Structured GTM deployed & legacy conflicts cleaned");
+              !Directory.Exists(Path.Combine(clBin, "shvi")) &&
+              !Directory.Exists(Path.Combine(Paths.Builds, "clancy", "mods", "GTM")), "Structured GTM deployed & legacy/duplicate folders cleaned");
+
+        // Regression test 3: EnsureViseRuntime strips unwanted vise-menu.asi and vise-vfs.asi hooks
+        Touch(Path.Combine(clBin, "clancy.exe"));
+        Touch(Path.Combine(clBin, "vise_core.dll"));
+        Touch(Path.Combine(clBin, "xinput1_4.dll"));
+        Touch(Path.Combine(clBin, "plugins", "vise-luau.asi"));
+        Touch(Path.Combine(clBin, "plugins", "vise-menu.asi"));
+        Touch(Path.Combine(clBin, "plugins", "vise-vfs.asi"));
+        Touch(Path.Combine(clBin, "scripts", "lib", "prompt_helpers.luau"));
+        Essentials.EnsureViseRuntime(clBin);
+        Check(!File.Exists(Path.Combine(clBin, "plugins", "vise-menu.asi")) &&
+              !File.Exists(Path.Combine(clBin, "plugins", "vise-vfs.asi")) &&
+              File.Exists(Path.Combine(clBin, "plugins", "vise-luau.asi")), "EnsureViseRuntime removes unwanted vise-menu/vise-vfs while keeping vise-luau");
 
         Console.WriteLine("Native toggle, future LARP profile, duplicate protection, universal port install, VODKA warmup, LiveSync, 3% save, Smart Optimizer, GTM layout & section INI passed");
     }

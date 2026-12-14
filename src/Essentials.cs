@@ -8,7 +8,7 @@ using System.Text.RegularExpressions;
 using Map = System.Collections.Generic.Dictionary<string,object>;
 
 namespace HaruLauncher {
-internal static class Essentials {
+public static class Essentials {
     internal class Package {
         public string Id, Repo, Version, Name, Url, Digest;
         public bool Ghub{get{return Repo.StartsWith("rdtg/native-settings",StringComparison.OrdinalIgnoreCase);}}
@@ -174,26 +174,31 @@ internal static class Essentials {
             }catch{}
         }
     }
-    internal static void EnsureViseRuntime(string bin){
+    public static void EnsureViseRuntime(string bin){
         if(string.IsNullOrEmpty(bin)||!Directory.Exists(bin))return;
+        bool isLarpFamily=Builds.UsesLarpCliProtocol("",Optimizer.FindExecutableInDirectory(bin));
+        string pluginsDir=Path.Combine(bin,"plugins");
+        try{
+            string[] stale={
+                Path.Combine(pluginsDir,"vise-menu.asi"),
+                Path.Combine(pluginsDir,"vise-vfs.asi"),
+                Path.Combine(pluginsDir,".disabled","vise-mnk.asi"),
+                isLarpFamily?Path.Combine(pluginsDir,"vise-mnk.asi"):""
+            };
+            foreach(string p in stale){
+                if(!string.IsNullOrEmpty(p)&&File.Exists(p))File.Delete(p);
+            }
+        }catch{}
         string core=Path.Combine(bin,"vise_core.dll");
         string xinput=Path.Combine(bin,"xinput1_4.dll");
-        string luau=Path.Combine(bin,"plugins","vise-luau.asi");
+        string luau=Path.Combine(pluginsDir,"vise-luau.asi");
         string promptHelpers=Path.Combine(bin,"scripts","lib","prompt_helpers.luau");
-        string mnkActive=Path.Combine(bin,"plugins","vise-mnk.asi");
         if(File.Exists(core)&&File.Exists(xinput)&&File.Exists(luau)&&File.Exists(promptHelpers)){
-            if(File.Exists(mnkActive)&&Builds.UsesLarpCliProtocol("",Optimizer.FindExecutableInDirectory(bin))){
-                string disDir=Paths.Ensure(Path.Combine(bin,"plugins",".disabled"));
-                string disPath=Path.Combine(disDir,"vise-mnk.asi");
-                if(File.Exists(disPath))File.Delete(disPath);
-                File.Move(mnkActive,disPath);
-            }
             return;
         }
         RetireLegacyScriptHook(bin);
         string zipPath=viseRunner.Download();
         const string prefix="VISE-Runner-Bundle-0.4.0-windows-x64/";
-        bool isLarpFamily=Builds.UsesLarpCliProtocol("",Optimizer.FindExecutableInDirectory(bin));
         using(var zip=ZipFile.OpenRead(zipPath)){
             foreach(var entry in zip.Entries){
                 if(string.IsNullOrEmpty(entry.Name))continue;
@@ -208,8 +213,6 @@ internal static class Essentials {
                     sub.StartsWith("profiles/",StringComparison.OrdinalIgnoreCase)||
                     sub.StartsWith("scripts/lib/",StringComparison.OrdinalIgnoreCase)||
                     sub=="plugins/vise-luau.asi"||
-                    sub=="plugins/vise-vfs.asi"||
-                    sub=="plugins/vise-menu.asi"||
                     (sub=="plugins/vise-mnk.asi"&&!isLarpFamily);
                 if(!copy)continue;
                 string dest=Path.Combine(bin,sub.Replace('/','\\'));
@@ -222,12 +225,6 @@ internal static class Essentials {
                     }
                 }
             }
-        }
-        if(isLarpFamily&&File.Exists(mnkActive)){
-            string disDir=Paths.Ensure(Path.Combine(bin,"plugins",".disabled"));
-            string disPath=Path.Combine(disDir,"vise-mnk.asi");
-            if(File.Exists(disPath))File.Delete(disPath);
-            File.Move(mnkActive,disPath);
         }
     }
     static string Sha256Bytes(byte[] bytes){

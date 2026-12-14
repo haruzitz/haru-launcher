@@ -180,7 +180,6 @@
         <div class="ram-meter-col">
           <div class="ram-head-row">
             <strong id="ramTotal">RAM</strong>
-            <span class="badge ok" id="ramDiscordBadge">Discord &amp; Voz protegidos</span>
           </div>
           <meter id="ramMeter" min="0" max="100" value="0" aria-label="RAM"></meter>
         </div>
@@ -190,9 +189,9 @@
         </div>
         <div class="ram-actions">
           <button type="button" id="ramTrim" class="primary-btn small">⚡ Limpar RAM</button>
-          <button type="button" id="ramAuto" class="outline-btn small" aria-pressed="true">🛡️ Auto Anti-Lag: Ligado</button>
-          <button type="button" id="ramTempClean" class="ghost-btn small" title="Limpa telemetria e caches temporários sem apagar pipelines compilados">🧹 Cache Temp.</button>
-          <button type="button" id="ramOpenOptimizer" class="ghost-btn small">Otimizador ▸</button>
+          <button type="button" id="ramAuto" class="outline-btn small" aria-pressed="true">Auto: Ligado</button>
+          <button type="button" id="ramTempClean" class="ghost-btn small" title="Limpa caches temporários do jogo">Limpar cache</button>
+          <button type="button" id="ramOpenOptimizer" class="ghost-btn small">Otimizar ▸</button>
         </div>
       </section>
 
@@ -398,7 +397,7 @@
         <div class="gfx-presets-head">
           <div>
             <h2>PRESET</h2>
-            <p class="muted small-text">Muda várias opções gráficas de uma vez. No jogo: aperte F10 para ajustar gráficos ao vivo e F9 para ver FPS/VRAM (F5 = Mod Menu GTM · MOUSE4 = Falar com NPC).</p>
+            <p class="muted small-text">Aplica várias opções gráficas de uma vez. No jogo: F10 ajusta gráficos ao vivo e F9 mostra o FPS.</p>
           </div>
           <button type="button" class="ghost-btn small danger" id="btnResetGfxDefaults">Voltar ao padrão</button>
         </div>
@@ -415,7 +414,7 @@
             <img src="assets/photo-9.jpg" alt="" loading="lazy" />
             <div class="gfx-preset-overlay">
               <strong>EQUILÍBRIO</strong>
-              <span>Series S · 60 FPS (FG 2x) · Qualidade · Texturas nítidas (8 GB)</span>
+              <span>Series S · 40 FPS (FG 2x) · FSR/DLSS Equilíbrio</span>
             </div>
           </button>
           <button type="button" class="gfx-preset-card" data-preset="desempenho">

@@ -73,6 +73,9 @@ namespace HaruLauncher
 
         [DllImport("winmm.dll", EntryPoint = "timeEndPeriod")]
         public static extern uint timeEndPeriod(uint uPeriod);
+
+        [DllImport("kernel32.dll", EntryPoint = "CreateHardLinkW", SetLastError = true, CharSet = CharSet.Unicode)]
+        public static extern bool CreateHardLink(string lpFileName, string lpExistingFileName, IntPtr lpSecurityAttributes);
     }
 }
 
@@ -121,12 +124,12 @@ namespace HaruLauncher
         {
             if ((pid > 0 && pid == Builds.GamePid) || Array.IndexOf(GameRunnerNames, lowerName) >= 0)
             {
-                note = "Jogo ativo (nunca tocado)";
+                note = "Jogo ativo";
                 return "game";
             }
             if (lowerName == "discord")
             {
-                note = "Voz & Discord abertos (trim seguro)";
+                note = "Voz e comunicação";
                 return "protected";
             }
             if (Array.IndexOf(CoreProtectedNames, lowerName) >= 0)
@@ -136,10 +139,10 @@ namespace HaruLauncher
             }
             if (lowerName == "msedgewebview2" || lowerName == "haru launcher")
             {
-                note = "Six Apples (EcoQoS no jogo)";
+                note = "Six Apples";
                 return "optimizable";
             }
-            note = "2º plano (reduz RAM sem fechar)";
+            note = "Segundo plano";
             return "optimizable";
         }
 
@@ -649,37 +652,23 @@ namespace HaruLauncher
                     if (lastSweepGameMb <= 0 && gameFootprintMb > 0) lastSweepGameMb = gameFootprintMb;
 
                     string m = Mode;
-                    long growthTriggerMb = m == "aggressive" ? 550L : m == "conservative" ? 1400L : 850L;
-                    int loadTriggerPct = m == "aggressive" ? 68 : m == "conservative" ? 84 : 75;
-                    double periodicMin = m == "aggressive" ? 2.5 : m == "conservative" ? 8.0 : 4.0;
+                    int loadTriggerPct = m == "aggressive" ? 76 : m == "conservative" ? 88 : 82;
 
-                    if ((DateTime.UtcNow - lastTrim).TotalSeconds >= 75)
+                    if ((DateTime.UtcNow - lastTrim).TotalSeconds >= 90)
                     {
-                        string triggerReason = null;
-                        if (lastSweepGameMb > 0 && (gameFootprintMb - lastSweepGameMb) >= growthTriggerMb)
-                        {
-                            triggerReason = "crescimento de pipelines/streaming";
-                        }
-                        else if (low || load >= loadTriggerPct)
+                        if (low || load >= loadTriggerPct || free < 4608)
                         {
                             pressureSamples++;
-                            if (pressureSamples >= 2) triggerReason = "pressão de RAM";
+                            if (pressureSamples >= 2)
+                            {
+                                TrimRamCore(false, "pressão de RAM", false);
+                                lastSweepGameMb = gameFootprintMb;
+                                lastPeriodicSweepUtc = DateTime.UtcNow;
+                                pressureSamples = 0;
+                            }
                         }
                         else
                         {
-                            pressureSamples = 0;
-                            if (lastPeriodicSweepUtc != DateTime.MinValue &&
-                                (DateTime.UtcNow - lastPeriodicSweepUtc).TotalMinutes >= periodicMin)
-                            {
-                                triggerReason = "manutenção preventiva de sessão";
-                            }
-                        }
-
-                        if (!string.IsNullOrEmpty(triggerReason))
-                        {
-                            TrimRamCore(false, triggerReason, false);
-                            lastSweepGameMb = gameFootprintMb;
-                            lastPeriodicSweepUtc = DateTime.UtcNow;
                             pressureSamples = 0;
                         }
                     }
@@ -813,26 +802,26 @@ namespace HaruLauncher
 
                 bool fileCacheFlushed = false;
                 bool standbyPurged = false;
-                try
+                if (manual || loadBefore >= 84)
                 {
-                    fileCacheFlushed = Native.SetSystemFileCacheSize(new IntPtr(-1), new IntPtr(-1), 0);
-                }
-                catch { }
-                try
-                {
-                    int flushMod = MemoryFlushModifiedList;
-                    Native.NtSetSystemInformation(SystemMemoryListInformation, ref flushMod, 4);
-                    int purgeLow = MemoryPurgeLowPriorityStandbyList;
-                    int stLow = Native.NtSetSystemInformation(SystemMemoryListInformation, ref purgeLow, 4);
-                    if (stLow == 0) standbyPurged = true;
-                    if (manual || loadBefore >= 78)
+                    try
                     {
+                        fileCacheFlushed = Native.SetSystemFileCacheSize(new IntPtr(-1), new IntPtr(-1), 0);
+                    }
+                    catch { }
+                    try
+                    {
+                        int flushMod = MemoryFlushModifiedList;
+                        Native.NtSetSystemInformation(SystemMemoryListInformation, ref flushMod, 4);
+                        int purgeLow = MemoryPurgeLowPriorityStandbyList;
+                        int stLow = Native.NtSetSystemInformation(SystemMemoryListInformation, ref purgeLow, 4);
+                        if (stLow == 0) standbyPurged = true;
                         int purgeStandby = MemoryPurgeStandbyList;
                         int stFull = Native.NtSetSystemInformation(SystemMemoryListInformation, ref purgeStandby, 4);
                         if (stFull == 0) standbyPurged = true;
                     }
+                    catch { }
                 }
-                catch { }
 
                 lastTrim = DateTime.UtcNow;
                 pressureSamples = 0;
@@ -849,8 +838,8 @@ namespace HaruLauncher
 
                 string msg = string.Format(
                     CultureInfo.InvariantCulture,
-                    "{0} MB recuperados em {1} processos (Discord e jogo intactos).",
-                    effectiveReclaimed, trimmed);
+                    "{0} MB de RAM liberados.",
+                    effectiveReclaimed);
 
                 lastResult = new Dictionary<string, object>
                 {
@@ -892,8 +881,8 @@ namespace HaruLauncher
                 }
                 else if (vramMb <= 8700)
                 {
-                    cardBudgetMb = vramMb - (mode == "aggressive" ? 1152 : 960);
-                    streamBudgetMb = mode == "aggressive" ? 2150 : 2550;
+                    cardBudgetMb = vramMb - (mode == "aggressive" ? 1152 : 1024);
+                    streamBudgetMb = mode == "aggressive" ? 1900 : 2200;
                 }
                 else if (vramMb <= 12800)
                 {

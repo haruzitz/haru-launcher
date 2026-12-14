@@ -954,6 +954,46 @@ namespace HaruLauncher
             }
         }
 
+        private static string EnsureGtmHostExeAlias(string exe)
+        {
+            if (string.IsNullOrEmpty(exe) || !File.Exists(exe)) return exe;
+            if (!string.Equals(Path.GetFileName(exe), "clancy.exe", StringComparison.OrdinalIgnoreCase)) return exe;
+            string binDir = Path.GetDirectoryName(exe);
+            string aliasExe = Path.Combine(binDir, "larp.exe");
+            bool hasGtmHost = File.Exists(Path.Combine(binDir, "mods", "GTM_Host.dll"));
+            if (!hasGtmHost)
+            {
+                try { if (File.Exists(aliasExe)) File.Delete(aliasExe); } catch { }
+                return exe;
+            }
+            try
+            {
+                FileInfo srcInfo = new FileInfo(exe);
+                bool needCreate = !File.Exists(aliasExe);
+                if (!needCreate)
+                {
+                    FileInfo dstInfo = new FileInfo(aliasExe);
+                    if (dstInfo.Length != srcInfo.Length)
+                    {
+                        File.Delete(aliasExe);
+                        needCreate = true;
+                    }
+                }
+                if (needCreate)
+                {
+                    if (!Native.CreateHardLink(aliasExe, exe, IntPtr.Zero))
+                    {
+                        File.Copy(exe, aliasExe, true);
+                    }
+                }
+                return aliasExe;
+            }
+            catch
+            {
+                return exe;
+            }
+        }
+
         private static Dictionary<string, object> LaunchLocked(string buildId, bool online, string extraArgs, string metricsFile)
         {
             Dictionary<string, object> result = new Dictionary<string, object>();
@@ -1034,7 +1074,8 @@ namespace HaruLauncher
                 if (!externalVodka) Graphics.SyncForLaunch(buildId);
                 if (!externalVodka) LiveSync.SyncModsToAllBuilds("pre-launch");
                 Optimizer.PrepareForLaunch(buildId);
-                ProcessStartInfo psi = new ProcessStartInfo(exe);
+                string launchExe = EnsureGtmHostExeAlias(exe);
+                ProcessStartInfo psi = new ProcessStartInfo(launchExe);
                 psi.WorkingDirectory = workingDirectory;
                 psi.UseShellExecute = false;
                 if (!string.IsNullOrEmpty(arguments)) psi.Arguments = arguments;
@@ -1068,19 +1109,15 @@ namespace HaruLauncher
                     psi.EnvironmentVariables["CLANCY_FSR_PATH"] = Path.Combine(Paths.Builds, "clancy", "bin", "fsr");
                     if (metricsFile.Length > 0) psi.EnvironmentVariables["CLANCY_METRICS"] = metricsFile;
                 }
-                if (string.Equals(Path.GetFileName(exe), "clancy.exe", StringComparison.OrdinalIgnoreCase) &&
-                    File.Exists(Path.Combine(Path.GetDirectoryName(exe), "mods", "GTM_Host.dll")))
-                {
-                    psi.EnvironmentVariables["CLANCY_HOST_NAME"] = "larp.exe";
-                }
                 if ((string.Equals(buildId, "clancy", StringComparison.OrdinalIgnoreCase) || (larpCli && !externalVodka && !catalogVodka)) && Optimizer.IsAutoEnabled)
                 {
                     int vramMb = Json.Int(Json.PathGetRaw(hwReport, "gpu.vramMb"), 0);
+                    int ramMb = Json.Int(Json.PathGetRaw(hwReport, "ram.totalMb"), 16384);
                     psi.EnvironmentVariables["CLANCY_SPARE_TRIM"] = "1";
                     psi.EnvironmentVariables["CLANCY_ALLOCATOR"] = "mimalloc";
                     psi.EnvironmentVariables["CLANCY_MIMALLOC_PURGE_DELAY"] = "100";
                     psi.EnvironmentVariables["CLANCY_DSTORAGE_CACHE_GB"] = "12";
-                    if (vramMb > 0 && vramMb < 9500)
+                    if (vramMb > 0 && vramMb < 9500 && ramMb > 0 && ramMb < 20000)
                     {
                         psi.EnvironmentVariables["CLANCY_KEEP_DRAWN_PIPELINES"] = "0";
                         psi.EnvironmentVariables["CLANCY_KEEP_GRAPHICS_PIPELINES"] = "0";
