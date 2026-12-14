@@ -216,6 +216,7 @@ public static class Essentials {
         string bundleJson=Path.Combine(bin,"vise-bundle.json");
         bool is052=File.Exists(bundleJson)&&File.ReadAllText(bundleJson).IndexOf("\"0.5.2\"",StringComparison.Ordinal)>=0;
         if(File.Exists(core)&&File.Exists(xinput)&&File.Exists(viceHook)&&File.Exists(luau)&&File.Exists(promptHelpers)&&is052){
+            EnsureViseOverlaySafety(bin);
             return;
         }
         RetireLegacyScriptHook(bin);
@@ -249,6 +250,37 @@ public static class Essentials {
                 }
             }
         }
+        EnsureViseOverlaySafety(bin);
+    }
+    static void EnsureViseOverlaySafety(string bin){
+        try{
+            if(string.IsNullOrEmpty(bin)||!Directory.Exists(bin))return;
+            string iniPath=Path.Combine(bin,"vise.ini");
+            bool disableOverlay=File.Exists(Path.Combine(bin,"mods","GTM_Host.dll"))||
+                File.Exists(Path.Combine(VisePluginDir(bin),"ViceMon.asi"))||
+                !File.Exists(Path.Combine(VisePluginDir(bin),"vise-menu.asi"));
+            if(!disableOverlay)return;
+            var lines=File.Exists(iniPath)
+                ?new List<string>(File.ReadAllLines(iniPath,Encoding.UTF8))
+                :new List<string>{"[vise]","tick_hz = 60","log_level = info","enable_luau_watch = true"};
+            int secIdx=-1,nextSec=lines.Count,ovIdx=-1;
+            for(int i=0;i<lines.Count;i++){
+                string t=lines[i].Trim();
+                if(t.StartsWith("[",StringComparison.Ordinal)){
+                    if(string.Equals(t,"[vise]",StringComparison.OrdinalIgnoreCase)){secIdx=i;continue;}
+                    if(secIdx>=0&&nextSec==lines.Count){nextSec=i;break;}
+                }
+                if(secIdx>=0&&nextSec==lines.Count&&Regex.IsMatch(t,@"^enable_overlay\s*="))ovIdx=i;
+            }
+            if(secIdx<0){lines.Insert(0,"[vise]");secIdx=0;nextSec=lines.Count;}
+            if(ovIdx>=0){
+                if(Regex.IsMatch(lines[ovIdx].Trim(),@"^enable_overlay\s*=\s*false$",RegexOptions.IgnoreCase))return;
+                lines[ovIdx]="enable_overlay = false";
+            }else{
+                lines.Insert(nextSec,"enable_overlay = false");
+            }
+            File.WriteAllLines(iniPath,lines.ToArray(),new UTF8Encoding(false));
+        }catch{}
     }
     static string Sha256Bytes(byte[] bytes){
         using(var sha=System.Security.Cryptography.SHA256.Create())
@@ -517,7 +549,13 @@ public static class Essentials {
                     if(bin=="")continue;
                     if(p.Id=="hook" && (skipLegacyHook || vise))continue;
                     if(!modOn){
-                        if(p.Id=="native"){
+                        if(p.Id=="vicemon"&&File.Exists(Path.Combine(bin,"mods","GTM_Host.dll"))){
+                        string fp=Path.Combine(VisePluginDir(bin),"ViceMon.asi");
+                        if(File.Exists(fp))File.Delete(fp);
+                        if(m.Remove("vicemon"))manifestDirty=true;
+                        continue;
+                    }
+                    if(p.Id=="native"){
                             string asi=Path.Combine(NativeDir(bin),"NativeSettings.asi");
                             string off=asi+".disabled";
                             if(File.Exists(asi)){if(File.Exists(off))File.Delete(off);File.Move(asi,off);}
@@ -544,6 +582,12 @@ public static class Essentials {
                             }
                             if(m.Remove("icons"))manifestDirty=true;
                         }
+                        continue;
+                    }
+                    if(p.Id=="vicemon"&&File.Exists(Path.Combine(bin,"mods","GTM_Host.dll"))){
+                        string fp=Path.Combine(VisePluginDir(bin),"ViceMon.asi");
+                        if(File.Exists(fp))File.Delete(fp);
+                        if(m.Remove("vicemon"))manifestDirty=true;
                         continue;
                     }
                     if(p.Id=="native"){
@@ -574,6 +618,7 @@ public static class Essentials {
                     if(p.Id=="crash"||p.Id=="vicemon"){DeployVicePlugin(bin,m,target,backup,undo);continue;}
                     Deploy(bin,m,target,style,backup,undo);
                 }
+                if(bin!="")EnsureViseOverlaySafety(bin);
                 if(undo.Count>0||manifestDirty){
                     Paths.Ensure(backup);
                     Put(Marker(bin),Encoding.UTF8.GetBytes(Json.Serialize(m)),backup,undo);

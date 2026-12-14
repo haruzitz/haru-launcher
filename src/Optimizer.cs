@@ -247,6 +247,15 @@ namespace HaruLauncher
                     { "detail", "Use 'Sincronizar tudo' ou inicie o jogo para limpar o ScriptHook antigo." }
                 });
             }
+            if (!string.IsNullOrEmpty(binDir) && Essentials.IsModEnabled("vicemon") && File.Exists(Path.Combine(binDir, "mods", "GTM_Host.dll")))
+            {
+                issues.Add(new Dictionary<string, object> {
+                    { "severity", "warn" },
+                    { "code", "dx12-overlay" },
+                    { "title", "Sobreposição DX12 em conflito" },
+                    { "detail", "Sobreposição DX12 em conflito: ViceMon desativado automaticamente enquanto GTM está ativo para evitar crash DXGI." }
+                });
+            }
             if (trainerMenus.Count > 1)
             {
                 issues.Add(new Dictionary<string, object> {
@@ -278,7 +287,7 @@ namespace HaruLauncher
                 FileInfo newest = null;
                 foreach (string ext in new[] { "*.json", "*.log" })
                 {
-                    foreach (string f in Directory.GetFiles(crashDir, ext, SearchOption.TopDirectoryOnly))
+                    foreach (string f in Directory.GetFiles(crashDir, ext, SearchOption.AllDirectories))
                     {
                         FileInfo fi = new FileInfo(f);
                         if (newest == null || fi.LastWriteTimeUtc > newest.LastWriteTimeUtc) newest = fi;
@@ -306,8 +315,36 @@ namespace HaruLauncher
                     try
                     {
                         var doc = Json.Obj(Json.Parse(text));
-                        summary = Json.Str(Json.Opt(doc, "diagnosis"), Json.Str(Json.Opt(doc, "summary"), Json.Str(Json.Opt(doc, "exception"), "")));
+                        var rep = Json.Obj(Json.Opt(doc, "Report"));
+                        var exc = Json.Obj(Json.Opt(doc, "Exception"));
+                        var dred = Json.Obj(Json.Opt(doc, "Dred"));
+                        var rawStack = Json.Obj(Json.Opt(doc, "RawStack"));
+
+                        summary = Json.Str(Json.Opt(doc, "diagnosis"), Json.Str(Json.Opt(doc, "summary"), ""));
+                        if (summary.Length == 0)
+                        {
+                            string kind = Json.Str(Json.Opt(rep, "kind"), Json.Str(Json.Opt(exc, "name"), ""));
+                            string reason = Json.Str(Json.Opt(dred, "reason"), "");
+                            if (kind.Length > 0) summary = kind + (reason.Length > 0 ? " (" + reason + ")" : "");
+                        }
                         module = Json.Str(Json.Opt(doc, "faultingModule"), Json.Str(Json.Opt(doc, "module"), ""));
+                        if (module.Length == 0)
+                        {
+                            foreach (object frObj in Json.Arr(Json.Opt(rawStack, "frame")))
+                            {
+                                string fr = Json.Str(frObj, "");
+                                Match fm = Regex.Match(fr, @"^([\w.-]+\.(?:asi|dll))\+0x", RegexOptions.IgnoreCase);
+                                if (!fm.Success) continue;
+                                string cand = fm.Groups[1].Value;
+                                string low = cand.ToLowerInvariant();
+                                if (low == "dxgi.dll" || low == "d3d12.dll" || low == "d3d12core.dll" ||
+                                    low == "kernel32.dll" || low == "ntdll.dll" || low == "user32.dll" ||
+                                    low.StartsWith("clancy-image-")) continue;
+                                module = cand;
+                                break;
+                            }
+                            if (module.Length == 0) module = Json.Str(Json.Opt(exc, "module"), "");
+                        }
                     }
                     catch { }
                 }
@@ -316,9 +353,11 @@ namespace HaruLauncher
                     foreach (string line in text.Split('\n'))
                     {
                         string t = line.Trim();
-                        if (t.IndexOf("Exception", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        if (t.StartsWith("kind=", StringComparison.OrdinalIgnoreCase) ||
+                            t.StartsWith("name=", StringComparison.OrdinalIgnoreCase) ||
+                            t.StartsWith("reason=", StringComparison.OrdinalIgnoreCase) ||
+                            t.IndexOf("Exception", StringComparison.OrdinalIgnoreCase) >= 0 ||
                             t.IndexOf("Probable", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                            t.IndexOf("Reason", StringComparison.OrdinalIgnoreCase) >= 0 ||
                             t.IndexOf("DRED", StringComparison.OrdinalIgnoreCase) >= 0)
                         {
                             summary = t.Length > 140 ? t.Substring(0, 140) : t;
@@ -328,8 +367,16 @@ namespace HaruLauncher
                 }
                 if (module.Length == 0)
                 {
-                    Match m = Regex.Match(text, @"([\w.-]+\.(?:asi|dll))\+0x[0-9a-fA-F]+");
-                    if (m.Success) module = m.Groups[1].Value;
+                    foreach (Match m in Regex.Matches(text, @"([\w.-]+\.(?:asi|dll))\+0x[0-9a-fA-F]+"))
+                    {
+                        string cand = m.Groups[1].Value;
+                        string low = cand.ToLowerInvariant();
+                        if (low == "dxgi.dll" || low == "d3d12.dll" || low == "d3d12core.dll" ||
+                            low == "kernel32.dll" || low == "ntdll.dll" || low == "user32.dll" ||
+                            low.StartsWith("clancy-image-")) continue;
+                        module = cand;
+                        break;
+                    }
                 }
                 if (summary.Length == 0) summary = "Relatório de crash registrado pelo ViceCrash.";
 
