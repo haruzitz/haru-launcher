@@ -180,7 +180,20 @@ class ProfileTests
         Check(catPsi.EnvironmentVariables["LARP_PIPELINE_BANNER"] == "startup" &&
               catPsi.EnvironmentVariables["LARP_HIDE_PIPELINE_BANNER"] == null &&
               catPsi.EnvironmentVariables["LARP_UPSCALER"] == "fsr" &&
-              catPsi.EnvironmentVariables["LARP_FRAME_GENERATOR"] == "fsr", "catalog vodka AMD FSR & startup banner");
+              catPsi.EnvironmentVariables["LARP_UPSCALER_SCALE"] == "quality" &&
+              catPsi.EnvironmentVariables["LARP_SHARPENING"] == "0.7" &&
+              catPsi.EnvironmentVariables["LARP_KEPT_MIPS_MB"] == "768" &&
+              catPsi.EnvironmentVariables["LARP_DRIVER_CACHE_TRIM"] == null &&
+              catPsi.EnvironmentVariables["LARP_FRAME_GENERATOR"] == "fsr", "catalog vodka AMD FSR Quality, 768MB mips & startup banner");
+
+        string vodkaIniPath = Path.Combine(Paths.Builds, "vodka-0-6-3", "data", "7952987A", "settings.ini");
+        Touch(vodkaIniPath);
+        File.WriteAllText(vodkaIniPath, "upscaler_mode = balanced\r\nframe_generation = off\r\n");
+        var iniOverridePsi = new ProcessStartInfo(Path.Combine(Paths.Builds, "vodka-0-6-3", "bin", "vodka.exe")) { UseShellExecute = false };
+        cfgVodka.Invoke(null, new object[] { iniOverridePsi, new Map { { "gpu", new Map { { "name", "AMD Radeon RX 7600" }, { "vramMb", 8192 } } } }, Path.Combine(Paths.Builds, "vodka-0-6-3") });
+        Check(iniOverridePsi.EnvironmentVariables["LARP_UPSCALER_SCALE"] == "balanced" &&
+              iniOverridePsi.EnvironmentVariables["LARP_FRAME_GENERATION"] == "off", "catalog vodka respects settings.ini overrides");
+        File.Delete(vodkaIniPath);
 
         string vBinDir = Path.Combine(Paths.Builds, "vodka-0-6-3", "bin");
         Touch(Path.Combine(vBinDir, "streamline", "sl.interposer.dll"));
@@ -259,11 +272,16 @@ class ProfileTests
 
         // Regression tests for Smart Session Optimizer (VRAM Guard, Anti-Lag Env Vars, TrimRam & Safe Temp Cache Clean)
         Check(Optimizer.IsAutoEnabled && Optimizer.Mode == "smart", "Optimizer auto anti-lag enabled with smart default");
-        Check(catPsi.EnvironmentVariables["LARP_KEPT_MIPS_MB"] == "256" &&
-              catPsi.EnvironmentVariables["LARP_DRIVER_CACHE_TRIM"] == "1" &&
+        Check(catPsi.EnvironmentVariables["LARP_KEPT_MIPS_MB"] == "768" &&
+              catPsi.EnvironmentVariables["LARP_DRIVER_CACHE_TRIM"] == null &&
               catPsi.EnvironmentVariables["LARP_ARENA_KEEP"] == "0" &&
               catPsi.EnvironmentVariables["LARP_BG_ECORES"] == "1" &&
               catPsi.EnvironmentVariables["LARP_DSTORAGE_CACHE_GB"] == "12", "catalog vodka 8GB RX 7600 anti-lag & VRAM env vars");
+        var cat32Psi = new ProcessStartInfo(Path.Combine(vBinDir, "vodka.exe")) { UseShellExecute = false };
+        cfgVodka.Invoke(null, new object[] { cat32Psi, new Map { { "gpu", new Map { { "name", "AMD Radeon RX 7600" }, { "vramMb", 8192 } } }, { "ram", new Map { { "totalMb", 32768 } } } }, Path.Combine(Paths.Builds, "vodka-0-6-3") });
+        Check(cat32Psi.EnvironmentVariables["LARP_ARENA_KEEP"] == "128" &&
+              cat32Psi.EnvironmentVariables["LARP_DRIVER_CACHE_TRIM"] == null &&
+              rtxCatPsi.EnvironmentVariables["LARP_DRIVER_CACHE_TRIM"] == "1", "32GB RAM keeps 128MB arena & DXCache trim stays NVIDIA-only");
 
         string fakeBudgetExe = Path.Combine(Paths.Cache, "fake-budget-runner.exe");
         Touch(fakeBudgetExe);

@@ -1639,7 +1639,7 @@ namespace HaruLauncher
                     DeployModsToSingleBuild(buildId, buildDir, binDir, LocalMods.List());
 
                     // 4. Deploy Essential Mods in background if auto-essentials enabled & game closed
-                    if (!Builds.IsVodkaBuild(buildId) && Json.Bool(Config.Get("essentials.auto", true), true) && Builds.GamePid == 0 && !AnyRunnerProcessOpen())
+                    if (buildId != Builds.VodkaId && Json.Bool(Config.Get("essentials.auto", true), true) && Builds.GamePid == 0 && !AnyRunnerProcessOpen())
                     {
                         string bidCopy = buildId;
                         ThreadPool.QueueUserWorkItem(delegate

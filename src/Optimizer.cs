@@ -1179,8 +1179,9 @@ namespace HaruLauncher
             bool enabled = IsAutoEnabled && mode != "conservative";
             int cardBudgetMb = 0;
             int streamBudgetMb = 0;
-            int keptMipsMb = vramMb >= 16000 ? 2560 : vramMb >= 11500 ? 1536 : vramMb >= 9500 ? 512 : vramMb >= 7000 ? 256 : 128;
-            int arenaKeepMb = (enabled && (mode == "aggressive" || vramMb < 10000)) ? 0 : 128;
+            int keptMipsMb = vramMb >= 16000 ? 2560 : vramMb >= 11500 ? 1536 : vramMb >= 9500 ? 1024 : vramMb >= 7500 ? 768 : 256;
+            int ramMb = Json.Int(Json.PathGetRaw(hardware, "ram.totalMb"), 16384);
+            int arenaKeepMb = (enabled && (mode == "aggressive" || ramMb < 20000 || (vramMb > 0 && vramMb < 7500))) ? 0 : 128;
 
             if (enabled && vramMb > 0)
             {

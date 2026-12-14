@@ -553,32 +553,37 @@ namespace HaruLauncher
             string exeDir = Path.GetDirectoryName(exePath);
             try
             {
-                // Fast-seed already downloaded D3D12 Agility & FSR DLLs from Clancy if present on disk
-                string clancyBin = Path.Combine(Paths.Builds, "clancy", "bin");
+                string runtimeScript = Path.Combine(exeDir, "scripts", "get-runtimes.ps1");
+                if (!File.Exists(runtimeScript)) runtimeScript = Path.Combine(buildDir, "scripts", "get-runtimes.ps1");
+                bool hasRuntimeScript = File.Exists(runtimeScript);
+
                 string d3dDest = Path.Combine(exeDir, "D3D12", "D3D12Core.dll");
-                string clancyD3d = Path.Combine(clancyBin, "D3D12", "D3D12Core.dll");
-                if (!File.Exists(d3dDest) && File.Exists(clancyD3d))
-                {
-                    Paths.Ensure(Path.Combine(exeDir, "D3D12"));
-                    File.Copy(clancyD3d, d3dDest, true);
-                }
                 string fsrDest = Path.Combine(exeDir, "fsr", "amd_fidelityfx_loader_dx12.dll");
-                string clancyFsrDir = Path.Combine(clancyBin, "fsr");
-                if (!File.Exists(fsrDest) && Directory.Exists(clancyFsrDir))
+                if (!hasRuntimeScript)
                 {
-                    Paths.Ensure(Path.Combine(exeDir, "fsr"));
-                    foreach (string dll in Directory.GetFiles(clancyFsrDir, "*.dll"))
+                    // Fast-seed already downloaded D3D12 Agility & FSR DLLs from Clancy if present on disk
+                    string clancyBin = Path.Combine(Paths.Builds, "clancy", "bin");
+                    string clancyD3d = Path.Combine(clancyBin, "D3D12", "D3D12Core.dll");
+                    if (!File.Exists(d3dDest) && File.Exists(clancyD3d))
                     {
-                        File.Copy(dll, Path.Combine(exeDir, "fsr", Path.GetFileName(dll)), true);
+                        Paths.Ensure(Path.Combine(exeDir, "D3D12"));
+                        File.Copy(clancyD3d, d3dDest, true);
+                    }
+                    string clancyFsrDir = Path.Combine(clancyBin, "fsr");
+                    if (!File.Exists(fsrDest) && Directory.Exists(clancyFsrDir))
+                    {
+                        Paths.Ensure(Path.Combine(exeDir, "fsr"));
+                        foreach (string dll in Directory.GetFiles(clancyFsrDir, "*.dll"))
+                        {
+                            File.Copy(dll, Path.Combine(exeDir, "fsr", Path.GetFileName(dll)), true);
+                        }
                     }
                 }
 
                 // If port ships scripts/get-runtimes.ps1 (e.g. VODKA), fetch SDL3/XeSS/D3D12/FSR/DLSS automatically
-                string runtimeScript = Path.Combine(exeDir, "scripts", "get-runtimes.ps1");
-                if (!File.Exists(runtimeScript)) runtimeScript = Path.Combine(buildDir, "scripts", "get-runtimes.ps1");
                 string vendor = Json.Str(Json.PathGetRaw(Hardware.Report(), "gpu.vendor"), "amd").ToLowerInvariant();
                 bool needNvidiaDlss = vendor == "nvidia" && !File.Exists(Path.Combine(exeDir, "dlss", "nvngx_dlss.dll"));
-                if (File.Exists(runtimeScript) && (!File.Exists(Path.Combine(exeDir, "SDL3.dll")) || !File.Exists(d3dDest) || !File.Exists(fsrDest) || !Directory.Exists(Path.Combine(exeDir, "xess")) || needNvidiaDlss))
+                if (hasRuntimeScript && (!File.Exists(Path.Combine(exeDir, "SDL3.dll")) || !File.Exists(d3dDest) || !File.Exists(fsrDest) || !Directory.Exists(Path.Combine(exeDir, "xess")) || needNvidiaDlss))
                 {
                     string comps = vendor == "nvidia"
                         ? "D3D12,DLSS,Streamline,MFG,FSR,XeSS,SDL3"
@@ -1243,9 +1248,31 @@ namespace HaruLauncher
                 Path.GetFullPath(Workspace.BuildFolder(VodkaId)).TrimEnd('\\'),
                 StringComparison.OrdinalIgnoreCase);
 
+            Dictionary<string, string> ini = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                string iniPath = Path.Combine(profile, "data", "7952987A", "settings.ini");
+                if (File.Exists(iniPath))
+                {
+                    foreach (string rawLine in File.ReadAllLines(iniPath))
+                    {
+                        string line = (rawLine ?? "").Trim();
+                        if (line.Length == 0 || line.StartsWith(";") || line.StartsWith("#") || line.StartsWith("[")) continue;
+                        int eq = line.IndexOf('=');
+                        if (eq < 1) continue;
+                        string k = line.Substring(0, eq).Trim();
+                        string v = line.Substring(eq + 1).Split(';', '#')[0].Trim();
+                        if (k.Length > 0 && v.Length > 0) ini[k] = v;
+                    }
+                }
+            }
+            catch { }
+
             string name = Json.Str(Json.PathGetRaw(hardware, "gpu.name"), "");
             int mb = Json.Int(Json.PathGetRaw(hardware, "gpu.vramMb"), 0);
-            bool rtx = Hardware.VendorOf(name) == "nvidia" && name.IndexOf("RTX", StringComparison.OrdinalIgnoreCase) >= 0;
+            string vendor = Hardware.VendorOf(name);
+            bool isNvidia = vendor == "nvidia";
+            bool rtx = isNvidia && name.IndexOf("RTX", StringComparison.OrdinalIgnoreCase) >= 0;
             foreach (string key in new[] { "DLSS_INT8", "DLSS_INT8_DIR", "DLSS_INT8_FG", "DLSS_PATH", "MFG_UNLOCKER", "STREAMLINE_DIR" })
                 env.Remove("LARP_" + key);
             if (rtx)
@@ -1267,28 +1294,49 @@ namespace HaruLauncher
                 }
             }
 
-            env["LARP_UPSCALER"] = rtx ? "dlss" : "fsr";
+            string upscalerVal = ini.ContainsKey("upscaler") ? ini["upscaler"].ToLowerInvariant() : "";
+            if (!((upscalerVal == "off" || upscalerVal == "dlss" || upscalerVal == "fsr" || upscalerVal == "xess") && (rtx || upscalerVal != "dlss")))
+                upscalerVal = rtx ? "dlss" : "fsr";
+            env["LARP_UPSCALER"] = upscalerVal;
+
+            string scaleVal = ini.ContainsKey("upscaler_mode") ? ini["upscaler_mode"].ToLowerInvariant() : "";
+            if (scaleVal != "native" && scaleVal != "ultra quality" && scaleVal != "quality" &&
+                scaleVal != "balanced" && scaleVal != "performance" && scaleVal != "ultra performance")
+                scaleVal = "quality";
+            env["LARP_UPSCALER_SCALE"] = scaleVal;
+
+            string sharpVal = ini.ContainsKey("upscaler_sharpening") ? ini["upscaler_sharpening"].ToLowerInvariant() : "";
+            if (string.IsNullOrEmpty(sharpVal) || sharpVal == "default") sharpVal = "0.7";
+            env["LARP_SHARPENING"] = sharpVal;
+
             env["LARP_FSR_PATH"] = Path.Combine(bin, "fsr");
             env["LARP_XESS_PATH"] = Path.Combine(bin, "xess");
-            if (isExternalCustom || rtx)
+
+            string fgGen = (isExternalCustom || rtx) ? "xess" : "fsr";
+            string fgMode = "2x";
+            if (!isExternalCustom)
             {
+                string iniFgGen = ini.ContainsKey("frame_generator") ? ini["frame_generator"].ToLowerInvariant() : "";
+                if ((iniFgGen == "dlss" || iniFgGen == "fsr" || iniFgGen == "xess") && (rtx || iniFgGen != "dlss"))
+                    fgGen = iniFgGen;
+                string iniFgMode = ini.ContainsKey("frame_generation") ? ini["frame_generation"].ToLowerInvariant() : "";
+                if (iniFgMode == "off" || iniFgMode == "2x" || iniFgMode == "3x" || iniFgMode == "4x")
+                    fgMode = iniFgMode;
+            }
+            if (fgGen == "xess" && fgMode != "off")
                 env["LARP_XESS_FG"] = "2";
-                env["LARP_FRAME_GENERATOR"] = "xess";
-                env["LARP_FRAME_GENERATION"] = "2x";
-            }
             else
-            {
                 env.Remove("LARP_XESS_FG");
-                env["LARP_FRAME_GENERATOR"] = "fsr";
-                env["LARP_FRAME_GENERATION"] = "2x";
-            }
+            env["LARP_FRAME_GENERATOR"] = fgGen;
+            env["LARP_FRAME_GENERATION"] = fgMode;
+
             if (isExternalCustom)
             {
                 env["LARP_KEPT_MIPS_MB"] = mb >= 12000 ? "2560" : mb >= 8000 ? "1024" : "256";
             }
             else
             {
-                env["LARP_KEPT_MIPS_MB"] = mb >= 16000 ? "2560" : mb >= 11500 ? "1536" : mb >= 9500 ? "512" : mb >= 7000 ? "256" : "128";
+                env["LARP_KEPT_MIPS_MB"] = mb >= 16000 ? "2560" : mb >= 11500 ? "1536" : mb >= 9500 ? "1024" : mb >= 7500 ? "768" : "256";
             }
             env["LARP_VRS"] = "1";
             env["LARP_PRELOAD_NO_DEPTH"] = "auto";
@@ -1297,8 +1345,9 @@ namespace HaruLauncher
                 int ramMb = Json.Int(Json.PathGetRaw(hardware, "ram.totalMb"), 16384);
                 if (Optimizer.IsAutoEnabled)
                 {
-                    env["LARP_DRIVER_CACHE_TRIM"] = "1";
-                    env["LARP_ARENA_KEEP"] = (Optimizer.Mode == "aggressive" || (mb > 0 && mb < 10000) || ramMb < 24000) ? "0" : "128";
+                    if (isNvidia) env["LARP_DRIVER_CACHE_TRIM"] = "1";
+                    else env.Remove("LARP_DRIVER_CACHE_TRIM");
+                    env["LARP_ARENA_KEEP"] = (Optimizer.Mode == "aggressive" || ramMb < 20000 || (mb > 0 && mb < 7500)) ? "0" : "128";
                     env["LARP_BG_ECORES"] = "1";
                     env["LARP_DSTORAGE_CACHE_GB"] = "12";
                 }
@@ -1309,6 +1358,11 @@ namespace HaruLauncher
                     env.Remove("LARP_BG_ECORES");
                     env.Remove("LARP_DSTORAGE_CACHE_GB");
                 }
+                string weatherVal = ini.ContainsKey("weather_fix") ? ini["weather_fix"].ToLowerInvariant() : "";
+                if (weatherVal == "on" || weatherVal == "1" || weatherVal == "true")
+                    env["LARP_WEATHER_FIX"] = "1";
+                else
+                    env.Remove("LARP_WEATHER_FIX");
                 try
                 {
                     string sharedRes = Json.Str(Json.Opt(Graphics.ReadShared(), "resolution"), "");
@@ -1329,6 +1383,17 @@ namespace HaruLauncher
                 env["LARP_PIPELINE_BANNER"] = "startup";
             }
             env["LARP_PROMPTS"] = "xbox";
+            string gameDir = GameFolder();
+            if (!string.IsNullOrEmpty(gameDir) &&
+                File.Exists(Path.Combine(gameDir, "truekeys.ini")) &&
+                File.Exists(Path.Combine(gameDir, "amd_fidelityfx_loader_xbox_original.dll")))
+            {
+                env["LARP_MOUSE_RAW_THREAD"] = "0";
+            }
+            else
+            {
+                env.Remove("LARP_MOUSE_RAW_THREAD");
+            }
             string bindings = Path.Combine(bin, "bindings.ini");
             if (File.Exists(bindings))
             {

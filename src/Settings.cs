@@ -96,7 +96,7 @@ namespace HaruLauncher
     public static class Graphics
     {
         internal static readonly string[] SharedKeys =
-            { "resolution", "frame_rate", "upscaler", "upscaler_mode", "frame_generation" };
+            { "resolution", "frame_rate", "upscaler", "upscaler_mode", "upscaler_sharpening", "frame_generation", "frame_generator" };
 
         // VODKA 0.6.0 F10 choices (larp-game/settings.rs), excluding launch-only and INI-only options.
         internal static void VodkaSchema(XmlDocument xml)
@@ -199,7 +199,7 @@ namespace HaruLauncher
             {
                 string id=Path.GetFileName(dir);
                 if(id.StartsWith("_") || id==Builds.VodkaId || (File.GetAttributes(dir)&FileAttributes.ReparsePoint)!=0)continue;
-                if(id!="clancy" && id!="kaique" && id!="larpcity" && !File.Exists(Path.Combine(dir,"bin","larp.exe")))continue;
+                if(id!="clancy" && id!="kaique" && id!="larpcity" && !Builds.IsVodkaBuild(id) && !File.Exists(Path.Combine(dir,"bin","larp.exe")))continue;
                 string file = NativeProfile(id);
                 if (!File.Exists(file) || File.GetLastWriteTimeUtc(file) <= modified) continue;
                 latest = file;
@@ -220,7 +220,7 @@ namespace HaruLauncher
 
         internal static void SyncForLaunch(string id)
         {
-            if (id != "clancy" && id != "kaique" && id != "larpcity" && !File.Exists(Path.Combine(Workspace.BuildFolder(id),"bin","larp.exe"))) return;
+            if (id != "clancy" && id != "kaique" && id != "larpcity" && !Builds.IsVodkaBuild(id) && !File.Exists(Path.Combine(Workspace.BuildFolder(id),"bin","larp.exe"))) return;
             Dictionary<string, object> values = ReadShared();
             if (values.Count == 0) return;
             string file = NativeProfile(id);
@@ -487,10 +487,10 @@ namespace HaruLauncher
             else if (vramMb >= 7500)
             {
                 recPresetId = "equilibrio";
-                recSummaryPt = "console=Series S · fps=40 (FG 2x) · texturas=balanceadas (8 GB) · upscaler=" + bestUpscaler.ToUpperInvariant() + " Equilíbrio + RCAS 0.7";
-                recSummaryEn = "console=Series S · fps=40 (FG 2x) · textures=balanced 8 GB safe · upscaler=" + bestUpscaler.ToUpperInvariant() + " Balanced + RCAS 0.7";
-                recReasonPt = "Perfil histórico RX 7600 / 8 GB: 40 FPS base com Frame Generation 2x, texturas balanceadas e sombras leves para estabilidade contínua.";
-                recReasonEn = "Proven 8 GB / RX 7600 tuning: 40 FPS base with 2x Frame Generation, balanced textures, and trimmed shadows for smooth frametimes.";
+                recSummaryPt = "console=Series X/S · fps=60 (FG 2x) · texturas=nítidas (1 nível abaixo · 8 GB) · upscaler=" + bestUpscaler.ToUpperInvariant() + " Qualidade + RCAS 0.7";
+                recSummaryEn = "console=Console fidelity · fps=60 (FG 2x) · textures=sharp 8 GB safe · upscaler=" + bestUpscaler.ToUpperInvariant() + " Quality + RCAS 0.7";
+                recReasonPt = "Fiel ao console na RX 7600 (8 GB): iluminação/materiais/água altos com BVH e sombras RT aliviadas para evitar vazamento de VRAM.";
+                recReasonEn = "Console-faithful tuning for 8 GB / RX 7600: high lighting, water & materials while trimming heavy RT/BVH passes to avoid VRAM spillover.";
             }
             else
             {
@@ -676,35 +676,56 @@ namespace HaruLauncher
                     changes["display_mode"] = "borderless";
                     changes["borderless"] = "on";
                     changes["vsync"] = "off";
-                    changes["frame_rate"] = "40";
-                    changes["desired_fps"] = "40";
+                    changes["frame_rate"] = "60";
+                    changes["desired_fps"] = "60";
                     changes["upscaler"] = up;
-                    changes["upscaler_mode"] = "balanced";
+                    changes["upscaler_mode"] = "quality";
                     changes["upscaler_sharpening"] = "0.7";
+                    changes["upscaler_sharpener"] = "rcas";
                     changes["frame_generation"] = "2x";
                     changes["frame_generator"] = up;
                     changes["texture_detail"] = "1 level down";
-                    changes["texture_quality"] = "medium";
+                    changes["texture_level_bias"] = "-0.5";
+                    changes["manual_mip_bias"] = "-0.5";
+                    changes["texture_quality"] = "high";
+                    changes["texture_streaming_quality"] = "medium";
                     changes["people_texture_limit"] = "high";
                     changes["people_props_texture_limit"] = "high";
                     changes["weapon_texture_limit"] = "high";
-                    changes["vehicle_texture_limit"] = "medium";
-                    changes["subsurface_scatter_quality"] = "medium";
-                    changes["decal_quality"] = "medium";
-                    changes["lighting_quality"] = "medium";
-                    changes["directional_shadow_quality"] = "medium";
-                    changes["texture_streaming_quality"] = "low";
-                    changes["rt_local_shadows"] = "low";
-                    changes["rt_lod_light_shadows"] = "off";
-                    changes["rt_dynamic_shadows"] = "off";
-                    changes["local_shadow_quality"] = "low";
+                    changes["vehicle_texture_limit"] = "high";
+                    changes["subsurface_scatter_quality"] = "high";
+                    changes["decal_quality"] = "high";
+                    changes["lighting_quality"] = "high";
+                    changes["global_illumination_quality"] = "medium";
+                    changes["directional_shadow_quality"] = "high";
+                    changes["local_shadow_quality"] = "medium";
+                    changes["shadow_soft_shadows"] = "medium";
+                    changes["shadow_grass_shadows"] = "low";
+                    changes["shadow_long_shadows"] = "off";
+                    changes["shadow_particle_shadows"] = "off";
+                    changes["particle_quality"] = "high";
+                    changes["pom_quality"] = "medium";
+                    changes["reflection_quality"] = "medium";
                     changes["mirror_quality"] = "low";
-                    changes["reflection_quality"] = "low";
-                    changes["volumetrics_quality"] = "low";
+                    changes["volumetrics_quality"] = "medium";
+                    changes["volumetrics_lighting_quality"] = "medium";
                     changes["volumetrics_raymarch_resolution_unclamped"] = "off";
+                    changes["water_quality"] = "high";
+                    changes["water_simulation_quality"] = "medium";
+                    changes["water_tessellation_quality"] = "medium";
                     changes["water_reflection_res_x"] = "512";
                     changes["water_reflection_res_y"] = "256";
                     changes["water_reflection_ssr"] = "on";
+                    changes["timecycle_quality"] = "high";
+                    changes["hair_simulation_quality"] = "medium";
+                    changes["hair_gpu_memory_budget"] = "medium";
+                    changes["async_compute_enabled"] = "on";
+                    changes["bvh_quality"] = "low";
+                    changes["rt_directional_shadows"] = "low";
+                    changes["rt_local_shadows"] = "low";
+                    changes["rt_lod_light_shadows"] = "off";
+                    changes["rt_dynamic_shadows"] = "off";
+                    changes["tree_tessellation_enabled"] = "off";
                     changes["motion_blur"] = "off";
                     changes["vignette"] = "off";
                     changes["film_grain"] = "off";
