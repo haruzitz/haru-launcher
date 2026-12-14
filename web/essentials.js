@@ -110,7 +110,7 @@
  function status(){
    badge.hidden=false;
    if(!build){badge.textContent=t('No build','Sem build');panel.dataset.state='missing';return}
-   if(info?.edition==='f10'){badge.textContent='VODKA · F10';panel.dataset.state=info.ready?'active':'missing';return}
+   if(info?.edition==='f10'){badge.textContent=(build?build.toUpperCase()+' · ':'')+'F10';panel.dataset.state=info.ready?'active':'missing';return}
    if(!info?.disabled&&!info?.installed){badge.textContent=t('Not installed','Não instalado');panel.dataset.state='missing';return}
    if(info.disabled||(!info.active&&!info.reason)){badge.textContent=info.disabled?t('Disabled','Desativado'):t('Installed','Instalado');panel.dataset.state='waiting';return}
    if(info.active){badge.textContent=t('Running in game','Ativo no jogo');panel.dataset.state='active';return}
@@ -120,7 +120,7 @@
    const notes=[];
    if(!build)notes.push(t('Install a build to edit its graphics settings.','Instale uma build para editar as configurações gráficas.'));
    else if(info?.edition==='f10'){
-     notes.push(info.ready?t('F10 and Six Apples use the same settings.ini. Close the game before editing.','F10 e Six Apples usam o mesmo settings.ini. Feche o jogo antes de editar.'):t('Launch VODKA once to create settings.ini.','Inicie o VODKA uma vez para criar o settings.ini.'));
+     notes.push(info.ready?t('F10 and Six Apples use the same settings.ini. Close the game before editing here.','F10 e Six Apples usam o mesmo settings.ini (ou aperte F10 ao vivo no jogo). Feche o jogo antes de editar por aqui.'):t('Launch the build once to create settings.ini.','Inicie o jogo uma vez para criar o settings.ini.'));
      if(info.auto)notes.push(t('The GPU profile overrides upscaling and frame generation. Set LARP_HARU_AUTO=0 to use the saved values.','O perfil da GPU tem prioridade sobre o upscaler e a geração de quadros. Use LARP_HARU_AUTO=0 para aplicar os valores salvos.'));
    }
    else if(info?.disabled)notes.push(t('Enable Native Settings in Mods.','Ative o Native Settings em Mods.'));

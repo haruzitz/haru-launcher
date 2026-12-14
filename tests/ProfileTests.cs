@@ -269,7 +269,7 @@ class ProfileTests
         Touch(fakeBudgetExe);
         File.WriteAllText(fakeBudgetExe, "usage: --card-budget <MB> --stream-budget <MB>");
         string budgetArgs = Optimizer.BuildLaunchBudgetArgs(fakeBudgetExe, "--console series-s", new Map { { "gpu", new Map { { "vramMb", 8192 } } } });
-        Check(budgetArgs.Contains("--card-budget 7168") && budgetArgs.Contains("--stream-budget 1850"), "VRAM Guard emits --card-budget and --stream-budget for 8 GB GPU");
+        Check(budgetArgs.Contains("--card-budget 7232") && budgetArgs.Contains("--stream-budget 2550"), "VRAM Guard emits --card-budget 7232 and --stream-budget 2550 for 8 GB GPU");
         string noDupArgs = Optimizer.BuildLaunchBudgetArgs(fakeBudgetExe, "--card-budget 6500 --stream-budget 1500", new Map { { "gpu", new Map { { "vramMb", 8192 } } } });
         Check(noDupArgs == "", "VRAM Guard does not duplicate user budget args");
 
@@ -291,6 +291,38 @@ class ProfileTests
               Json.Bool(Json.Opt(cleanRes, "preservedPipelines"), false) &&
               !File.Exists(tempFile) && File.Exists(protectedPipeline), "CleanTempCaches removes telemetry/temp while preserving compiled pipelines");
 
-        Console.WriteLine("Native toggle, future LARP profile, duplicate protection, universal port install, VODKA warmup, LiveSync, 3% save & Smart Optimizer passed");
+        // Regression test 1: Section-aware MergeIniPairsIntoFile on Clancy [picture]/[untested]/[layer]
+        string clancyIniTest = Path.Combine(Paths.Cache, "clancy-section-test.ini");
+        File.WriteAllText(clancyIniTest, "; CLANCY_RESOLUTION\n[picture]\nvsync = default\n[untested]\nlighting_quality = medium\n[layer]\nkeep_graphics_pipelines = default\nresolution = 1280x720\n");
+        var iniIncoming = new System.Collections.Generic.Dictionary<string, string>();
+        iniIncoming["resolution"] = "1920x1080";
+        iniIncoming["display_mode"] = "borderless";
+        iniIncoming["draw_scale"] = "95%";
+        iniIncoming["ambient_test"] = "high";
+        LiveSync.MergeIniPairsIntoFile(clancyIniTest, iniIncoming, true);
+        string mergedText = File.ReadAllText(clancyIniTest);
+        int idxPicRes = mergedText.IndexOf("resolution = 1920x1080");
+        int idxUntested = mergedText.IndexOf("[untested]");
+        int idxLayer = mergedText.IndexOf("[layer]");
+        int idxAmbient = mergedText.IndexOf("ambient_test = high");
+        Check(idxPicRes > 0 && idxPicRes < idxUntested, "Picture key inserted before [untested]");
+        Check(mergedText.Contains("borderless = on") && !mergedText.Contains("display_mode") && !mergedText.Contains("draw_scale"), "Clancy alias display_mode->borderless & vodka-only keys skipped");
+        Check(idxAmbient > idxUntested && idxAmbient < idxLayer, "Untested key inserted before [layer]");
+        Check(mergedText.IndexOf("resolution = 1280x720") < 0 && mergedText.LastIndexOf("resolution =") < idxLayer, "No stray graphics keys left under [layer]");
+
+        // Regression test 2: Structured GTM Host payload preserves GTM/plugins/GTM_PC.asi hierarchy
+        string gtmModDir = Path.Combine(Workspace.ModsCatalog, "grand-theft-menu-gtm");
+        Touch(Path.Combine(gtmModDir, "payload", "payload", "GTM_Host.dll"));
+        Touch(Path.Combine(gtmModDir, "payload", "payload", "GTM", "plugins", "GTM_PC.asi"));
+        Touch(Path.Combine(Paths.Builds, "clancy", "bin", "mods", "GTM_PC.asi"));
+        Touch(Path.Combine(Paths.Builds, "clancy", "bin", "shvi", "ScriptHookVI.dll"));
+        LiveSync.SyncModsToAllBuilds("test-gtm");
+        string clBin = Path.Combine(Paths.Builds, "clancy", "bin");
+        Check(File.Exists(Path.Combine(clBin, "mods", "GTM_Host.dll")) &&
+              File.Exists(Path.Combine(clBin, "mods", "GTM", "plugins", "GTM_PC.asi")) &&
+              !File.Exists(Path.Combine(clBin, "mods", "GTM_PC.asi")) &&
+              !Directory.Exists(Path.Combine(clBin, "shvi")), "Structured GTM deployed & legacy conflicts cleaned");
+
+        Console.WriteLine("Native toggle, future LARP profile, duplicate protection, universal port install, VODKA warmup, LiveSync, 3% save, Smart Optimizer, GTM layout & section INI passed");
     }
 }

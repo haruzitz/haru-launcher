@@ -892,8 +892,8 @@ namespace HaruLauncher
                 }
                 else if (vramMb <= 8700)
                 {
-                    cardBudgetMb = vramMb - (mode == "aggressive" ? 1200 : 1024);
-                    streamBudgetMb = mode == "aggressive" ? 1650 : 1850;
+                    cardBudgetMb = vramMb - (mode == "aggressive" ? 1152 : 960);
+                    streamBudgetMb = mode == "aggressive" ? 2150 : 2550;
                 }
                 else if (vramMb <= 12800)
                 {

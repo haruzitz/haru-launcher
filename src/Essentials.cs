@@ -34,6 +34,7 @@ internal static class Essentials {
     }
     internal static readonly Package nativeHook=new Package("native","rdtg/native-settings","0.2.1","NativeSettings-scripthookvi-v0.2.1.zip","AB5B996A1862FAB4D19498D18BFB8ECAC3A1DF312639488FC6C46150717353E1");
     internal static readonly Package nativeVise=new Package("native","rdtg/native-settings","0.2.1","NativeSettings-vise-v0.2.1.zip","");
+    internal static readonly Package viseRunner=new Package("vise","letilav0/VISE","0.4.0","VISE-Runner-Bundle-0.4.0-windows-x64.zip","63FF34F61F2B126630FC43480197D867B86408A5A78D6C2753C1D1D8A7E20E6E");
     internal static readonly Package[] baseline={
         new Package("keys","FiveNine/truekeys","0.4.1","truekeys-0.4.1-windows.zip","35CD3A0456836B48788AD5BF694110161495C8B5A0F8CA1799CE5328D5F4CFDD"),
         new Package("hook","modpapi/scripthook-vi","0.5.0","scripthook-vi-0.5.0-runner.zip","AA51036E2777E8A7872F68914FDCFED86E26086E07459AEE1349712C1C5E515C"),
@@ -120,9 +121,118 @@ internal static class Essentials {
     }
     internal static bool Vise(string bin){
         if(bin=="")return false;
-        if(File.Exists(Path.Combine(bin,"VISE.dll")))return true;
+        if(File.Exists(Path.Combine(bin,"vise_core.dll"))||File.Exists(Path.Combine(bin,"VISE.dll")))return true;
         string game=Builds.GameFolder();
-        return game!=""&&File.Exists(Path.Combine(game,"VISE.dll"));
+        return game!=""&&(File.Exists(Path.Combine(game,"vise_core.dll"))||File.Exists(Path.Combine(game,"VISE.dll")));
+    }
+    internal static bool IsF10Runner(string build,string bin){
+        if(build==Builds.VodkaId||Builds.IsVodkaBuild(build))return true;
+        if(string.Equals(build,"clancy",StringComparison.OrdinalIgnoreCase))return true;
+        return bin!=""&&File.Exists(Path.Combine(bin,"clancy.exe"));
+    }
+    static bool HasActiveHostOrLuauMods(){
+        try{
+            foreach(var m in LocalMods.List()){
+                if(!Json.Bool(Json.Opt(m,"enabled"),false))continue;
+                string payload=Json.Str(Json.Opt(m,"payload"),"");
+                if(payload==""||!Directory.Exists(payload))continue;
+                if(Directory.GetFiles(payload,"GTM_Host.dll",SearchOption.AllDirectories).Length>0)return true;
+                if(Directory.GetFiles(payload,"*.luau",SearchOption.AllDirectories).Length>0)return true;
+            }
+        }catch{}
+        return false;
+    }
+    internal static void RetireLegacyScriptHook(string bin){
+        if(string.IsNullOrEmpty(bin)||!Directory.Exists(bin))return;
+        string shviDir=Path.Combine(bin,"shvi");
+        string proxy=Path.Combine(bin,"xinput1_4.dll");
+        bool hasVise=File.Exists(Path.Combine(bin,"vise_core.dll"));
+        bool hasShvi=Directory.Exists(shviDir);
+        bool retireProxy=File.Exists(proxy)&&!hasVise&&(hasShvi||string.Equals(TrueKeys.Hash(proxy),"D0DC566F7B29346BC190E65A1F2931B33A8E17753E24918E65D61D1B85BCAFCF",StringComparison.OrdinalIgnoreCase));
+        if(!hasShvi&&!retireProxy)return;
+        string backup=Path.Combine(Paths.Backups,"essentials","retired-shvi-"+DateTime.UtcNow.ToString("yyyyMMddHHmmss")+"-"+Guid.NewGuid().ToString("N").Substring(0,6));
+        Paths.Ensure(backup);
+        if(hasShvi){
+            string dst=Path.Combine(backup,"shvi");
+            Directory.Move(shviDir,dst);
+        }
+        if(retireProxy){
+            string dst=Path.Combine(backup,"xinput1_4.dll");
+            File.Move(proxy,dst);
+        }
+        string marker=Marker(bin);
+        if(File.Exists(marker)){
+            try{
+                var m=Read(bin);
+                m.Remove("hook");
+                m.Remove("native");
+                if(retireProxy)m.Remove("xinput1_4.dll");
+                var toDrop=new List<string>();
+                foreach(string k in m.Keys)if(k.StartsWith("shvi/",StringComparison.OrdinalIgnoreCase))toDrop.Add(k);
+                foreach(string k in toDrop)m.Remove(k);
+                File.WriteAllText(marker,Json.Serialize(m));
+            }catch{}
+        }
+    }
+    internal static void EnsureViseRuntime(string bin){
+        if(string.IsNullOrEmpty(bin)||!Directory.Exists(bin))return;
+        string core=Path.Combine(bin,"vise_core.dll");
+        string xinput=Path.Combine(bin,"xinput1_4.dll");
+        string luau=Path.Combine(bin,"plugins","vise-luau.asi");
+        string promptHelpers=Path.Combine(bin,"scripts","lib","prompt_helpers.luau");
+        string mnkActive=Path.Combine(bin,"plugins","vise-mnk.asi");
+        if(File.Exists(core)&&File.Exists(xinput)&&File.Exists(luau)&&File.Exists(promptHelpers)){
+            if(File.Exists(mnkActive)&&Builds.UsesLarpCliProtocol("",Optimizer.FindExecutableInDirectory(bin))){
+                string disDir=Paths.Ensure(Path.Combine(bin,"plugins",".disabled"));
+                string disPath=Path.Combine(disDir,"vise-mnk.asi");
+                if(File.Exists(disPath))File.Delete(disPath);
+                File.Move(mnkActive,disPath);
+            }
+            return;
+        }
+        RetireLegacyScriptHook(bin);
+        string zipPath=viseRunner.Download();
+        const string prefix="VISE-Runner-Bundle-0.4.0-windows-x64/";
+        bool isLarpFamily=Builds.UsesLarpCliProtocol("",Optimizer.FindExecutableInDirectory(bin));
+        using(var zip=ZipFile.OpenRead(zipPath)){
+            foreach(var entry in zip.Entries){
+                if(string.IsNullOrEmpty(entry.Name))continue;
+                string rel=entry.FullName.Replace('\\','/');
+                if(!rel.StartsWith(prefix,StringComparison.OrdinalIgnoreCase))continue;
+                string sub=rel.Substring(prefix.Length);
+                bool copy=
+                    sub=="xinput1_4.dll"||
+                    sub=="vise_core.dll"||
+                    sub=="vise-bundle.json"||
+                    (sub=="vise.ini"&&!File.Exists(Path.Combine(bin,"vise.ini")))||
+                    sub.StartsWith("profiles/",StringComparison.OrdinalIgnoreCase)||
+                    sub.StartsWith("scripts/lib/",StringComparison.OrdinalIgnoreCase)||
+                    sub=="plugins/vise-luau.asi"||
+                    sub=="plugins/vise-vfs.asi"||
+                    sub=="plugins/vise-menu.asi"||
+                    (sub=="plugins/vise-mnk.asi"&&!isLarpFamily);
+                if(!copy)continue;
+                string dest=Path.Combine(bin,sub.Replace('/','\\'));
+                Paths.Ensure(Path.GetDirectoryName(dest));
+                using(var s=entry.Open())using(var ms=new MemoryStream()){
+                    s.CopyTo(ms);
+                    byte[] bytes=ms.ToArray();
+                    if(!File.Exists(dest)||TrueKeys.Hash(dest)!=Sha256Bytes(bytes)){
+                        File.WriteAllBytes(dest,bytes);
+                    }
+                }
+            }
+        }
+        if(isLarpFamily&&File.Exists(mnkActive)){
+            string disDir=Paths.Ensure(Path.Combine(bin,"plugins",".disabled"));
+            string disPath=Path.Combine(disDir,"vise-mnk.asi");
+            if(File.Exists(disPath))File.Delete(disPath);
+            File.Move(mnkActive,disPath);
+        }
+    }
+    static string Sha256Bytes(byte[] bytes){
+        using(var sha=System.Security.Cryptography.SHA256.Create())
+            return BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-","");
     }
     static string VisePluginDir(string bin){
         foreach(string name in new[]{"plugins",Path.Combine("VISE","plugins")})
@@ -160,9 +270,9 @@ internal static class Essentials {
         bool vise=Vise(bin);
         var m=Read(bin);
         var items=new List<Map>();
-        bool isVodka=Builds.IsVodkaBuild(build);
+        bool isF10=IsF10Runner(build,bin);
         if(build!=Builds.VodkaId)foreach(var p in baseline){
-            if(isVodka && (p.Id=="hook" || p.Id=="native")) continue;
+            if(isF10 && (p.Id=="hook" || p.Id=="native")) continue;
             string v=Installed(bin,m,p.Id);
             Package next;
             lock(gate)latest.TryGetValue(p.Id,out next);
@@ -245,6 +355,8 @@ internal static class Essentials {
             if(host)throw new IOException("Native Settings / ScriptHook VI: offline only · somente modo história.");
             return;
         }
+        bool useF10=IsF10Runner(id,bin);
+        if(useF10||HasActiveHostOrLuauMods())RetireLegacyScriptHook(bin);
         if(id!=Builds.VodkaId && !Builds.IsVodkaBuild(id) && Json.Bool(Config.Get("essentials.auto",true),true))Apply(id,false,"");
         else if(id!=Builds.VodkaId && Builds.IsVodkaBuild(id) && Json.Bool(Config.Get("essentials.auto",true),true)){
             try{TrueKeys.ApplyPackage(baseline[0]);}catch{}
@@ -263,8 +375,11 @@ internal static class Essentials {
             string backup=Path.Combine(Paths.Backups,"essentials",Guid.NewGuid().ToString("N"));
             try{
                 bool vise=Vise(bin);
+                bool skipLegacyHook=IsF10Runner(id,bin)||HasActiveHostOrLuauMods();
+                if(skipLegacyHook)RetireLegacyScriptHook(bin);
                 foreach(var p in baseline){
                     if(p.Id!="keys"&&bin=="")continue;
+                    if((p.Id=="hook"||p.Id=="native")&&skipLegacyHook)continue;
                     if(p.Id=="hook"&&vise)continue;
                     if(p.Id=="native"&&File.Exists(Path.Combine(NativeDir(bin),"NativeSettings.asi.disabled")))continue;
                     Package source=p;
@@ -387,7 +502,7 @@ internal static class Essentials {
         }catch(Exception e){return new Map{{"error",e.Message}};}
     }
     internal static Map NativeState(string build,string bin){
-        if(((build==Builds.VodkaId && Builds.VodkaExe!="") || (build!=Builds.VodkaId && Builds.IsVodkaBuild(build))) && Environment.GetEnvironmentVariable("LARP_HARU_F10")!="0")
+        if(((build==Builds.VodkaId && Builds.VodkaExe!="") || IsF10Runner(build,bin)) && Environment.GetEnvironmentVariable("LARP_HARU_F10")!="0")
             return new Map{{"edition","f10"},{"installed",false},{"active",false},{"reason",""},{"log",""},
                 {"ready",File.Exists(Graphics.NativeProfile(build))},{"auto",Environment.GetEnvironmentVariable("LARP_HARU_AUTO")!="0"}};
         var state=new Map{{"edition",bin==""?"":Vise(bin)?"vise":"scripthook"},{"installed",false},{"active",false},{"reason",""},{"log",""}};

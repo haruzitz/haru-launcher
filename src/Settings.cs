@@ -487,10 +487,10 @@ namespace HaruLauncher
             else if (vramMb >= 7500)
             {
                 recPresetId = "equilibrio";
-                recSummaryPt = "console=Series S · fps=40 · texturas=otimizadas (8 GB) · upscaler=" + bestUpscaler.ToUpperInvariant() + " Equilíbrio · frame gen=2x";
-                recSummaryEn = "console=Series S · fps=40 · textures=8 GB safe · upscaler=" + bestUpscaler.ToUpperInvariant() + " Balanced · frame gen=2x";
-                recReasonPt = "Calibrado para " + gpuName + " (" + Math.Round(vramMb / 1024.0) + " GB VRAM) · evita gargalo WDDM em partidas longas mantendo ótima nitidez.";
-                recReasonEn = "Tuned for " + gpuName + " (" + Math.Round(vramMb / 1024.0) + " GB VRAM) · prevents WDDM memory exhaustion in long sessions.";
+                recSummaryPt = "console=Series S · fps=60 (FG 2x) · texturas=nítidas (8 GB) · upscaler=" + bestUpscaler.ToUpperInvariant() + " Qualidade + RCAS 0.8";
+                recSummaryEn = "console=Series S · fps=60 (FG 2x) · textures=sharp 8 GB safe · upscaler=" + bestUpscaler.ToUpperInvariant() + " Quality + RCAS 0.8";
+                recReasonPt = "Perfil histórico RX 7600 / 8 GB: texturas nítidas de personagens/armas/veículos sem estouro de VRAM e sombras pesadas otimizadas.";
+                recReasonEn = "Proven 8 GB / RX 7600 tuning: crisp character/weapon/vehicle textures with zero VRAM spillover and trimmed costly shadows.";
             }
             else
             {
@@ -593,8 +593,13 @@ namespace HaruLauncher
             cur.TryGetValue("texture_detail", out tex);
             string mode;
             cur.TryGetValue("upscaler_mode", out mode);
+            string stream;
+            cur.TryGetValue("texture_streaming_quality", out stream);
+            string consoleTarget = Json.Str(Config.Get("graphics.consoleTarget", "auto"), "auto");
             if (string.Equals(tex, "full", StringComparison.OrdinalIgnoreCase) &&
-                (string.Equals(mode, "quality", StringComparison.OrdinalIgnoreCase) || string.Equals(mode, "native", StringComparison.OrdinalIgnoreCase)))
+                (string.Equals(mode, "quality", StringComparison.OrdinalIgnoreCase) || string.Equals(mode, "native", StringComparison.OrdinalIgnoreCase)) &&
+                !string.Equals(stream, "low", StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(consoleTarget, "series-s", StringComparison.OrdinalIgnoreCase))
                 return "qualidade";
             if (string.Equals(tex, "2 levels down", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(mode, "performance", StringComparison.OrdinalIgnoreCase))
@@ -669,29 +674,62 @@ namespace HaruLauncher
                     consoleTarget = "series-s";
                     changes["resolution"] = "1920x1080";
                     changes["display_mode"] = "borderless";
-                    changes["frame_rate"] = "40";
-                    changes["desired_fps"] = "40";
+                    changes["borderless"] = "on";
+                    changes["vsync"] = "off";
+                    changes["frame_rate"] = "60";
+                    changes["desired_fps"] = "60";
                     changes["upscaler"] = up;
-                    changes["upscaler_mode"] = "balanced";
+                    changes["upscaler_mode"] = "quality";
+                    changes["upscaler_sharpening"] = "0.8";
                     changes["frame_generation"] = "2x";
                     changes["frame_generator"] = up;
-                    changes["texture_detail"] = "1 level down";
-                    changes["texture_quality"] = "medium";
-                    changes["draw_scale"] = "90%";
-                    changes["traffic_density"] = "75%";
-                    changes["crowd_density"] = "75%";
-                    changes["directional_shadow_quality"] = "medium";
-                    changes["reflection_quality"] = "medium";
+                    changes["texture_detail"] = "full";
+                    changes["texture_quality"] = "high";
+                    changes["people_texture_limit"] = "ultra";
+                    changes["people_props_texture_limit"] = "ultra";
+                    changes["weapon_texture_limit"] = "ultra";
+                    changes["vehicle_texture_limit"] = "high";
+                    changes["subsurface_scatter_quality"] = "high";
+                    changes["decal_quality"] = "high";
                     changes["lighting_quality"] = "high";
+                    changes["directional_shadow_quality"] = "high";
+                    changes["texture_streaming_quality"] = "low";
+                    changes["rt_local_shadows"] = "low";
+                    changes["rt_lod_light_shadows"] = "off";
+                    changes["rt_dynamic_shadows"] = "off";
+                    changes["local_shadow_quality"] = "low";
+                    changes["mirror_quality"] = "low";
+                    changes["reflection_quality"] = "medium";
                     changes["volumetrics_quality"] = "medium";
+                    changes["volumetrics_raymarch_resolution_unclamped"] = "off";
+                    changes["water_reflection_res_x"] = "512";
+                    changes["water_reflection_res_y"] = "256";
+                    changes["water_reflection_ssr"] = "on";
                     changes["motion_blur"] = "off";
-                    changes["graphics_quality_preset"] = "1";
+                    changes["vignette"] = "off";
+                    changes["film_grain"] = "off";
+                    changes["vrs_enabled"] = "on";
+                    changes["weather_fix"] = "on";
+                    changes["draw_scale"] = "95%";
+                    changes["traffic_density"] = "85%";
+                    changes["crowd_density"] = "85%";
+                    changes["graphics_quality_preset"] = "2";
                 }
 
                 Config.Set("graphics.consoleTarget", consoleTarget);
                 Config.Set("graphics.visualPreset", presetId);
 
                 LiveSync.PropagateSettingsFromLauncher(buildId, "settings", changes);
+                string resStr = "1920x1080";
+                changes.TryGetValue("resolution", out resStr);
+                string[] dims = resStr.Split('x');
+                int rw = 1920, rh = 1080;
+                if (dims.Length == 2)
+                {
+                    int.TryParse(dims[0], out rw);
+                    int.TryParse(dims[1], out rh);
+                }
+                SanitizeStorageSettingsXml(rw > 0 ? rw : 1920, rh > 0 ? rh : 1080, false, true);
                 res["ok"] = true;
                 res["preset"] = presetId;
                 res["consoleTarget"] = consoleTarget;
@@ -703,6 +741,44 @@ namespace HaruLauncher
                 res["error"] = ex.Message;
             }
             return res;
+        }
+
+        internal static void SanitizeStorageSettingsXml(int width, int height, bool motionBlur, bool vrs)
+        {
+            try
+            {
+                List<string> xmlFiles = new List<string>();
+                string vaultXml = Path.Combine(Paths.Saves, "shared", "7952987A", "storage", "settings", "settings.xml");
+                if (File.Exists(vaultXml)) xmlFiles.Add(vaultXml);
+                if (Directory.Exists(Paths.Builds))
+                {
+                    foreach (string buildDir in Directory.GetDirectories(Paths.Builds))
+                    {
+                        string bXml = Path.Combine(buildDir, "data", "7952987A", "storage", "settings", "settings.xml");
+                        if (File.Exists(bXml)) xmlFiles.Add(bXml);
+                    }
+                }
+                string resText = width.ToString(CultureInfo.InvariantCulture) + "x" + height.ToString(CultureInfo.InvariantCulture);
+                foreach (string file in xmlFiles)
+                {
+                    try
+                    {
+                        string content = File.ReadAllText(file, Encoding.UTF8);
+                        string updated = content;
+                        updated = Regex.Replace(updated, "(<resolutionFullscreen>)[^<]*(</resolutionFullscreen>)", "${1}" + resText + "${2}", RegexOptions.IgnoreCase);
+                        updated = Regex.Replace(updated, "(<resolutionWindowed>)[^<]*(</resolutionWindowed>)", "${1}" + resText + "${2}", RegexOptions.IgnoreCase);
+                        updated = Regex.Replace(updated, "(<anisotropicFiltering\\s+value=\")[^\"]*(\")", "${1}16${2}", RegexOptions.IgnoreCase);
+                        updated = Regex.Replace(updated, "(<motionBlur\\s+value=\")[^\"]*(\")", "${1}" + (motionBlur ? "true" : "false") + "${2}", RegexOptions.IgnoreCase);
+                        updated = Regex.Replace(updated, "(<vrsEnabled\\s+value=\")[^\"]*(\")", "${1}" + (vrs ? "true" : "false") + "${2}", RegexOptions.IgnoreCase);
+                        if (updated != content)
+                        {
+                            File.WriteAllText(file, updated, new UTF8Encoding(false));
+                        }
+                    }
+                    catch (Exception ex) { Log.Write("settings.xml", file + " -> " + ex.Message); }
+                }
+            }
+            catch { }
         }
 
         public static Dictionary<string, object> SaveQuickOption(string buildId, string key, string value)

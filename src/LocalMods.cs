@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Text;
 
 namespace HaruLauncher
 {
@@ -56,6 +57,10 @@ namespace HaruLauncher
 
                 string payloadDir = Path.Combine(dir, "payload");
                 List<string> plugins = ListPluginNames(payloadDir);
+                string aiPy = FindAiHelperPy(payloadDir);
+                bool aiConfigured = false;
+                bool aiNeedsStudio = false;
+                ReadAiKeysStatus(aiPy, out aiConfigured, out aiNeedsStudio);
 
                 Dictionary<string, object> entry = new Dictionary<string, object>();
                 entry["id"] = cleanId;
@@ -78,6 +83,9 @@ namespace HaruLauncher
                 entry["plugins"] = plugins.ToArray();
                 entry["hasLocalBanner"] = File.Exists(Path.Combine(payloadDir, "banner.png")) || File.Exists(Path.Combine(payloadDir, "banner.jpg"));
                 entry["hasPayload"] = Directory.Exists(payloadDir);
+                entry["hasAiHelper"] = aiPy.Length > 0;
+                entry["aiKeyConfigured"] = aiConfigured;
+                entry["aiKeyNeedsStudio"] = aiNeedsStudio;
                 list.Add(entry);
             }
             return list;
@@ -376,6 +384,121 @@ namespace HaruLauncher
                 File.WriteAllText(Path.Combine(folder, "mod.json"), Json.Serialize(manifest));
             }
             catch (Exception ex) { Log.Write("localmods.manifest", ex.Message); }
+        }
+
+        internal static string FindAiHelperPy(string payloadDir)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(payloadDir) || !Directory.Exists(payloadDir)) return "";
+                string[] hits = Directory.GetFiles(payloadDir, "ai_npcs_helper.py", SearchOption.AllDirectories);
+                return hits.Length > 0 ? hits[0] : "";
+            }
+            catch { return ""; }
+        }
+
+        internal static void ReadAiKeysStatus(string helperPyPath, out bool configured, out bool needsStudio)
+        {
+            configured = false;
+            needsStudio = false;
+            try
+            {
+                if (string.IsNullOrEmpty(helperPyPath)) return;
+                string keysFile = Path.Combine(Path.GetDirectoryName(helperPyPath), "keys.env");
+                if (!File.Exists(keysFile)) return;
+                foreach (string raw in File.ReadAllLines(keysFile, Encoding.UTF8))
+                {
+                    string line = raw.Trim();
+                    if (line.Length == 0 || line.StartsWith("#")) continue;
+                    int eq = line.IndexOf('=');
+                    if (eq <= 0) continue;
+                    string k = line.Substring(0, eq).Trim();
+                    string v = line.Substring(eq + 1).Trim().Trim('"', '\'');
+                    if (string.Equals(k, "GEMINI_API_KEY", StringComparison.OrdinalIgnoreCase) && v.Length > 0)
+                    {
+                        configured = true;
+                        needsStudio = v.StartsWith("AQ.", StringComparison.Ordinal);
+                        return;
+                    }
+                }
+            }
+            catch { }
+        }
+
+        public static Dictionary<string, object> SaveAiKeys(string id, string geminiKey, string elevenKey)
+        {
+            lock (Updates.FilesLock)
+            {
+                Dictionary<string, object> res = new Dictionary<string, object>();
+                res["ok"] = false;
+                if (string.IsNullOrEmpty(id))
+                {
+                    res["error"] = "ID do mod inválido.";
+                    return res;
+                }
+                int colon = id.IndexOf(':');
+                if (colon >= 0) id = id.Substring(colon + 1);
+
+                string helperPy = "";
+                foreach (Dictionary<string, object> entry in List())
+                {
+                    if (string.Equals(Json.Str(Json.Opt(entry, "id"), ""), id, StringComparison.OrdinalIgnoreCase))
+                    {
+                        helperPy = FindAiHelperPy(Json.Str(Json.Opt(entry, "payload"), ""));
+                        break;
+                    }
+                }
+                if (helperPy.Length == 0)
+                {
+                    res["error"] = "Helper AI NPCs não encontrado neste mod.";
+                    return res;
+                }
+
+                try
+                {
+                    string keysFile = Path.Combine(Path.GetDirectoryName(helperPy), "keys.env");
+                    Dictionary<string, string> map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                    if (File.Exists(keysFile))
+                    {
+                        foreach (string raw in File.ReadAllLines(keysFile, Encoding.UTF8))
+                        {
+                            string t = raw.Trim();
+                            if (t.Length == 0 || t.StartsWith("#")) continue;
+                            int eq = t.IndexOf('=');
+                            if (eq > 0) map[t.Substring(0, eq).Trim()] = t.Substring(eq + 1).Trim();
+                        }
+                    }
+
+                    string cleanGemini = (geminiKey ?? "").Trim().Trim('"', '\'');
+                    string cleanEleven = (elevenKey ?? "").Trim().Trim('"', '\'');
+                    if (cleanGemini.Length > 0) map["GEMINI_API_KEY"] = cleanGemini;
+                    if (cleanEleven.Length > 0) map["ELEVENLABS_API_KEY"] = cleanEleven;
+
+                    List<string> lines = new List<string>();
+                    foreach (KeyValuePair<string, string> kv in map)
+                    {
+                        if (!string.IsNullOrEmpty(kv.Value))
+                            lines.Add(kv.Key + "=" + kv.Value);
+                    }
+                    File.WriteAllLines(keysFile, lines.ToArray(), new System.Text.UTF8Encoding(false));
+
+                    string finalGemini = "";
+                    map.TryGetValue("GEMINI_API_KEY", out finalGemini);
+                    bool needsStudio = !string.IsNullOrEmpty(finalGemini) && finalGemini.StartsWith("AQ.", StringComparison.Ordinal);
+
+                    res["ok"] = true;
+                    res["needsStudio"] = needsStudio;
+                    res["message"] = needsStudio
+                        ? "Chave salva, mas chaves 'AQ.' do Google Cloud costumam exigir billing; prefira uma chave gratuita 'AIza...' do AI Studio."
+                        : "Chaves de IA salvas em helper/keys.env! Pronto para conversar no jogo com MOUSE4.";
+                    return res;
+                }
+                catch (Exception ex)
+                {
+                    res["error"] = ex.Message;
+                    return res;
+                }
+            }
         }
     }
 }

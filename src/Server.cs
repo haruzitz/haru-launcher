@@ -504,6 +504,10 @@ namespace HaruLauncher
                     return LocalMods.Import(Json.Str(Json.Opt(ctx.Body, "path"), ""),
                                            Json.Str(Json.Opt(ctx.Body, "name"), ""),
                                            Json.Str(Json.Opt(ctx.Body, "description"), ""));
+                case "POST /api/local-mods/ai-keys":
+                    return LocalMods.SaveAiKeys(Json.Str(Json.Opt(ctx.Body, "id"), ""),
+                                               Json.Str(Json.Opt(ctx.Body, "geminiKey"), ""),
+                                               Json.Str(Json.Opt(ctx.Body, "elevenKey"), ""));
             }
 
             return null;

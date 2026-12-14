@@ -878,6 +878,42 @@ namespace HaruLauncher
             return map;
         }
 
+        private static bool IsPictureSectionKey(string key)
+        {
+            string[] pic = new[]
+            {
+                "language", "resolution", "display_mode", "borderless", "frame_rate", "upscaler",
+                "upscaler_mode", "upscaler_sharpening", "upscaler_sharpener", "hud_placement", "hud_scale",
+                "exposure", "hdr", "hdr_paper_white", "hdr_peak_nits", "frame_generation", "frame_generator",
+                "reflex", "antilag2", "texture_detail", "nvapi_cvv", "first_person", "fov_third_on_foot",
+                "fov_third_vehicle", "fov_first_on_foot", "fov_first_vehicle", "weather_fix", "vsync",
+                "vignette", "film_grain", "lens_flares", "scaling_mode", "taa", "motion_blur",
+                "motion_blur_limit", "motion_blur_scale", "gamma", "sync_interval", "draw_scale",
+                "crowd_density", "traffic_density"
+            };
+            for (int i = 0; i < pic.Length; i++)
+            {
+                if (string.Equals(pic[i], key, StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            return false;
+        }
+
+        private static bool IsLayerSectionKey(string key)
+        {
+            return string.Equals(key, "pipeline_cache_dir", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(key, "keep_graphics_pipelines", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static int FindSectionLineIndex(List<string> lines, string sectionHeader)
+        {
+            for (int i = 0; i < lines.Count; i++)
+            {
+                if (string.Equals(lines[i].Trim(), sectionHeader, StringComparison.OrdinalIgnoreCase))
+                    return i;
+            }
+            return -1;
+        }
+
         public static bool MergeIniPairsIntoFile(string filePath, Dictionary<string, string> incoming, bool allowNewKeys)
         {
             try
@@ -894,6 +930,60 @@ namespace HaruLauncher
                 }
 
                 bool modified = false;
+                bool isClancyTemplate = false;
+                for (int i = 0; i < lines.Count; i++)
+                {
+                    if (lines[i].IndexOf("CLANCY_", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        isClancyTemplate = true;
+                        break;
+                    }
+                }
+
+                Dictionary<string, string> effectiveIncoming = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                foreach (KeyValuePair<string, string> kv in incoming)
+                {
+                    if (isClancyTemplate)
+                    {
+                        if (string.Equals(kv.Key, "display_mode", StringComparison.OrdinalIgnoreCase))
+                        {
+                            string dm = kv.Value.Trim().ToLowerInvariant();
+                            effectiveIncoming["borderless"] = (dm == "windowed" || dm == "off") ? "off" : "on";
+                            continue;
+                        }
+                        if (string.Equals(kv.Key, "draw_scale", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(kv.Key, "traffic_density", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(kv.Key, "crowd_density", StringComparison.OrdinalIgnoreCase))
+                        {
+                            continue;
+                        }
+                    }
+                    effectiveIncoming[kv.Key] = kv.Value;
+                }
+
+                int pictureIdx = FindSectionLineIndex(lines, "[picture]");
+                int untestedIdx = FindSectionLineIndex(lines, "[untested]");
+                int layerIdx = FindSectionLineIndex(lines, "[layer]");
+
+                // Remove graphics/gameplay keys mistakenly appended inside [layer] on earlier versions
+                if (layerIdx >= 0 && (pictureIdx >= 0 || untestedIdx >= 0))
+                {
+                    for (int i = lines.Count - 1; i > layerIdx; i--)
+                    {
+                        string t = lines[i].Trim();
+                        if (t.Length == 0 || t.StartsWith("#") || t.StartsWith(";")) continue;
+                        if (t.StartsWith("[")) break;
+                        int eq = lines[i].IndexOf('=');
+                        if (eq <= 0) continue;
+                        string k = lines[i].Substring(0, eq).Trim();
+                        if (!IsLayerSectionKey(k))
+                        {
+                            lines.RemoveAt(i);
+                            modified = true;
+                        }
+                    }
+                }
+
                 Dictionary<string, int> keyLineIndex = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
                 for (int i = 0; i < lines.Count; i++)
                 {
@@ -907,7 +997,11 @@ namespace HaruLauncher
                     }
                 }
 
-                foreach (KeyValuePair<string, string> kv in incoming)
+                List<string> toInsertPicture = new List<string>();
+                List<string> toInsertUntested = new List<string>();
+                List<string> toAppendEnd = new List<string>();
+
+                foreach (KeyValuePair<string, string> kv in effectiveIncoming)
                 {
                     int idx;
                     if (keyLineIndex.TryGetValue(kv.Key, out idx))
@@ -926,9 +1020,33 @@ namespace HaruLauncher
                     }
                     else if (allowNewKeys || IsUniversalGraphicsKey(kv.Key))
                     {
-                        lines.Add(kv.Key + " = " + kv.Value);
+                        string formatted = kv.Key + " = " + kv.Value;
+                        if (IsPictureSectionKey(kv.Key) && (untestedIdx >= 0 || layerIdx >= 0))
+                            toInsertPicture.Add(formatted);
+                        else if (!IsLayerSectionKey(kv.Key) && layerIdx >= 0)
+                            toInsertUntested.Add(formatted);
+                        else
+                            toAppendEnd.Add(formatted);
                         modified = true;
                     }
+                }
+
+                if (toInsertPicture.Count > 0)
+                {
+                    int anchor = FindSectionLineIndex(lines, "[untested]");
+                    if (anchor < 0) anchor = FindSectionLineIndex(lines, "[layer]");
+                    if (anchor >= 0) lines.InsertRange(anchor, toInsertPicture);
+                    else lines.AddRange(toInsertPicture);
+                }
+                if (toInsertUntested.Count > 0)
+                {
+                    int anchor = FindSectionLineIndex(lines, "[layer]");
+                    if (anchor >= 0) lines.InsertRange(anchor, toInsertUntested);
+                    else lines.AddRange(toInsertUntested);
+                }
+                if (toAppendEnd.Count > 0)
+                {
+                    lines.AddRange(toAppendEnd);
                 }
 
                 if (!modified) return false;
@@ -1148,23 +1266,57 @@ namespace HaruLauncher
         private static void DeployModsToSingleBuild(string buildId, string buildDir, string binDir, List<Dictionary<string, object>> allMods)
         {
             string modsDest = Paths.Ensure(Path.Combine(binDir, "mods"));
+            string scriptsDest = Paths.Ensure(Path.Combine(binDir, "scripts"));
             string managedIndexFile = Path.Combine(modsDest, "haru-managed.txt");
+            string managedScriptsFile = Path.Combine(scriptsDest, "haru-managed-scripts.txt");
 
-            HashSet<string> previousManaged = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            if (File.Exists(managedIndexFile))
-            {
-                foreach (string line in File.ReadAllLines(managedIndexFile))
-                {
-                    string clean = line.Trim();
-                    if (clean.Length > 0 && !clean.Contains("..")) previousManaged.Add(clean);
-                }
-            }
+            HashSet<string> previousManaged = ReadManagedIndex(managedIndexFile);
+            HashSet<string> previousScripts = ReadManagedIndex(managedScriptsFile);
 
             bool isClancyFamily = buildId == "clancy" || buildId == "kaique" || File.Exists(Path.Combine(binDir, "clancy.exe"));
             bool hasEssentialIcons = File.Exists(Path.Combine(binDir, "haru-essentials.json")) && File.Exists(Path.Combine(binDir, "dxgi.dll"));
 
-            // Map relative path inside bin/mods -> source file path
+            bool hasGtmHost = false;
+            bool hasLuauScripts = false;
+            foreach (Dictionary<string, object> mod in allMods)
+            {
+                if (!Json.Bool(Json.Opt(mod, "enabled"), false)) continue;
+                string targetBuild = Json.Str(Json.Opt(mod, "targetBuild"), "");
+                if (!string.IsNullOrEmpty(targetBuild) && !string.Equals(targetBuild, buildId, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                string payload = Json.Str(Json.Opt(mod, "payload"), "");
+                if (string.IsNullOrEmpty(payload) || !Directory.Exists(payload)) continue;
+                string root = UnwrapPayloadRoot(payload);
+                if (File.Exists(Path.Combine(root, "GTM_Host.dll")) ||
+                    Directory.GetFiles(root, "GTM_Host.dll", SearchOption.AllDirectories).Length > 0)
+                    hasGtmHost = true;
+                if (HasActiveLuauFiles(root))
+                    hasLuauScripts = true;
+            }
+
+            if (hasGtmHost || hasLuauScripts)
+            {
+                try { Essentials.RetireLegacyScriptHook(binDir); }
+                catch (Exception ex) { Log.Write("livesync.retire", binDir + " -> " + ex.Message); }
+                foreach (string conflictFile in new[] { "ViceHook.dll", "ScriptHookVI.dll", "shvi_core.dll" })
+                {
+                    string conflictPath = Path.Combine(modsDest, conflictFile);
+                    if (File.Exists(conflictPath)) { try { File.Delete(conflictPath); } catch { } }
+                }
+            }
+            if (hasGtmHost)
+            {
+                string rootGtmAsi = Path.Combine(modsDest, "GTM_PC.asi");
+                if (File.Exists(rootGtmAsi)) { try { File.Delete(rootGtmAsi); } catch { } }
+            }
+            if (hasLuauScripts)
+            {
+                try { Essentials.EnsureViseRuntime(binDir); }
+                catch (Exception ex) { Log.Write("livesync.vise", binDir + " -> " + ex.Message); }
+            }
+
             Dictionary<string, string> desired = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            Dictionary<string, string> desiredScripts = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
             foreach (Dictionary<string, object> mod in allMods)
             {
@@ -1174,7 +1326,6 @@ namespace HaruLauncher
                 if (!string.IsNullOrEmpty(targetBuild) && !string.Equals(targetBuild, buildId, StringComparison.OrdinalIgnoreCase))
                     continue;
 
-                // Automatic ViceHook variant selection per build family
                 if (isClancyFamily && string.Equals(modId, "ViceHook.dll", StringComparison.OrdinalIgnoreCase))
                     continue;
                 if (!isClancyFamily && string.Equals(modId, "clancy-ViceHook.dll", StringComparison.OrdinalIgnoreCase))
@@ -1183,45 +1334,143 @@ namespace HaruLauncher
                 string payload = Json.Str(Json.Opt(mod, "payload"), "");
                 if (string.IsNullOrEmpty(payload) || !Directory.Exists(payload)) continue;
 
-                CollectPayloadFilesForBuild(modId, payload, desired, hasEssentialIcons);
+                // GTM_Host and VISE both forbid ViceHook/ScriptHookVI proxies in bin/mods
+                if ((hasGtmHost || hasLuauScripts) &&
+                    (string.Equals(modId, "ViceHook.dll", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(modId, "clancy-ViceHook.dll", StringComparison.OrdinalIgnoreCase)))
+                    continue;
+
+                CollectPayloadFilesForBuild(modId, payload, desired, desiredScripts, hasEssentialIcons, hasGtmHost || hasLuauScripts);
             }
 
-            // Copy desired files
-            HashSet<string> written = new HashSet<string>(previousManaged, StringComparer.OrdinalIgnoreCase);
+            SyncManagedTree(modsDest, managedIndexFile, previousManaged, desired);
+            SyncManagedTree(scriptsDest, managedScriptsFile, previousScripts, desiredScripts);
+
+            if (!string.Equals(Path.GetFullPath(buildDir).TrimEnd('\\'), Path.GetFullPath(binDir).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+            {
+                string rootGtmDir = Path.Combine(buildDir, "mods", "GTM");
+                string binGtmDir = Path.Combine(modsDest, "GTM");
+                if (hasGtmHost && Directory.Exists(binGtmDir))
+                {
+                    try { CopyTreeShared(binGtmDir, rootGtmDir); } catch { }
+                }
+                else if (!hasGtmHost && Directory.Exists(rootGtmDir))
+                {
+                    try { Directory.Delete(rootGtmDir, true); } catch { }
+                }
+            }
+        }
+
+        private static HashSet<string> ReadManagedIndex(string indexFile)
+        {
+            HashSet<string> set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (File.Exists(indexFile))
+            {
+                foreach (string line in File.ReadAllLines(indexFile))
+                {
+                    string clean = line.Trim();
+                    if (clean.Length > 0 && !clean.Contains("..")) set.Add(clean);
+                }
+            }
+            return set;
+        }
+
+        private static void SyncManagedTree(string destRoot, string indexFile, HashSet<string> previousManaged, Dictionary<string, string> desired)
+        {
             foreach (KeyValuePair<string, string> kv in desired)
             {
-                string destPath = Path.Combine(modsDest, kv.Key.Replace('/', '\\'));
+                string destPath = Path.Combine(destRoot, kv.Key.Replace('/', '\\'));
                 Paths.Ensure(Path.GetDirectoryName(destPath));
                 if (!File.Exists(destPath) || SharedReadHash(destPath) != SharedReadHash(kv.Value))
                 {
                     File.Copy(kv.Value, destPath, true);
                 }
-                written.Add(kv.Key);
             }
 
-            // Remove previously managed files that are now disabled or removed
             foreach (string oldRel in previousManaged)
             {
                 if (desired.ContainsKey(oldRel)) continue;
-                string oldPath = Path.Combine(modsDest, oldRel.Replace('/', '\\'));
+                string oldPath = Path.Combine(destRoot, oldRel.Replace('/', '\\'));
                 if (File.Exists(oldPath))
                 {
                     File.Delete(oldPath);
                 }
             }
 
-            // Clean empty subdirectories in bin/mods
-            CleanEmptySubdirs(modsDest);
+            CleanEmptySubdirs(destRoot);
 
             List<string> finalManaged = new List<string>(desired.Keys);
             finalManaged.Sort(StringComparer.OrdinalIgnoreCase);
-            File.WriteAllLines(managedIndexFile, finalManaged.ToArray(), new UTF8Encoding(false));
+            File.WriteAllLines(indexFile, finalManaged.ToArray(), new UTF8Encoding(false));
         }
 
-        private static void CollectPayloadFilesForBuild(string modId, string payloadDir, Dictionary<string, string> desired, bool skipButtonIconsDll)
+        internal static string UnwrapPayloadRoot(string payloadDir)
         {
-            string[] files = Directory.GetFiles(payloadDir, "*", SearchOption.AllDirectories);
+            string current = payloadDir;
+            for (int depth = 0; depth < 3; depth++)
+            {
+                if (!Directory.Exists(current)) break;
+                string[] dirs = Directory.GetDirectories(current);
+                if (dirs.Length == 0) break;
+
+                // GitHub zipballs wrap content in <repo>-main/ or payload/ next to top-level helper docs
+                string candidate = "";
+                if (dirs.Length == 1 && Directory.GetFiles(current).Length == 0)
+                {
+                    candidate = dirs[0];
+                }
+                else
+                {
+                    foreach (string d in dirs)
+                    {
+                        string name = Path.GetFileName(d);
+                        if (string.Equals(name, "payload", StringComparison.OrdinalIgnoreCase) &&
+                            (File.Exists(Path.Combine(d, "GTM_Host.dll")) || Directory.Exists(Path.Combine(d, "GTM"))))
+                        {
+                            candidate = d;
+                            break;
+                        }
+                        if ((name.EndsWith("-main", StringComparison.OrdinalIgnoreCase) ||
+                             name.EndsWith("-master", StringComparison.OrdinalIgnoreCase)) &&
+                            (Directory.Exists(Path.Combine(d, "scripts")) || Directory.Exists(Path.Combine(d, "helper"))))
+                        {
+                            candidate = d;
+                            break;
+                        }
+                    }
+                }
+                if (candidate.Length == 0) break;
+                current = candidate;
+            }
+            return current;
+        }
+
+        private static bool HasActiveLuauFiles(string root)
+        {
+            string scriptsSub = Path.Combine(root, "scripts");
+            if (Directory.Exists(scriptsSub) && Directory.GetFiles(scriptsSub, "*.luau", SearchOption.AllDirectories).Length > 0)
+                return true;
+            foreach (string f in Directory.GetFiles(root, "*.luau", SearchOption.TopDirectoryOnly))
+                if (f.Length > 0) return true;
+            return false;
+        }
+
+        private static void CollectPayloadFilesForBuild(
+            string modId,
+            string payloadDir,
+            Dictionary<string, string> desired,
+            Dictionary<string, string> desiredScripts,
+            bool skipButtonIconsDll,
+            bool suppressLegacyHooks)
+        {
+            string root = UnwrapPayloadRoot(payloadDir);
+            string[] files = Directory.GetFiles(root, "*", SearchOption.AllDirectories);
+
             bool hasPlugin = false;
+            bool isGtmPackage = File.Exists(Path.Combine(root, "GTM_Host.dll")) &&
+                                File.Exists(Path.Combine(root, "GTM", "plugins", "GTM_PC.asi"));
+            bool isLuauPackage = HasActiveLuauFiles(root);
+
             foreach (string f in files)
             {
                 string ext = Path.GetExtension(f).ToLowerInvariant();
@@ -1231,30 +1480,79 @@ namespace HaruLauncher
             foreach (string f in files)
             {
                 string name = Path.GetFileName(f);
+                string rel = f.Substring(root.Length).TrimStart('\\', '/').Replace('\\', '/');
+                string lowerRel = rel.ToLowerInvariant();
                 if (string.Equals(name, "mod.json", StringComparison.OrdinalIgnoreCase)) continue;
+                if (string.Equals(name, "SHA256SUMS.txt", StringComparison.OrdinalIgnoreCase)) continue;
                 if (name.EndsWith(".bak", StringComparison.OrdinalIgnoreCase) || name.Contains(".bak-")) continue;
                 if (skipButtonIconsDll && string.Equals(name, "button-icons-dxgi.dll", StringComparison.OrdinalIgnoreCase)) continue;
+                if (suppressLegacyHooks &&
+                    (string.Equals(name, "ViceHook.dll", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(name, "ScriptHookVI.dll", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(name, "shvi_core.dll", StringComparison.OrdinalIgnoreCase)))
+                    continue;
 
+                // 1. Luau script mods (e.g. ai-npcs -> scripts/ai_npcs.luau -> bin/scripts/ai_npcs.luau)
                 string ext = Path.GetExtension(name).ToLowerInvariant();
+                if (isLuauPackage)
+                {
+                    if (lowerRel.StartsWith("tests/") || lowerRel.StartsWith("helper/") ||
+                        lowerRel.StartsWith("examples/") || lowerRel.StartsWith("sdk/"))
+                        continue;
+                    if (lowerRel.StartsWith("scripts/") && (ext == ".luau" || ext == ".lua"))
+                    {
+                        string scriptRel = rel.Substring("scripts/".Length);
+                        if (!scriptRel.StartsWith("examples/", StringComparison.OrdinalIgnoreCase) &&
+                            !scriptRel.StartsWith("tests/", StringComparison.OrdinalIgnoreCase))
+                        {
+                            desiredScripts[scriptRel] = f;
+                        }
+                        continue;
+                    }
+                    if (!lowerRel.Contains("/") && (ext == ".luau" || ext == ".lua"))
+                    {
+                        desiredScripts[name] = f;
+                        continue;
+                    }
+                    if (!hasPlugin) continue;
+                }
+
+                // 2. Structured GTM package (keep GTM_Host.dll at root & GTM/plugins/GTM_PC.asi nested!)
+                if (isGtmPackage)
+                {
+                    if (string.Equals(name, "GTM_Host.dll", StringComparison.OrdinalIgnoreCase))
+                    {
+                        desired[name] = f;
+                    }
+                    else if (lowerRel.StartsWith("gtm/"))
+                    {
+                        desired[rel] = f;
+                    }
+                    continue;
+                }
+
+                // 3. Standard native plugins and structured subfolders
                 if (ext == ".asi" || ext == ".dll")
                 {
-                    if (!desired.ContainsKey(name))
+                    if (lowerRel.Contains("/plugins/"))
+                    {
+                        desired[rel] = f;
+                    }
+                    else if (!desired.ContainsKey(name))
+                    {
                         desired[name] = f;
+                    }
                 }
                 else if (!hasPlugin)
                 {
-                    // Companion data/config mod folder (e.g. HaruMenu -> bin/mods/HaruMenu/...)
-                    string relInsidePayload = f.Substring(payloadDir.Length).TrimStart('\\', '/').Replace('\\', '/');
-                    string targetRel = modId + "/" + relInsidePayload;
+                    string targetRel = modId + "/" + rel;
                     desired[targetRel] = f;
                 }
                 else
                 {
-                    // Companion config/assets alongside a plugin in the same payload
                     if (ext == ".ini" || ext == ".toml" || ext == ".json" || ext == ".xml" || ext == ".cfg" || ext == ".gfx")
                     {
-                        string relInsidePayload = f.Substring(payloadDir.Length).TrimStart('\\', '/').Replace('\\', '/');
-                        desired[relInsidePayload] = f;
+                        desired[rel] = f;
                     }
                 }
             }

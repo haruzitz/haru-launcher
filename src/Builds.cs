@@ -38,6 +38,7 @@ namespace HaruLauncher
         private static int consoleSession;
         private static int? consoleExitCode;
         private static volatile int gamePid;
+        private static Process companionProcess;
         internal static int GamePid { get { return gamePid; } }
 
         internal static void RequireGameClosed()
@@ -1067,6 +1068,11 @@ namespace HaruLauncher
                     psi.EnvironmentVariables["CLANCY_FSR_PATH"] = Path.Combine(Paths.Builds, "clancy", "bin", "fsr");
                     if (metricsFile.Length > 0) psi.EnvironmentVariables["CLANCY_METRICS"] = metricsFile;
                 }
+                if (string.Equals(Path.GetFileName(exe), "clancy.exe", StringComparison.OrdinalIgnoreCase) &&
+                    File.Exists(Path.Combine(Path.GetDirectoryName(exe), "mods", "GTM_Host.dll")))
+                {
+                    psi.EnvironmentVariables["CLANCY_HOST_NAME"] = "larp.exe";
+                }
                 if ((string.Equals(buildId, "clancy", StringComparison.OrdinalIgnoreCase) || (larpCli && !externalVodka && !catalogVodka)) && Optimizer.IsAutoEnabled)
                 {
                     int vramMb = Json.Int(Json.PathGetRaw(hwReport, "gpu.vramMb"), 0);
@@ -1102,6 +1108,7 @@ namespace HaruLauncher
                         gamePid = pid;
                         Optimizer.NotifyGameStarted(pid, buildId);
                         if (String.IsNullOrEmpty(metricsFile)) DiscordPresence.Start(pid, online);
+                        StartCompanionHelpers(Path.GetDirectoryName(exe), session);
                         WriteConsole(session, "Processo iniciado · PID " + pid + (budgetArgs.Length > 0 ? " · VRAM Guard:" + budgetArgs : ""));
                         process.BeginOutputReadLine();
                         process.BeginErrorReadLine();
@@ -1125,6 +1132,7 @@ namespace HaruLauncher
                             if (session == consoleSession) consoleExitCode = exitCode;
                             WriteConsole(session, "Processo encerrado · código " + exitCode);
                         }
+                        StopCompanionHelpers();
                         lock (Updates.FilesLock) {
                             if (gamePid == pid) {
                                 gamePid = 0;
@@ -1172,6 +1180,182 @@ namespace HaruLauncher
                 if(File.Exists(SessionPath))File.Replace(tmp,SessionPath,null);
                 else File.Move(tmp,SessionPath);
             }catch(Exception ex){Log.Write("sessions",ex.Message);}
+        }
+
+        private static void StopCompanionHelpers()
+        {
+            Process proc = null;
+            lock (ConsoleLock)
+            {
+                proc = companionProcess;
+                companionProcess = null;
+            }
+            if (proc != null)
+            {
+                try
+                {
+                    if (!proc.HasExited) proc.Kill();
+                }
+                catch { }
+                try { proc.Dispose(); } catch { }
+            }
+        }
+
+        private static string FindPythonExecutable()
+        {
+            List<string> candidates = new List<string>();
+            try
+            {
+                string parent = Path.GetDirectoryName(Paths.Root.TrimEnd('\\'));
+                if (!string.IsNullOrEmpty(parent))
+                    candidates.Add(Path.Combine(parent, "HaruTools", "mcp-env", "Scripts", "python.exe"));
+                string localPy = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Python");
+                if (Directory.Exists(localPy))
+                {
+                    foreach (string dir in Directory.GetDirectories(localPy, "Python*"))
+                        candidates.Add(Path.Combine(dir, "python.exe"));
+                }
+            }
+            catch { }
+            foreach (string c in candidates)
+            {
+                if (!string.IsNullOrEmpty(c) && File.Exists(c)) return c;
+            }
+            string pathEnv = Environment.GetEnvironmentVariable("PATH") ?? "";
+            foreach (string dir in pathEnv.Split(';'))
+            {
+                string clean = dir.Trim();
+                if (clean.Length == 0) continue;
+                try
+                {
+                    string pyExe = Path.Combine(clean, "python.exe");
+                    if (File.Exists(pyExe)) return pyExe;
+                }
+                catch { }
+            }
+            try
+            {
+                string winDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+                string pyLauncher = Path.Combine(winDir, "py.exe");
+                if (File.Exists(pyLauncher)) return pyLauncher;
+            }
+            catch { }
+            return "";
+        }
+
+        private static void SeedHelperKeysIfMissing(string helperDir)
+        {
+            try
+            {
+                string keysFile = Path.Combine(helperDir, "keys.env");
+                if (File.Exists(keysFile)) return;
+                string userEnv = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".env");
+                List<string> found = new List<string>();
+                if (File.Exists(userEnv))
+                {
+                    foreach (string raw in File.ReadAllLines(userEnv, System.Text.Encoding.UTF8))
+                    {
+                        string t = raw.Trim();
+                        if (t.StartsWith("GEMINI_API_KEY=", StringComparison.OrdinalIgnoreCase) ||
+                            t.StartsWith("ELEVENLABS_API_KEY=", StringComparison.OrdinalIgnoreCase))
+                            found.Add(t);
+                    }
+                }
+                string envGem = Environment.GetEnvironmentVariable("GEMINI_API_KEY");
+                if (found.Count == 0 && !string.IsNullOrEmpty(envGem))
+                    found.Add("GEMINI_API_KEY=" + envGem.Trim());
+                if (found.Count > 0)
+                    File.WriteAllLines(keysFile, found.ToArray(), new System.Text.UTF8Encoding(false));
+            }
+            catch { }
+        }
+
+        private static void StartCompanionHelpers(string binDir, int session)
+        {
+            StopCompanionHelpers();
+            try
+            {
+                if (string.IsNullOrEmpty(binDir) || !Directory.Exists(binDir)) return;
+                string scriptsDir = Path.Combine(binDir, "scripts");
+                if (!File.Exists(Path.Combine(scriptsDir, "ai_npcs.luau"))) return;
+
+                string helperPy = "";
+                string modRoot = "";
+                foreach (Dictionary<string, object> m in LocalMods.List())
+                {
+                    if (!Json.Bool(Json.Opt(m, "enabled"), false)) continue;
+                    string payload = Json.Str(Json.Opt(m, "payload"), "");
+                    string hit = LocalMods.FindAiHelperPy(payload);
+                    if (hit.Length > 0)
+                    {
+                        helperPy = hit;
+                        modRoot = LiveSync.UnwrapPayloadRoot(payload);
+                        break;
+                    }
+                }
+                if (helperPy.Length == 0) return;
+
+                try
+                {
+                    if (modRoot.Length > 0 && Directory.Exists(modRoot))
+                        File.WriteAllText(Path.Combine(modRoot, "scripts-dir.txt"), scriptsDir + "\r\n", new System.Text.UTF8Encoding(false));
+                }
+                catch { }
+
+                string helperDir = Path.GetDirectoryName(helperPy);
+                SeedHelperKeysIfMissing(helperDir);
+                bool hasKey, needsStudio;
+                LocalMods.ReadAiKeysStatus(helperPy, out hasKey, out needsStudio);
+                if (!hasKey)
+                {
+                    WriteConsole(session, "[AI NPCs] Configure sua chave gratuita AIza... do Google AI Studio na aba Meus Mods -> 'Configurar IA' para ativar falas por IA.");
+                    return;
+                }
+
+                string python = FindPythonExecutable();
+                if (python.Length == 0)
+                {
+                    WriteConsole(session, "[AI NPCs] Python 3.10+ não encontrado no PC. Instale em python.org para usar conversas com NPCs.");
+                    return;
+                }
+
+                ProcessStartInfo csi = new ProcessStartInfo(python, "-u \"" + helperPy + "\" --scripts \"" + scriptsDir + "\"");
+                csi.WorkingDirectory = helperDir;
+                csi.UseShellExecute = false;
+                csi.CreateNoWindow = true;
+                csi.RedirectStandardOutput = true;
+                csi.RedirectStandardError = true;
+                Process helperProc = new Process { StartInfo = csi };
+                bool warnedKey = false;
+                DataReceivedEventHandler onLine = delegate(object s, DataReceivedEventArgs e)
+                {
+                    if (e.Data == null) return;
+                    WriteConsole(session, "[AI NPCs] " + e.Data);
+                    if (!warnedKey && (e.Data.IndexOf("403 PERMISSION_DENIED", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                       e.Data.IndexOf("GEMINI_API_KEY is not set", StringComparison.OrdinalIgnoreCase) >= 0))
+                    {
+                        warnedKey = true;
+                        WriteConsole(session, "[AI NPCs] Gere uma chave gratuita AIza... em https://aistudio.google.com/apikey e clique em 'Configurar IA' na aba Meus Mods.");
+                    }
+                };
+                helperProc.OutputDataReceived += onLine;
+                helperProc.ErrorDataReceived += onLine;
+                if (helperProc.Start())
+                {
+                    companionProcess = helperProc;
+                    helperProc.BeginOutputReadLine();
+                    helperProc.BeginErrorReadLine();
+                    WriteConsole(session, "[AI NPCs] Companion iniciado em segundo plano (aperte MOUSE4 perto de um NPC).");
+                }
+                else
+                {
+                    helperProc.Dispose();
+                }
+            }
+            catch (Exception ex)
+            {
+                WriteConsole(session, "[AI NPCs] Falha ao iniciar companion: " + ex.Message);
+            }
         }
 
         public static List<Dictionary<string, object>> MultiplayerMods()

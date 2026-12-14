@@ -1734,6 +1734,14 @@ function renderLocalMods() {
       ? tr('Injected automatically into all compatible ports.', 'Injetado automaticamente em todos os ports compatíveis.')
       : tr('Companion data & config folder synced to ports.', 'Pasta de dados/configuração sincronizada nos ports.'));
 
+    const aiBadge = mod.hasAiHelper
+      ? (mod.aiKeyNeedsStudio
+        ? `<span class="badge warn" title="${esc(tr('Google Cloud key without free tier; create a free AIza... key at aistudio.google.com/apikey', 'Chave Google Cloud sem free tier; crie uma chave gratuita AIza... em aistudio.google.com/apikey'))}">${esc(tr('Use AIza… key (AI Studio)', 'Usar chave AIza… (AI Studio)'))}</span>`
+        : (mod.aiKeyConfigured
+          ? `<span class="badge ok">${esc(tr('Gemini ready (MOUSE4)', 'Gemini pronto (MOUSE4)'))}</span>`
+          : `<span class="badge warn">${esc(tr('Set Gemini key', 'Falta chave Gemini'))}</span>`))
+      : '';
+
     return `
     <div class="inst-mod-card ${enabled ? 'is-on' : 'is-off'}">
       <div class="inst-mod-top">
@@ -1749,9 +1757,11 @@ function renderLocalMods() {
       <p class="card-desc">${esc(String(desc).slice(0, 140))}</p>
       <div class="chip-row">
         ${plugins.slice(0, 3).map(p => `<span class="badge pink">${esc(p)}</span>`).join('')}
+        ${aiBadge}
         <span class="badge">${mod.files} ${esc(tr(mod.files === 1 ? 'file' : 'files', mod.files === 1 ? 'arquivo' : 'arquivos'))}</span>
       </div>
       <div class="inst-mod-foot">
+        ${mod.hasAiHelper ? `<button type="button" class="outline-btn small js-local-aikeys" data-id="${esc(mod.id)}">🔑 ${esc(tr('Configure AI', 'Configurar IA'))}</button>` : ''}
         <button type="button" class="ghost-btn small js-local-open" data-path="${esc(mod.path)}">${esc(tr('Folder', 'Abrir pasta'))}</button>
         <button type="button" class="ghost-btn small danger js-local-remove" data-id="${esc(mod.id)}">${esc(tr('Remove', 'Remover'))}</button>
       </div>
@@ -1764,6 +1774,26 @@ function renderLocalMods() {
       const id = btn.getAttribute('data-id');
       const nextEnabled = btn.getAttribute('data-current') !== '1';
       await toggleAnyMod(id, nextEnabled);
+    };
+  });
+  grid.querySelectorAll('.js-local-aikeys').forEach(btn => {
+    btn.onclick = async () => {
+      const id = btn.getAttribute('data-id');
+      const gemini = window.prompt(tr(
+        'Paste your free Google AI Studio key (AIza... from https://aistudio.google.com/apikey):',
+        'Cole sua chave gratuita do Google AI Studio (começa com AIza... em https://aistudio.google.com/apikey):'
+      ));
+      if (gemini === null) return;
+      const eleven = window.prompt(tr(
+        'Optional — ElevenLabs API key for spoken NPC voices (leave blank for on-screen text):',
+        'Opcional — chave ElevenLabs para voz falada dos NPCs (deixe em branco para texto na tela):'
+      ));
+      const res = await api('/api/local-mods/ai-keys', {
+        method: 'POST',
+        body: { id, geminiKey: gemini.trim(), elevenKey: (eleven || '').trim() }
+      });
+      toast(res.ok ? res.message : (res.error || 'Falha ao salvar chave.'), res.ok ? (res.needsStudio ? 'warn' : 'ok') : 'err');
+      loadLocalMods();
     };
   });
   grid.querySelectorAll('.js-local-remove').forEach(btn => {
