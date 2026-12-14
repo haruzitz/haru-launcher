@@ -25,7 +25,7 @@ if(Test-Path web/assets/fonts){Copy-Item web/assets/fonts "$stage/web/assets/fon
 if(Test-Path saves/presets){New-Item -ItemType Directory -Force "$stage/saves" | Out-Null; Copy-Item saves/presets "$stage/saves/presets" -Recurse}
 New-Item -ItemType Directory -Force cache,"$stage/cache" | Out-Null
 $baselineAssets = @(
-  @{ Name='truekeys-0.4.1-windows.zip'; Url='https://github.com/FiveNine/truekeys/releases/download/v0.4.1/truekeys-0.4.1-windows.zip'; Hash='35CD3A0456836B48788AD5BF694110161495C8B5A0F8CA1799CE5328D5F4CFDD' },
+  @{ Name='truekeys-0.4.4-windows.zip'; Url='https://github.com/FiveNine/truekeys/releases/download/v0.4.4/truekeys-0.4.4-windows.zip'; Hash='07ACA668F166BD896512E932180BB188855A1E194ADD10555A74284DA28CE8D5' },
   @{ Name='GTA-VI-Controller-Icons-v0.8.11-Windows-x64.zip'; Url='https://github.com/thyaguster/gta-vi-controller-icons-mod/releases/download/v0.8.11/GTA-VI-Controller-Icons-v0.8.11-Windows-x64.zip'; Hash='1940C962394049ECB85EE4CD7A93441E8BB074BD4A9D94F40CF64127F6FD2598' },
   @{ Name='NativeSettings-vise-v0.2.1.zip'; Url='https://git.gtahub.st/rdtg/native-settings/releases/download/release3/NativeSettings-vise-v0.2.1.zip'; Hash='A6630A414CAC2F0E3DC10C835FBEC04F441FB6A98F66C35F52A81AEE5C788952' },
   @{ Name='NativeSettings-scripthookvi-v0.2.1.zip'; Url='https://git.gtahub.st/rdtg/native-settings/releases/download/release3/NativeSettings-scripthookvi-v0.2.1.zip'; Hash='AB5B996A1862FAB4D19498D18BFB8ECAC3A1DF312639488FC6C46150717353E1' },

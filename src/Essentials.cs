@@ -39,7 +39,7 @@ public static class Essentials {
     internal static readonly Package viceCrash=new Package("crash","PEVsufferer/ViceCrash","1.2.0","ViceCrash-v1.2.0-win64.zip","65CDF5E0C396DB177FBA241D058F922E73400C643BB80134884D17F1C7243826");
     internal static readonly Package viceMon=new Package("vicemon","PEVsufferer/ViceMon","1.2.0","ViceMon-v1.2.0-win64.zip","FD612BE2DADC7F7FBE5216814D8E3E6FF9CB19A935BEF525A4D8B87A4CDFC055");
     internal static readonly Package[] baseline={
-        new Package("keys","FiveNine/truekeys","0.4.1","truekeys-0.4.1-windows.zip","35CD3A0456836B48788AD5BF694110161495C8B5A0F8CA1799CE5328D5F4CFDD"),
+        new Package("keys","FiveNine/truekeys","0.4.4","truekeys-0.4.4-windows.zip","07ACA668F166BD896512E932180BB188855A1E194ADD10555A74284DA28CE8D5"),
         new Package("hook","modpapi/scripthook-vi","0.5.0","scripthook-vi-0.5.0-runner.zip","AA51036E2777E8A7872F68914FDCFED86E26086E07459AEE1349712C1C5E515C"),
         nativeHook,
         new Package("icons","thyaguster/gta-vi-controller-icons-mod","0.8.11","GTA-VI-Controller-Icons-v0.8.11-Windows-x64.zip","1940C962394049ECB85EE4CD7A93441E8BB074BD4A9D94F40CF64127F6FD2598"),
@@ -64,18 +64,24 @@ public static class Essentials {
     static int failed;
     static Package Find(Package p){
         var info=p.Id=="native"?Json.Obj(Json.Parse(Net.Get("https://git.gtahub.st/api/v1/repos/rdtg/native-settings/releases/latest",15000))):Mods.LatestRelease(p.Repo,true);
+        if(info==null||info.Count==0)return null;
         string pattern="^"+Regex.Escape(p.Name).Replace(Regex.Escape(p.Version),@"(\d+\.\d+\.\d+)")+"$";
+        string tagVer="";
+        var tagMatch=Regex.Match(Field(info,"tag_name"),@"(\d+\.\d+\.\d+)");
+        if(tagMatch.Success)tagVer=tagMatch.Groups[1].Value;
         foreach(Map asset in Json.List(Json.Opt(info,"assets"))){
             string name=Field(asset,"name");
             var match=Regex.Match(name,pattern);
             if(!match.Success)continue;
-            string v=match.Groups[1].Value;
+            string v=(match.Groups.Count>1&&match.Groups[1].Success)?match.Groups[1].Value:tagVer;
+            if(string.IsNullOrEmpty(v))return p;
             if(new Version(v)<=new Version(p.Version))return p;
             string digest=Field(asset,"digest").Replace("sha256:","").ToUpperInvariant();
             if(!Regex.IsMatch(digest,"^[A-F0-9]{64}$") && p.Id!="native")continue;
             var result=new Package(p.Id,p.Repo,v,name,digest);
             string url=Field(asset,"browser_download_url");
             if(p.Id=="native"&&Regex.IsMatch(url,@"^https://git\.gtahub\.st/rdtg/native-settings/releases/download/[\w.-]+/"+Regex.Escape(name)+"$"))result.Url=url;
+            else if(url!=result.Url&&Regex.IsMatch(url,@"^https://github\.com/"+Regex.Escape(p.Repo)+@"/releases/download/[^/]+/"+Regex.Escape(name)+"$"))result.Url=url;
             if(url==result.Url)return result;
         }
         return null;
@@ -96,11 +102,11 @@ public static class Essentials {
                     string repo=Field(m,"repo"), current=Field(m,"version");
                     if(!Regex.IsMatch(repo,@"^[\w.-]+/[\w.-]+$")||current=="")continue;
                     string v=Field(Mods.LatestRelease(repo,true),"tag_name");
-                    if(v==""){errors++;continue;}
+                    if(v=="")continue;
                     Version oldVer,newVer;
                     if(v!=current&&(!Version.TryParse(v.TrimStart('v'),out newVer)||!Version.TryParse(current.TrimStart('v'),out oldVer)||newVer>oldVer))
                         list.Add(new Map{{"name",Field(m,"name")},{"id",Field(m,"id")},{"targetBuild",Field(m,"targetBuild")},{"version",v}});
-                } catch{errors++;}
+                } catch{}
             }finally{lock(gate){catalog=list;failed=errors;checking=false;checkedAt=DateTime.UtcNow;}}
         });
     }
@@ -498,7 +504,14 @@ public static class Essentials {
                 foreach(var p in baseline){
                     bool modOn=IsModEnabled(p.Id);
                     if(p.Id=="keys"){
-                        if(modOn && (update || TrueKeys.InstalledVersion()==""))TrueKeys.ApplyPackage(p);
+                        Package keysNext=null;
+                        if(update)lock(gate)latest.TryGetValue(p.Id,out keysNext);
+                        Package keysTarget=(update&&keysNext!=null)?keysNext:p;
+                        string curKeys=TrueKeys.InstalledVersion();
+                        bool needKeys=curKeys==""||
+                            new Version(curKeys)<new Version(p.Version)||
+                            (update&&new Version(curKeys)<new Version(keysTarget.Version));
+                        if(modOn && needKeys)TrueKeys.ApplyPackage(keysTarget);
                         continue;
                     }
                     if(bin=="")continue;
