@@ -1,7 +1,7 @@
 (()=>{
  const panel=document.getElementById('essentials');
  const t=(en,pt)=>document.documentElement.lang.startsWith('pt')?pt:en;
- const names={keys:'TrueKeys',hook:'ScriptHook VI',native:'Native Settings',icons:'Controller Icons',rpc:'Discord Rich Presence',crash:'ViceCrash (Diagnóstico)',interiors:'Open All Interiors',vicemon:'ViceMon (FPS/CSV)'};
+ const names={keys:'TrueKeys',hook:'ScriptHook VI',native:'Native Settings',icons:'Controller Icons',rpc:'Discord Rich Presence',crash:'ViceCrash (Diagnóstico)',vicemon:'ViceMon (FPS/CSV)'};
  const post=(path,body)=>api(path,{method:'POST',body});
  let last='',busy=false,loading=false,notifiedApp='';
  const badge=document.createElement('button');

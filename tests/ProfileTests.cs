@@ -352,9 +352,9 @@ class ProfileTests
                   "PrepareDiscordRpcForLaunch deploys discord_rpc.luau, gta6_rpc.exe & clancy config.json");
         }
 
-        // Regression test 4: PortWatch Power Pack (ViceCrash, Open All Interiors, ViceMon opt-in, PcReadiness, Conflict Shield & Crash Doctor)
-        Check(Essentials.IsModEnabled("crash") && Essentials.IsModEnabled("interiors") && !Essentials.IsModEnabled("vicemon"),
-              "crash/interiors default ON while vicemon overlay defaults OFF");
+        // Regression test 4: PortWatch Power Pack (ViceCrash, ViceMon opt-in, PcReadiness, Conflict Shield & Crash Doctor)
+        Check(Essentials.IsModEnabled("crash") && !Essentials.IsModEnabled("vicemon"),
+              "crash defaults ON while vicemon overlay defaults OFF");
         Check(Optimizer.PcReadiness(hw).Count >= 5, "PcReadiness returns >= 5 hardware/system checks");
         var cleanConflicts = Optimizer.ScanModConflicts("clancy");
         Check(cleanConflicts.ContainsKey("ok") && cleanConflicts["issues"] is System.Collections.Generic.List<Map>, "ScanModConflicts returns structured payload");
