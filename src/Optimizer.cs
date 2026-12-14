@@ -102,7 +102,270 @@ namespace HaruLauncher
             status["vramGuard"] = RecommendedVramGuard(hw);
             status["session"] = SessionSnapshot();
             status["tempCache"] = TempCacheSummary();
+            status["pcReadiness"] = PcReadiness(hw);
+            status["conflicts"] = ScanModConflicts("");
+            status["lastCrash"] = LatestCrashReport(14);
             return status;
+        }
+
+        public static List<Dictionary<string, object>> PcReadiness(Dictionary<string, object> hw)
+        {
+            var list = new List<Dictionary<string, object>>();
+            if (hw == null) hw = Hardware.Report();
+
+            bool hags = false;
+            try
+            {
+                object v = Microsoft.Win32.Registry.GetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\GraphicsDrivers", "HwSchMode", 0);
+                hags = v != null && Convert.ToInt32(v, CultureInfo.InvariantCulture) == 2;
+            }
+            catch { }
+            list.Add(new Dictionary<string, object> {
+                { "id", "hags" }, { "label", "HAGS (GPU)" }, { "ok", hags },
+                { "value", hags ? "Ativo" : "Desligado" }
+            });
+
+            bool gm = GameModeEnabled();
+            list.Add(new Dictionary<string, object> {
+                { "id", "gamemode" }, { "label", "Modo de Jogo" }, { "ok", gm },
+                { "value", gm ? "Ativo" : "Desligado" }
+            });
+
+            bool vcpp = File.Exists(Path.Combine(Environment.SystemDirectory, "vcruntime140_1.dll"));
+            list.Add(new Dictionary<string, object> {
+                { "id", "vcpp" }, { "label", "VC++ x64" }, { "ok", vcpp },
+                { "value", vcpp ? "Instalado" : "Ausente" }
+            });
+
+            bool avx2 = Json.Bool(Json.PathGetRaw(hw, "features.avx2"), false);
+            list.Add(new Dictionary<string, object> {
+                { "id", "avx2" }, { "label", "CPU AVX2" }, { "ok", avx2 },
+                { "value", avx2 ? "Suportado" : "Ausente" }
+            });
+
+            bool ssd = Json.Bool(Json.PathGetRaw(hw, "disk.isSsd"), false);
+            list.Add(new Dictionary<string, object> {
+                { "id", "ssd" }, { "label", "Armazenamento" }, { "ok", ssd },
+                { "value", ssd ? "SSD" : "HD" }
+            });
+
+            int ramMb = Json.Int(Json.PathGetRaw(hw, "ram.totalMb"), 0);
+            list.Add(new Dictionary<string, object> {
+                { "id", "ram" }, { "label", "Memória RAM" }, { "ok", ramMb >= 15000 },
+                { "value", Math.Max(1, (int)Math.Round(ramMb / 1024.0)) + " GB" }
+            });
+            return list;
+        }
+
+        public static Dictionary<string, object> ScanModConflicts(string buildId)
+        {
+            string target = string.IsNullOrEmpty(buildId) ? Json.Str(Config.Get("build.selected", ""), "") : buildId;
+            if (string.IsNullOrEmpty(target) || !Directory.Exists(Path.Combine(Paths.Builds, target)))
+            {
+                foreach (var b in Builds.Installed())
+                {
+                    string id = Json.Str(Json.Opt(b, "id"), "");
+                    if (!string.IsNullOrEmpty(id) && id != Builds.VodkaId) { target = id; break; }
+                }
+            }
+
+            var dxgiHolders = new List<string>();
+            var xinputHolders = new List<string>();
+            var trainerMenus = new List<string>();
+            try
+            {
+                foreach (var m in LocalMods.List())
+                {
+                    if (!Json.Bool(Json.Opt(m, "enabled"), false)) continue;
+                    string name = Json.Str(Json.Opt(m, "name"), Json.Str(Json.Opt(m, "id"), "Mod"));
+                    string payload = Json.Str(Json.Opt(m, "payload"), "");
+                    if (string.IsNullOrEmpty(payload) || !Directory.Exists(payload)) continue;
+                    string[] files = Directory.GetFiles(payload, "*", SearchOption.AllDirectories);
+                    bool hasDxgi = false, hasXinput = false, isTrainer = false;
+                    foreach (string f in files)
+                    {
+                        string leaf = Path.GetFileName(f).ToLowerInvariant();
+                        if (leaf == "dxgi.dll") hasDxgi = true;
+                        else if (leaf == "xinput1_4.dll") hasXinput = true;
+                        else if (leaf == "gtm_host.dll" || leaf == "kerosene.asi" || leaf == "menyoo.asi" || leaf == "vimenu.asi" || leaf == "palmline.dll")
+                            isTrainer = true;
+                    }
+                    if (!isTrainer)
+                    {
+                        string lowName = name.ToLowerInvariant();
+                        if (lowName.Contains("kerosene") || lowName.Contains("menyoo") || lowName.Contains("trainer") || lowName.Contains("mod menu") || lowName.Contains("gtm") || lowName.Contains("palmline"))
+                            isTrainer = true;
+                    }
+                    if (hasDxgi) dxgiHolders.Add(name);
+                    if (hasXinput) xinputHolders.Add(name);
+                    if (isTrainer) trainerMenus.Add(name);
+                }
+            }
+            catch { }
+
+            string binDir = "";
+            if (!string.IsNullOrEmpty(target))
+            {
+                string cand = Path.Combine(Paths.Builds, target, "bin");
+                binDir = Directory.Exists(cand) ? cand : Path.Combine(Paths.Builds, target);
+            }
+
+            var issues = new List<Dictionary<string, object>>();
+            if (Essentials.IsModEnabled("icons") && dxgiHolders.Count > 0)
+            {
+                issues.Add(new Dictionary<string, object> {
+                    { "severity", "warn" },
+                    { "code", "dxgi" },
+                    { "title", "Conflito de proxy dxgi.dll" },
+                    { "detail", "Controller Icons e " + string.Join(", ", dxgiHolders.ToArray()) + " usam dxgi.dll. Desative um deles se o outro não abrir." }
+                });
+            }
+            else if (dxgiHolders.Count > 1)
+            {
+                issues.Add(new Dictionary<string, object> {
+                    { "severity", "warn" },
+                    { "code", "dxgi-multi" },
+                    { "title", "Múltiplos mods usam dxgi.dll" },
+                    { "detail", string.Join(", ", dxgiHolders.ToArray()) + " disputam o mesmo proxy dxgi.dll." }
+                });
+            }
+            if (xinputHolders.Count > 0 && (!string.IsNullOrEmpty(binDir) && File.Exists(Path.Combine(binDir, "vise_core.dll")) || Essentials.IsModEnabled("native") || Essentials.IsModEnabled("rpc")))
+            {
+                issues.Add(new Dictionary<string, object> {
+                    { "severity", "warn" },
+                    { "code", "xinput" },
+                    { "title", "Conflito com VISE (xinput1_4.dll)" },
+                    { "detail", string.Join(", ", xinputHolders.ToArray()) + " substitui xinput1_4.dll e pode impedir scripts VISE." }
+                });
+            }
+            if (!string.IsNullOrEmpty(binDir) && File.Exists(Path.Combine(binDir, "vise_core.dll")) && File.Exists(Path.Combine(binDir, "shvi", "ScriptHookVI.dll")))
+            {
+                issues.Add(new Dictionary<string, object> {
+                    { "severity", "warn" },
+                    { "code", "shvi-vise" },
+                    { "title", "VISE e ScriptHook VI misturados" },
+                    { "detail", "Use 'Sincronizar tudo' ou inicie o jogo para limpar o ScriptHook antigo." }
+                });
+            }
+            if (trainerMenus.Count > 1)
+            {
+                issues.Add(new Dictionary<string, object> {
+                    { "severity", "info" },
+                    { "code", "trainers" },
+                    { "title", "Vários mod menus ativos" },
+                    { "detail", string.Join(", ", trainerMenus.ToArray()) + " podem compartilhar atalhos ou hooks parecidos." }
+                });
+            }
+
+            return new Dictionary<string, object> {
+                { "ok", issues.Count == 0 },
+                { "build", target },
+                { "issues", issues }
+            };
+        }
+
+        public static Dictionary<string, object> LatestCrashReport(int maxAgeDays)
+        {
+            var res = new Dictionary<string, object> {
+                { "found", false },
+                { "viewerAvailable", File.Exists(Essentials.ViceCrashUiPath()) }
+            };
+            try
+            {
+                string crashDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ViceSuite", "ViceCrash");
+                if (!Directory.Exists(crashDir)) return res;
+
+                FileInfo newest = null;
+                foreach (string ext in new[] { "*.json", "*.log" })
+                {
+                    foreach (string f in Directory.GetFiles(crashDir, ext, SearchOption.TopDirectoryOnly))
+                    {
+                        FileInfo fi = new FileInfo(f);
+                        if (newest == null || fi.LastWriteTimeUtc > newest.LastWriteTimeUtc) newest = fi;
+                    }
+                }
+                if (newest == null) return res;
+                double ageDays = (DateTime.UtcNow - newest.LastWriteTimeUtc).TotalDays;
+                if (maxAgeDays > 0 && ageDays > maxAgeDays) return res;
+
+                string text = "";
+                using (var fs = new FileStream(newest.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                using (var sr = new StreamReader(fs))
+                {
+                    char[] buf = new char[65536];
+                    int read = sr.Read(buf, 0, buf.Length);
+                    text = new string(buf, 0, read);
+                }
+
+                string summary = "";
+                string module = "";
+                bool vramOver = text.IndexOf("VRAM OVER-BUDGET", StringComparison.OrdinalIgnoreCase) >= 0;
+
+                if (newest.Extension.Equals(".json", StringComparison.OrdinalIgnoreCase))
+                {
+                    try
+                    {
+                        var doc = Json.Obj(Json.Parse(text));
+                        summary = Json.Str(Json.Opt(doc, "diagnosis"), Json.Str(Json.Opt(doc, "summary"), Json.Str(Json.Opt(doc, "exception"), "")));
+                        module = Json.Str(Json.Opt(doc, "faultingModule"), Json.Str(Json.Opt(doc, "module"), ""));
+                    }
+                    catch { }
+                }
+                if (summary.Length == 0)
+                {
+                    foreach (string line in text.Split('\n'))
+                    {
+                        string t = line.Trim();
+                        if (t.IndexOf("Exception", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            t.IndexOf("Probable", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            t.IndexOf("Reason", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            t.IndexOf("DRED", StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            summary = t.Length > 140 ? t.Substring(0, 140) : t;
+                            break;
+                        }
+                    }
+                }
+                if (module.Length == 0)
+                {
+                    Match m = Regex.Match(text, @"([\w.-]+\.(?:asi|dll))\+0x[0-9a-fA-F]+");
+                    if (m.Success) module = m.Groups[1].Value;
+                }
+                if (summary.Length == 0) summary = "Relatório de crash registrado pelo ViceCrash.";
+
+                res["found"] = true;
+                res["at"] = newest.LastWriteTime.ToString("dd/MM HH:mm", CultureInfo.InvariantCulture);
+                res["ageSeconds"] = Math.Max(0, (long)(DateTime.UtcNow - newest.LastWriteTimeUtc).TotalSeconds);
+                res["summary"] = summary;
+                res["module"] = module;
+                res["vramOverBudget"] = vramOver;
+                res["path"] = newest.FullName;
+            }
+            catch { }
+            return res;
+        }
+
+        public static string DiagnoseExitCode(int exitCode)
+        {
+            if (exitCode == 0) return "";
+            var report = LatestCrashReport(1);
+            if (Json.Bool(Json.Opt(report, "found"), false) && Json.Int(Json.Opt(report, "ageSeconds"), 9999) <= 120)
+            {
+                string mod = Json.Str(Json.Opt(report, "module"), "");
+                bool vram = Json.Bool(Json.Opt(report, "vramOverBudget"), false);
+                return "[Crash Doctor] " + Json.Str(Json.Opt(report, "summary"), "Crash capturado") +
+                    (mod.Length > 0 ? " · Módulo: " + mod : "") +
+                    (vram ? " · VRAM acima do limite" : "");
+            }
+            if (exitCode == -1073741819)
+                return "[Crash Doctor] Acesso inválido à memória (0xC0000005) — confira conflitos de mods na aba Otimizar ou reduza o preset.";
+            if (exitCode == -2005270523 || exitCode == -2005270522)
+                return "[Crash Doctor] GPU reiniciada pelo DirectX 12 (DXGI Device Removed) — tente reduzir as texturas/sombras.";
+            if (exitCode == -1073741515)
+                return "[Crash Doctor] DLL ausente (0xC0000135) — verifique o pacote Visual C++ x64.";
+            if (exitCode == -1073741795)
+                return "[Crash Doctor] Instrução não suportada (0xC000001D) — verifique suporte AVX2 da CPU.";
+            return "";
         }
 
         public static Dictionary<string, object> RamInfo()

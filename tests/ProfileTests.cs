@@ -352,6 +352,19 @@ class ProfileTests
                   "PrepareDiscordRpcForLaunch deploys discord_rpc.luau, gta6_rpc.exe & clancy config.json");
         }
 
-        Console.WriteLine("Native toggle, future LARP profile, duplicate protection, universal port install, VODKA warmup, LiveSync, 3% save, Smart Optimizer, GTM layout, VISE 0.5.2 & Discord RPC passed");
+        // Regression test 4: PortWatch Power Pack (ViceCrash, Open All Interiors, ViceMon opt-in, PcReadiness, Conflict Shield & Crash Doctor)
+        Check(Essentials.IsModEnabled("crash") && Essentials.IsModEnabled("interiors") && !Essentials.IsModEnabled("vicemon"),
+              "crash/interiors default ON while vicemon overlay defaults OFF");
+        Check(Optimizer.PcReadiness(hw).Count >= 5, "PcReadiness returns >= 5 hardware/system checks");
+        var cleanConflicts = Optimizer.ScanModConflicts("clancy");
+        Check(cleanConflicts.ContainsKey("ok") && cleanConflicts["issues"] is System.Collections.Generic.List<Map>, "ScanModConflicts returns structured payload");
+        string fakeDxgiMod = Path.Combine(Workspace.ModsLocal, "dxgi-conflict-test");
+        Touch(Path.Combine(fakeDxgiMod, "payload", "dxgi.dll"));
+        var dxgiConflict = Optimizer.ScanModConflicts("clancy");
+        Directory.Delete(fakeDxgiMod, true);
+        Check(!Json.Bool(Json.Opt(dxgiConflict, "ok"), true), "ScanModConflicts detects dxgi.dll conflict with Controller Icons");
+        Check(Optimizer.DiagnoseExitCode(-1073741819).Contains("0xC0000005"), "DiagnoseExitCode explains Access Violation");
+
+        Console.WriteLine("Native toggle, future LARP profile, duplicate protection, universal port install, VODKA warmup, LiveSync, 3% save, Smart Optimizer, GTM layout, VISE 0.5.2, Discord RPC & PortWatch Power Pack passed");
     }
 }

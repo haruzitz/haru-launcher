@@ -2637,6 +2637,61 @@ function renderOptimizerPage() {
     <div class="grid-2" style="margin-top:16px">
       <section class="panel">
         <div class="panel-head-inline">
+          <h3 class="panel-title">${esc(tr('PC Readiness', 'Prontidão do PC'))}</h3>
+          <span class="badge ok">${esc((d.pcReadiness || []).filter(x => x.ok).length + '/' + (d.pcReadiness || []).length)}</span>
+        </div>
+        <div class="spec-list">
+          ${(d.pcReadiness || []).map(x => `
+            <div class="spec-row">
+              <strong>${esc(x.label)}</strong>
+              <span class="badge ${x.ok ? 'ok' : ''}">${esc(x.value)}</span>
+            </div>
+          `).join('')}
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head-inline">
+          <h3 class="panel-title">${esc(tr('Conflict Shield & Crash Doctor', 'Escudo de Conflitos & Crash Doctor'))}</h3>
+          ${(d.lastCrash && d.lastCrash.viewerAvailable) ? `<button type="button" class="ghost-btn small" id="optBtnCrashViewer">${esc(tr('Open ViceCrash', 'Abrir ViceCrash'))}</button>` : ''}
+        </div>
+        <div class="spec-list">
+          <div class="spec-row">
+            <div>
+              <strong>${esc(d.conflicts?.ok ? tr('No mod conflicts detected', 'Nenhum conflito de mods detectado') : tr('Attention recommended', 'Atenção recomendada'))}</strong>
+              <small class="muted">${esc(d.conflicts?.build ? (tr('Active build: ', 'Build ativa: ') + d.conflicts.build) : tr('Checking active mods', 'Verificando mods ativos'))}</small>
+            </div>
+            <span class="badge ${d.conflicts?.ok ? 'ok' : ''}">${esc(d.conflicts?.ok ? tr('Clean', 'Limpo') : ((d.conflicts?.issues || []).length + ' alerta(s)'))}</span>
+          </div>
+          ${(d.conflicts?.issues || []).map(iss => `
+            <div class="spec-row">
+              <div>
+                <strong>${esc(iss.title)}</strong>
+                <small class="muted">${esc(iss.detail)}</small>
+              </div>
+            </div>
+          `).join('')}
+          ${(d.lastCrash && d.lastCrash.found) ? `
+            <div class="spec-row">
+              <div>
+                <strong>${esc(tr('Last crash report', 'Último crash registrado') + ' · ' + (d.lastCrash.at || ''))}</strong>
+                <small class="muted">${esc((d.lastCrash.summary || '') + (d.lastCrash.module ? (' · ' + d.lastCrash.module) : ''))}</small>
+              </div>
+              ${d.lastCrash.vramOverBudget ? '<span class="badge">VRAM!</span>' : ''}
+            </div>
+          ` : `
+            <div class="spec-row">
+              <strong>${esc(tr('Crash history', 'Histórico de crashes'))}</strong>
+              <span class="badge ok">${esc(tr('No recent crashes', 'Nenhum crash recente'))}</span>
+            </div>
+          `}
+        </div>
+      </section>
+    </div>
+
+    <div class="grid-2" style="margin-top:16px">
+      <section class="panel">
+        <div class="panel-head-inline">
           <h3 class="panel-title">${esc(tr('Cache Hygiene (Safe)', 'Higiene de Caches (Segura)'))}</h3>
           <span class="badge ok">${esc(tr('Compiled Pipelines Protected', 'Pipelines Protegidos'))}</span>
         </div>
@@ -2708,6 +2763,13 @@ function renderOptimizerPage() {
       }
     );
   };
+  const crashBtn = document.getElementById('optBtnCrashViewer');
+  if (crashBtn) {
+    crashBtn.onclick = async () => {
+      const res = await api('/api/optimizer/open-crash-viewer', { method: 'POST', body: {} });
+      if (!res.ok) toast(res.error || 'Erro', 'err');
+    };
+  }
   document.getElementById('optBtnHighPower').onclick = async () => {
     const res = await api('/api/optimizer/power', { method: 'POST' });
     toast(res.ok ? res.message : res.error, res.ok ? 'ok' : 'err');

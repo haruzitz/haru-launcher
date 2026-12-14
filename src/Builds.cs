@@ -1167,6 +1167,11 @@ namespace HaruLauncher
                         {
                             if (session == consoleSession) consoleExitCode = exitCode;
                             WriteConsole(session, "Processo encerrado · código " + exitCode);
+                            if (exitCode != 0)
+                            {
+                                string diag = Optimizer.DiagnoseExitCode(exitCode);
+                                if (diag.Length > 0) WriteConsole(session, diag);
+                            }
                         }
                         StopCompanionHelpers();
                         lock (Updates.FilesLock) {

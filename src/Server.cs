@@ -404,6 +404,19 @@ namespace HaruLauncher
                 case "POST /api/optimizer/power": return Optimizer.SetHighPerformancePower();
                 case "POST /api/optimizer/mode": return Optimizer.SetMode(Json.Str(Json.Opt(ctx.Body, "mode"), "smart"));
                 case "POST /api/optimizer/clean-temp": return Optimizer.CleanTempCaches(Json.Bool(Json.Opt(ctx.Body, "includeDstorage"), false));
+                case "POST /api/optimizer/open-crash-viewer":
+                    {
+                        try
+                        {
+                            string ui = Essentials.ViceCrashUiPath();
+                            string crashDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ViceSuite", "ViceCrash");
+                            if (File.Exists(ui)) System.Diagnostics.Process.Start(ui);
+                            else if (Directory.Exists(crashDir)) System.Diagnostics.Process.Start("explorer.exe", "\"" + crashDir + "\"");
+                            else return Error("Nenhum relatório de crash encontrado.");
+                            return new Dictionary<string, object> { { "ok", true } };
+                        }
+                        catch (Exception ex) { return Error(ex.Message); }
+                    }
                 case "GET /api/optimizer/warmup":
                     {
                         var state = Optimizer.WarmupState();
