@@ -296,7 +296,7 @@ async function loadCommunityLive(force) {
 
 let syncPollingBusy = false;
 async function pollLiveSync() {
-  if (syncPollingBusy) return;
+  if (document.hidden || syncPollingBusy) return;
   syncPollingBusy = true;
   try {
     const data = await api('/api/sync/status');
@@ -335,7 +335,7 @@ function renderLiveSyncModal() {
   const comm = state.communityLive || {};
   const kpiBox = document.getElementById('liveSyncSummary');
   const toggle = document.getElementById('liveGlobalSyncToggle');
-  if (toggle) toggle.checked = sync.globalSettingsSync !== false;
+  if (toggle) toggle.checked = sync.globalSettingsSync === true;
 
   const save = sync.activeSave || state.activeSave || {};
   const saveLabel = save.hasSave
@@ -1279,7 +1279,7 @@ document.getElementById('homeBuilds').addEventListener('click', () => setTimeout
 
 async function refreshGameConsole() {
   const panel = document.getElementById('gameConsole');
-  if (!panel || !panel.open) return;
+  if (document.hidden || !panel || !panel.open) return;
   try {
     const data = await api('/api/launch/console');
     const output = document.getElementById('gameConsoleOutput');
@@ -2169,7 +2169,7 @@ function renderGraphicsOverview() {
   if (details) details.textContent = `${rec.gpuName || 'GPU'} (${rec.vramGb || '?'} GB VRAM · ${rec.ramGb || '?'} GB RAM) — ${isPt() ? (rec.reasonPt || '') : (rec.reasonEn || '')}`;
 
   const syncBox = document.getElementById('gfxSyncAllPorts');
-  if (syncBox) syncBox.checked = data.globalSync !== false;
+  if (syncBox) syncBox.checked = data.globalSync === true;
 
   document.querySelectorAll('#gfxPresetCards .gfx-preset-card').forEach(card => {
     card.classList.toggle('active', card.dataset.preset === data.activePreset);
@@ -2317,7 +2317,7 @@ function renderGraphicsOverview() {
 }
 
 async function applyVisualGraphicsPreset(presetId) {
-  const syncAll = document.getElementById('gfxSyncAllPorts')?.checked !== false;
+  const syncAll = Boolean(document.getElementById('gfxSyncAllPorts')?.checked);
   const build = currentPlayableBuild() || '';
   const res = await api('/api/graphics/preset', {
     method: 'POST',
@@ -2830,7 +2830,7 @@ function renderOptimizerPage() {
   syncLanguagePill();
   loadCommunityLive(false);
   pollLiveSync();
-  setInterval(pollLiveSync, 1800);
+  setInterval(pollLiveSync, 4000);
   setInterval(() => loadCommunityLive(false), 5 * 60 * 1000);
 
   await loadHome();

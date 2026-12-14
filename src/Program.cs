@@ -9,11 +9,15 @@ namespace HaruLauncher
 {
     public class LauncherForm : Form
     {
+        private static LauncherForm _instance;
         private WebView2 _web;
         private PictureBox _loading;
+        private Label _gameModeNotice;
 
         public LauncherForm(int port)
         {
+            _instance = this;
+            FormClosed += delegate { if (_instance == this) _instance = null; };
             _port = port;
             Text = "SIX APPLES";
             using (var stream = typeof(LauncherForm).Assembly.GetManifestResourceStream("Haru.AppIcon"))
@@ -42,6 +46,18 @@ namespace HaruLauncher
             center();
             Controls.Add(_loading);
             _loading.BringToFront();
+
+            _gameModeNotice = new Label
+            {
+                Dock = DockStyle.Fill,
+                BackColor = Color.FromArgb(14, 14, 18),
+                ForeColor = Color.FromArgb(228, 228, 236),
+                Font = new Font("Segoe UI", 12f, FontStyle.Regular),
+                TextAlign = ContentAlignment.MiddleCenter,
+                Text = "Jogo em execução · Six Apples em modo de baixo consumo (VRAM e CPU liberados).",
+                Visible = false
+            };
+            Controls.Add(_gameModeNotice);
 
             Shown += delegate { InitializeWebView(port); AppUpdate.Watch(this); Optimizer.StartMonitor(); };
 
@@ -125,6 +141,7 @@ namespace HaruLauncher
                 settings.IsZoomControlEnabled = true;
                 settings.IsStatusBarEnabled = false;
                 settings.IsWebMessageEnabled = true;
+                try { _web.CoreWebView2.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Low; } catch { }
                 _web.CoreWebView2.SetVirtualHostNameToFolderMapping(
                     "vicesettings.local", Paths.Web, CoreWebView2HostResourceAccessKind.DenyCors);
                 _web.CoreWebView2.NewWindowRequested += delegate (object s, CoreWebView2NewWindowRequestedEventArgs args)
@@ -139,6 +156,59 @@ namespace HaruLauncher
                 Log.Write("ui.settings", ex.Message);
             }
             ShowUi(_port);
+        }
+
+        internal static void SetGameMode(bool playing)
+        {
+            LauncherForm form = _instance;
+            if (form == null || form.IsDisposed || !form.IsHandleCreated) return;
+            try
+            {
+                form.BeginInvoke(new Action(delegate { form.ApplyGameMode(playing); }));
+            }
+            catch { }
+        }
+
+        private async void ApplyGameMode(bool playing)
+        {
+            if (IsDisposed) return;
+            try
+            {
+                if (playing)
+                {
+                    if (_gameModeNotice != null)
+                    {
+                        _gameModeNotice.Visible = true;
+                        _gameModeNotice.BringToFront();
+                    }
+                    if (_web != null)
+                    {
+                        _web.Visible = false;
+                        if (_web.CoreWebView2 != null)
+                        {
+                            try { _web.CoreWebView2.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Low; } catch { }
+                            try { await _web.CoreWebView2.TrySuspendAsync(); } catch { }
+                        }
+                    }
+                }
+                else
+                {
+                    if (_web != null)
+                    {
+                        if (_web.CoreWebView2 != null)
+                        {
+                            try { _web.CoreWebView2.Resume(); } catch { }
+                        }
+                        _web.Visible = true;
+                        _web.BringToFront();
+                    }
+                    if (_gameModeNotice != null) _gameModeNotice.Visible = false;
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Write("ui.gamemode", ex.Message);
+            }
         }
 
         private int _port;

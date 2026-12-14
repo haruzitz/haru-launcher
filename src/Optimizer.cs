@@ -1179,7 +1179,7 @@ namespace HaruLauncher
             bool enabled = IsAutoEnabled && mode != "conservative";
             int cardBudgetMb = 0;
             int streamBudgetMb = 0;
-            int keptMipsMb = vramMb >= 16000 ? 2560 : vramMb >= 11500 ? 1536 : vramMb >= 9500 ? 1024 : vramMb >= 7500 ? 768 : 256;
+            int keptMipsMb = vramMb >= 16000 ? 2560 : vramMb >= 11500 ? 1536 : vramMb >= 9500 ? 1024 : vramMb >= 7500 ? 512 : 256;
             int ramMb = Json.Int(Json.PathGetRaw(hardware, "ram.totalMb"), 16384);
             int arenaKeepMb = (enabled && (mode == "aggressive" || ramMb < 20000 || (vramMb > 0 && vramMb < 7500))) ? 0 : 128;
 
@@ -1190,15 +1190,15 @@ namespace HaruLauncher
                     cardBudgetMb = Math.Max(3200, vramMb - 850);
                     streamBudgetMb = 1350;
                 }
-                else if (vramMb <= 8700)
+                else if (mode == "aggressive" && vramMb <= 8700)
                 {
-                    cardBudgetMb = vramMb - (mode == "aggressive" ? 1152 : 1024);
-                    streamBudgetMb = mode == "aggressive" ? 1900 : 2200;
+                    cardBudgetMb = vramMb - 1152;
+                    streamBudgetMb = 1900;
                 }
-                else if (vramMb <= 12800)
+                else if (mode == "aggressive" && vramMb <= 12800)
                 {
                     cardBudgetMb = vramMb - 1100;
-                    streamBudgetMb = mode == "aggressive" ? 2500 : 0;
+                    streamBudgetMb = 2500;
                 }
             }
 

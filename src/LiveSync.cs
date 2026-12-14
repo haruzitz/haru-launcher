@@ -32,6 +32,13 @@ namespace HaruLauncher
         private static int _lastTrackedPid;
         private static int _gamePollSkip;
 
+        private static readonly object StatusCacheLock = new object();
+        private static long _cachedStatusRev = -1;
+        private static DateTime _cachedStatusAt = DateTime.MinValue;
+        private static int _cachedReadyPorts;
+        private static int _cachedEnabledMods;
+        private static Dictionary<string, object> _cachedActiveSave;
+
         // Cached community metrics
         private static readonly object CommunityLock = new object();
         private static int _githubStars = -1;
@@ -47,9 +54,10 @@ namespace HaruLauncher
 
         public static bool GlobalSettingsSync
         {
-            get { return Json.Bool(Config.Get("sync.allPorts", true), true); }
+            get { return Json.Bool(Config.Get("sync.allPorts.v2", false), false); }
             set
             {
+                Config.Set("sync.allPorts.v2", value);
                 Config.Set("sync.allPorts", value);
                 Bump("graphics", value ? "Sincronização global de gráficos ativada" : "Gráficos isolados por port");
             }
@@ -78,7 +86,7 @@ namespace HaruLauncher
                 }
             });
 
-            _pollTimer = new Timer(delegate { PeriodicTick(); }, null, 2500, 2500);
+            _pollTimer = new Timer(delegate { PeriodicTick(); }, null, 5000, 5000);
             _communityTimer = new Timer(delegate { RefreshCommunityLive(false); }, null, 600, 10 * 60 * 1000);
         }
 
@@ -110,7 +118,7 @@ namespace HaruLauncher
                 if (pid != 0 && _lastTrackedPid == pid)
                 {
                     _gamePollSkip++;
-                    if (_gamePollSkip % 3 != 0) return;
+                    if (_gamePollSkip % 6 != 0) return;
                 }
                 else
                 {
@@ -1609,9 +1617,9 @@ namespace HaruLauncher
                     DistributeVaultSavesToPort(shared79, Paths.Ensure(Path.Combine(buildDir, "data", activeTitle)));
                 }
 
-                // 2. Apply unified settings & controls
+                // 2. Apply unified settings only when GlobalSettingsSync is enabled; controls always sync
                 string vaultSettings = Path.Combine(shared79, "settings.ini");
-                if (File.Exists(vaultSettings))
+                if (GlobalSettingsSync && File.Exists(vaultSettings))
                 {
                     MergeIniPairsIntoFile(Path.Combine(target79, "settings.ini"), ReadIniPairsShared(vaultSettings), true);
                 }
@@ -1712,23 +1720,41 @@ namespace HaruLauncher
 
         public static Dictionary<string, object> Status()
         {
+            long rev = Interlocked.Read(ref _revision);
+            int pid = Builds.GamePid;
+            int ttlSeconds = pid != 0 ? 30 : 15;
+            int readyPorts;
+            int enabledMods;
+            Dictionary<string, object> activeSave;
+
+            lock (StatusCacheLock)
+            {
+                if (_cachedStatusRev != rev || _cachedActiveSave == null || (DateTime.UtcNow - _cachedStatusAt).TotalSeconds >= ttlSeconds)
+                {
+                    int rp = 0;
+                    foreach (Dictionary<string, object> b in Builds.Installed())
+                    {
+                        if (Json.Bool(Json.Opt(b, "exeExists"), false)) rp++;
+                    }
+                    int em = 0;
+                    foreach (Dictionary<string, object> m in LocalMods.List())
+                    {
+                        if (Json.Bool(Json.Opt(m, "enabled"), false)) em++;
+                    }
+                    _cachedReadyPorts = rp;
+                    _cachedEnabledMods = em;
+                    _cachedActiveSave = Saves.LatestSaveSummary();
+                    _cachedStatusRev = rev;
+                    _cachedStatusAt = DateTime.UtcNow;
+                }
+                readyPorts = _cachedReadyPorts;
+                enabledMods = _cachedEnabledMods;
+                activeSave = _cachedActiveSave;
+            }
+
             Dictionary<string, object> d = new Dictionary<string, object>();
-            List<Dictionary<string, object>> installed = Builds.Installed();
-            int readyPorts = 0;
-            foreach (Dictionary<string, object> b in installed)
-            {
-                if (Json.Bool(Json.Opt(b, "exeExists"), false)) readyPorts++;
-            }
-
-            List<Dictionary<string, object>> mods = LocalMods.List();
-            int enabledMods = 0;
-            foreach (Dictionary<string, object> m in mods)
-            {
-                if (Json.Bool(Json.Opt(m, "enabled"), false)) enabledMods++;
-            }
-
             d["ok"] = true;
-            d["revision"] = Interlocked.Read(ref _revision);
+            d["revision"] = rev;
             d["lastSync"] = _lastSyncUtc.ToLocalTime().ToString("HH:mm:ss", CultureInfo.InvariantCulture);
             d["summary"] = _lastSummary;
             d["globalSettingsSync"] = GlobalSettingsSync;
@@ -1736,11 +1762,11 @@ namespace HaruLauncher
             d["linkedPorts"] = readyPorts;
             d["enabledMods"] = enabledMods;
             d["pendingModSync"] = _pendingModSync;
-            d["isPlaying"] = Builds.GamePid != 0;
-            d["playingBuild"] = Builds.GamePid != 0 ? Json.Str(Json.Opt(Builds.GameConsole(), "build"), "") : "";
-            d["playingMinutes"] = (_playStartedUtc != DateTime.MinValue && Builds.GamePid != 0)
+            d["isPlaying"] = pid != 0;
+            d["playingBuild"] = pid != 0 ? Json.Str(Json.Opt(Builds.GameConsole(), "build"), "") : "";
+            d["playingMinutes"] = (_playStartedUtc != DateTime.MinValue && pid != 0)
                 ? Math.Max(1, (int)(DateTime.UtcNow - _playStartedUtc).TotalMinutes) : 0;
-            d["activeSave"] = Saves.LatestSaveSummary();
+            d["activeSave"] = activeSave;
 
             lock (Events)
             {

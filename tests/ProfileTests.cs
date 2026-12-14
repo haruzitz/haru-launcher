@@ -132,10 +132,13 @@ class ProfileTests
         string deployed=Path.Combine(Paths.Builds,"clancy","bin","mods","HaruMenu.asi");
         Check(File.Exists(deployed) && (bool)LocalMods.Toggle("HaruMenu.asi",false)["ok"] && !File.Exists(deployed),"mod live toggle");
         Check((bool)LocalMods.Toggle("HaruMenu.asi",true)["ok"] && File.Exists(deployed),"mod live re-enable");
+        Check(!LiveSync.GlobalSettingsSync, "Per-port graphics isolation enabled by default");
+        LiveSync.GlobalSettingsSync = true;
         File.WriteAllText(Path.Combine(Paths.Builds,"future","data","7952987A","settings.ini"),"frame_rate = 120\n");
         File.SetLastWriteTimeUtc(Path.Combine(Paths.Builds,"future","data","7952987A","settings.ini"),DateTime.UtcNow.AddSeconds(5));
         LiveSync.Reconcile("test");
         Check(File.ReadAllText(Path.Combine(Paths.Builds,"clancy","data","7952987A","settings.ini")).Contains("frame_rate = 120"),"live settings sync");
+        LiveSync.GlobalSettingsSync = false;
 
         // Regression tests for universal port install, runner selection, and catalog VODKA support
         var isVodka = typeof(Builds).GetMethod("IsVodkaBuild", flags);
@@ -180,19 +183,20 @@ class ProfileTests
         Check(catPsi.EnvironmentVariables["LARP_PIPELINE_BANNER"] == "startup" &&
               catPsi.EnvironmentVariables["LARP_HIDE_PIPELINE_BANNER"] == null &&
               catPsi.EnvironmentVariables["LARP_UPSCALER"] == "fsr" &&
-              catPsi.EnvironmentVariables["LARP_UPSCALER_SCALE"] == "quality" &&
+              catPsi.EnvironmentVariables["LARP_UPSCALER_SCALE"] == "balanced" &&
               catPsi.EnvironmentVariables["LARP_SHARPENING"] == "0.7" &&
-              catPsi.EnvironmentVariables["LARP_KEPT_MIPS_MB"] == "768" &&
+              catPsi.EnvironmentVariables["LARP_KEPT_MIPS_MB"] == "512" &&
               catPsi.EnvironmentVariables["LARP_DRIVER_CACHE_TRIM"] == null &&
-              catPsi.EnvironmentVariables["LARP_FRAME_GENERATOR"] == "fsr", "catalog vodka AMD FSR Quality, 768MB mips & startup banner");
+              catPsi.EnvironmentVariables["LARP_FRAME_GENERATOR"] == "fsr" &&
+              catPsi.EnvironmentVariables["LARP_FRAME_GENERATION"] == "off", "catalog vodka AMD FSR Balanced, 512MB mips, FG off & startup banner");
 
         string vodkaIniPath = Path.Combine(Paths.Builds, "vodka-0-6-3", "data", "7952987A", "settings.ini");
         Touch(vodkaIniPath);
-        File.WriteAllText(vodkaIniPath, "upscaler_mode = balanced\r\nframe_generation = off\r\n");
+        File.WriteAllText(vodkaIniPath, "upscaler_mode = quality\r\nframe_generation = 2x\r\n");
         var iniOverridePsi = new ProcessStartInfo(Path.Combine(Paths.Builds, "vodka-0-6-3", "bin", "vodka.exe")) { UseShellExecute = false };
         cfgVodka.Invoke(null, new object[] { iniOverridePsi, new Map { { "gpu", new Map { { "name", "AMD Radeon RX 7600" }, { "vramMb", 8192 } } } }, Path.Combine(Paths.Builds, "vodka-0-6-3") });
-        Check(iniOverridePsi.EnvironmentVariables["LARP_UPSCALER_SCALE"] == "balanced" &&
-              iniOverridePsi.EnvironmentVariables["LARP_FRAME_GENERATION"] == "off", "catalog vodka respects settings.ini overrides");
+        Check(iniOverridePsi.EnvironmentVariables["LARP_UPSCALER_SCALE"] == "quality" &&
+              iniOverridePsi.EnvironmentVariables["LARP_FRAME_GENERATION"] == "2x", "catalog vodka respects settings.ini overrides");
         File.Delete(vodkaIniPath);
 
         string vBinDir = Path.Combine(Paths.Builds, "vodka-0-6-3", "bin");
@@ -270,9 +274,10 @@ class ProfileTests
             Check(File.Exists(Path.Combine(bSaves, "SARC0015~f3ad35e1a05a7da0", "v3", "0")), bid + " has auto post-prologue slot SARC0015");
         }
 
-        // Regression tests for Smart Session Optimizer (VRAM Guard, Anti-Lag Env Vars, TrimRam & Safe Temp Cache Clean)
+        // Regression tests for Smart Session Optimizer, Per-Port Isolation & Native DXGI Budget
+        Check(!LiveSync.GlobalSettingsSync, "Per-port graphics isolation enabled by default");
         Check(Optimizer.IsAutoEnabled && Optimizer.Mode == "smart", "Optimizer auto anti-lag enabled with smart default");
-        Check(catPsi.EnvironmentVariables["LARP_KEPT_MIPS_MB"] == "768" &&
+        Check(catPsi.EnvironmentVariables["LARP_KEPT_MIPS_MB"] == "512" &&
               catPsi.EnvironmentVariables["LARP_DRIVER_CACHE_TRIM"] == null &&
               catPsi.EnvironmentVariables["LARP_ARENA_KEEP"] == "0" &&
               catPsi.EnvironmentVariables["LARP_BG_ECORES"] == "1" &&
@@ -286,9 +291,11 @@ class ProfileTests
         string fakeBudgetExe = Path.Combine(Paths.Cache, "fake-budget-runner.exe");
         Touch(fakeBudgetExe);
         File.WriteAllText(fakeBudgetExe, "usage: --card-budget <MB> --stream-budget <MB>");
-        string budgetArgs = Optimizer.BuildLaunchBudgetArgs(fakeBudgetExe, "--console series-s", new Map { { "gpu", new Map { { "vramMb", 8192 } } } });
-        Check(budgetArgs.Contains("--card-budget 7168") && budgetArgs.Contains("--stream-budget 2200"), "VRAM Guard emits --card-budget 7168 and --stream-budget 2200 for 8 GB GPU");
-        string noDupArgs = Optimizer.BuildLaunchBudgetArgs(fakeBudgetExe, "--card-budget 6500 --stream-budget 1500", new Map { { "gpu", new Map { { "vramMb", 8192 } } } });
+        string smart8GbArgs = Optimizer.BuildLaunchBudgetArgs(fakeBudgetExe, "--console series-s", new Map { { "gpu", new Map { { "vramMb", 8192 } } } });
+        Check(smart8GbArgs == "", "Smart mode lets 8GB+ GPUs use native DXGI VRAM budget");
+        string budget6GbArgs = Optimizer.BuildLaunchBudgetArgs(fakeBudgetExe, "--console series-s", new Map { { "gpu", new Map { { "vramMb", 6144 } } } });
+        Check(budget6GbArgs.Contains("--card-budget 5294") && budget6GbArgs.Contains("--stream-budget 1350"), "VRAM Guard emits --card-budget and --stream-budget on <= 6 GB GPUs");
+        string noDupArgs = Optimizer.BuildLaunchBudgetArgs(fakeBudgetExe, "--card-budget 5000 --stream-budget 1200", new Map { { "gpu", new Map { { "vramMb", 6144 } } } });
         Check(noDupArgs == "", "VRAM Guard does not duplicate user budget args");
 
         var trimRes = Optimizer.TrimRam(true, true);

@@ -1302,7 +1302,7 @@ namespace HaruLauncher
             string scaleVal = ini.ContainsKey("upscaler_mode") ? ini["upscaler_mode"].ToLowerInvariant() : "";
             if (scaleVal != "native" && scaleVal != "ultra quality" && scaleVal != "quality" &&
                 scaleVal != "balanced" && scaleVal != "performance" && scaleVal != "ultra performance")
-                scaleVal = "quality";
+                scaleVal = (mb > 0 && mb <= 8700) ? "balanced" : "quality";
             env["LARP_UPSCALER_SCALE"] = scaleVal;
 
             string sharpVal = ini.ContainsKey("upscaler_sharpening") ? ini["upscaler_sharpening"].ToLowerInvariant() : "";
@@ -1313,7 +1313,7 @@ namespace HaruLauncher
             env["LARP_XESS_PATH"] = Path.Combine(bin, "xess");
 
             string fgGen = (isExternalCustom || rtx) ? "xess" : "fsr";
-            string fgMode = "2x";
+            string fgMode = (isExternalCustom || rtx) ? "2x" : "off";
             if (!isExternalCustom)
             {
                 string iniFgGen = ini.ContainsKey("frame_generator") ? ini["frame_generator"].ToLowerInvariant() : "";
@@ -1336,7 +1336,7 @@ namespace HaruLauncher
             }
             else
             {
-                env["LARP_KEPT_MIPS_MB"] = mb >= 16000 ? "2560" : mb >= 11500 ? "1536" : mb >= 9500 ? "1024" : mb >= 7500 ? "768" : "256";
+                env["LARP_KEPT_MIPS_MB"] = mb >= 16000 ? "2560" : mb >= 11500 ? "1536" : mb >= 9500 ? "1024" : mb >= 7500 ? "512" : "256";
             }
             env["LARP_VRS"] = "1";
             env["LARP_PRELOAD_NO_DEPTH"] = "auto";
@@ -1365,9 +1365,11 @@ namespace HaruLauncher
                     env.Remove("LARP_WEATHER_FIX");
                 try
                 {
-                    string sharedRes = Json.Str(Json.Opt(Graphics.ReadShared(), "resolution"), "");
-                    if (Regex.IsMatch(sharedRes, @"^\d{3,5}x\d{3,5}$"))
-                        env["LARP_RESOLUTION"] = sharedRes;
+                    string resVal = ini.ContainsKey("resolution") ? ini["resolution"] : "";
+                    if (!Regex.IsMatch(resVal, @"^\d{3,5}x\d{3,5}$") && LiveSync.GlobalSettingsSync)
+                        resVal = Json.Str(Json.Opt(Graphics.ReadShared(), "resolution"), "");
+                    if (Regex.IsMatch(resVal, @"^\d{3,5}x\d{3,5}$"))
+                        env["LARP_RESOLUTION"] = resVal;
                     else
                         env.Remove("LARP_RESOLUTION");
                 }
@@ -1491,7 +1493,7 @@ namespace HaruLauncher
                     string expectedExe = Path.Combine(Paths.Builds, buildId, "bin", larp ? "larp.exe" : "clancy.exe");
                     if (File.Exists(expectedExe)) exe = expectedExe;
                 }
-                string cfgConsole = Json.Str(Config.Get("graphics.consoleTarget", "auto"), "auto");
+                string cfgConsole = Graphics.ConsoleTargetFor(buildId);
                 string consoleArg = (cfgConsole == "series-s" || cfgConsole == "series-x")
                     ? cfgConsole
                     : ((externalVodka || catalogVodka) ? "series-s" : "series-x");
@@ -1592,6 +1594,7 @@ namespace HaruLauncher
                         pid = process.Id;
                         gamePid = pid;
                         Optimizer.NotifyGameStarted(pid, buildId);
+                        LauncherForm.SetGameMode(true);
                         StartCompanionHelpers(buildId, Path.GetDirectoryName(exe), session, String.IsNullOrEmpty(metricsFile));
                         WriteConsole(session, "Processo iniciado · PID " + pid + (budgetArgs.Length > 0 ? " · VRAM Guard:" + budgetArgs : ""));
                         process.BeginOutputReadLine();
@@ -1626,6 +1629,7 @@ namespace HaruLauncher
                             if (gamePid == pid) {
                                 gamePid = 0;
                                 Optimizer.NotifyGameExited(pid);
+                                LauncherForm.SetGameMode(false);
                                 try { Saves.SyncProfile(buildId,false); }
                                 catch (Exception ex) { Log.Write("saves.sync",ex.Message); WriteConsole(session,ex.Message); }
                             }

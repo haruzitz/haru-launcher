@@ -220,6 +220,7 @@ namespace HaruLauncher
 
         internal static void SyncForLaunch(string id)
         {
+            if (!LiveSync.GlobalSettingsSync) return;
             if (id != "clancy" && id != "kaique" && id != "larpcity" && !Builds.IsVodkaBuild(id) && !File.Exists(Path.Combine(Workspace.BuildFolder(id),"bin","larp.exe"))) return;
             Dictionary<string, object> values = ReadShared();
             if (values.Count == 0) return;
@@ -487,10 +488,10 @@ namespace HaruLauncher
             else if (vramMb >= 7500)
             {
                 recPresetId = "equilibrio";
-                recSummaryPt = "console=Series X/S · fps=60 (FG 2x) · texturas=nítidas (1 nível abaixo · 8 GB) · upscaler=" + bestUpscaler.ToUpperInvariant() + " Qualidade + RCAS 0.7";
-                recSummaryEn = "console=Console fidelity · fps=60 (FG 2x) · textures=sharp 8 GB safe · upscaler=" + bestUpscaler.ToUpperInvariant() + " Quality + RCAS 0.7";
-                recReasonPt = "Fiel ao console na RX 7600 (8 GB): iluminação/materiais/água altos com BVH e sombras RT aliviadas para evitar vazamento de VRAM.";
-                recReasonEn = "Console-faithful tuning for 8 GB / RX 7600: high lighting, water & materials while trimming heavy RT/BVH passes to avoid VRAM spillover.";
+                recSummaryPt = "console=Series S · fps=60 · texturas=nítidas (1 nível abaixo · 8 GB) · upscaler=" + bestUpscaler.ToUpperInvariant() + (isNvidiaRtx ? " Bal.+FG 2x" : " Balanceado + RCAS 0.7 (FG off)");
+                recSummaryEn = "console=Series S · fps=60 · textures=sharp 8 GB safe · upscaler=" + bestUpscaler.ToUpperInvariant() + (isNvidiaRtx ? " Bal.+FG 2x" : " Balanced + RCAS 0.7 (FG off)");
+                recReasonPt = "Perfil limpo por port para " + gpuName + " (" + Math.Max(1, (int)Math.Round(vramMb / 1024.0)) + " GB): deixa a qualidade interna fiel ao console (sem forçar filtros pesados) para evitar estouro de VRAM.";
+                recReasonEn = "Clean per-port profile for " + gpuName + " (" + Math.Max(1, (int)Math.Round(vramMb / 1024.0)) + " GB): keeps console-native engine defaults without heavy forced overrides.";
             }
             else
             {
@@ -551,30 +552,43 @@ namespace HaruLauncher
             return d;
         }
 
+        internal static string ConsoleTargetFor(string buildId)
+        {
+            if (!string.IsNullOrEmpty(buildId))
+            {
+                string specific = Json.Str(Config.Get("graphics.consoleTarget." + buildId, ""), "");
+                if (specific == "series-s" || specific == "series-x" || specific == "auto") return specific;
+            }
+            return Json.Str(Config.Get("graphics.consoleTarget", "auto"), "auto");
+        }
+
         public static Dictionary<string, string> CurrentMergedOptions(string buildId, string defaultUpscaler)
         {
             Dictionary<string, string> merged = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            merged["console_target"] = Json.Str(Config.Get("graphics.consoleTarget", "auto"), "auto");
+            merged["console_target"] = ConsoleTargetFor(buildId);
             merged["resolution"] = "default";
             merged["display_mode"] = "borderless";
-            merged["frame_rate"] = "40";
+            merged["frame_rate"] = "60";
             merged["sync_interval"] = "default";
             merged["hdr"] = "off";
             merged["upscaler"] = string.IsNullOrEmpty(defaultUpscaler) ? "fsr" : defaultUpscaler;
             merged["upscaler_mode"] = "balanced";
-            merged["frame_generation"] = "2x";
+            merged["frame_generation"] = "off";
             merged["texture_detail"] = "1 level down";
             merged["draw_scale"] = "90%";
-            merged["traffic_density"] = "75%";
-            merged["crowd_density"] = "75%";
+            merged["traffic_density"] = "85%";
+            merged["crowd_density"] = "85%";
             merged["motion_blur"] = "off";
-            merged["reflection_quality"] = "medium";
-            merged["directional_shadow_quality"] = "medium";
+            merged["reflection_quality"] = "default";
+            merged["directional_shadow_quality"] = "default";
 
-            string sharedIni = Path.Combine(Paths.Saves, "shared", "7952987A", "settings.ini");
-            foreach (KeyValuePair<string, string> kv in LiveSync.ReadIniPairsShared(sharedIni))
+            if (LiveSync.GlobalSettingsSync || string.IsNullOrEmpty(buildId))
             {
-                merged[kv.Key] = kv.Value;
+                string sharedIni = Path.Combine(Paths.Saves, "shared", "7952987A", "settings.ini");
+                foreach (KeyValuePair<string, string> kv in LiveSync.ReadIniPairsShared(sharedIni))
+                {
+                    merged[kv.Key] = kv.Value;
+                }
             }
             if (!string.IsNullOrEmpty(buildId))
             {
@@ -593,18 +607,98 @@ namespace HaruLauncher
             cur.TryGetValue("texture_detail", out tex);
             string mode;
             cur.TryGetValue("upscaler_mode", out mode);
-            string stream;
-            cur.TryGetValue("texture_streaming_quality", out stream);
-            string consoleTarget = Json.Str(Config.Get("graphics.consoleTarget", "auto"), "auto");
+            string consoleTarget;
+            cur.TryGetValue("console_target", out consoleTarget);
             if (string.Equals(tex, "full", StringComparison.OrdinalIgnoreCase) &&
                 (string.Equals(mode, "quality", StringComparison.OrdinalIgnoreCase) || string.Equals(mode, "native", StringComparison.OrdinalIgnoreCase)) &&
-                !string.Equals(stream, "low", StringComparison.OrdinalIgnoreCase) &&
                 !string.Equals(consoleTarget, "series-s", StringComparison.OrdinalIgnoreCase))
                 return "qualidade";
             if (string.Equals(tex, "2 levels down", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(mode, "performance", StringComparison.OrdinalIgnoreCase))
                 return "desempenho";
             return "equilibrio";
+        }
+
+        private static void ResetUntestedToDefault(Dictionary<string, string> changes, bool isVodka)
+        {
+            string[] keys = new[]
+            {
+                "directional_shadow_quality", "global_illumination_quality", "lighting_quality",
+                "local_shadow_quality", "mirror_quality", "particle_quality", "reflection_quality",
+                "subsurface_scatter_quality", "texture_quality", "texture_streaming_quality",
+                "volumetrics_quality", "volumetrics_lighting_quality", "water_quality",
+                "water_simulation_quality", "water_tessellation_quality", "decal_quality",
+                "pom_quality", "timecycle_quality", "hair_simulation_quality",
+                "hair_gpu_memory_budget", "bvh_quality", "rt_directional_shadows",
+                "rt_local_shadows", "shadow_soft_shadows", "shadow_grass_shadows",
+                "shadow_long_shadows", "shadow_particle_shadows",
+                "volumetrics_raymarch_resolution_unclamped", "water_reflection_res_x",
+                "water_reflection_res_y", "water_reflection_ssr", "graphics_quality_preset"
+            };
+            foreach (string k in keys) changes[k] = "default";
+            if (!isVodka)
+            {
+                changes["people_texture_limit"] = "default";
+                changes["people_props_texture_limit"] = "default";
+                changes["vehicle_texture_limit"] = "default";
+                changes["weapon_texture_limit"] = "default";
+            }
+        }
+
+        internal static void CleanPortSettingsIni(string buildId)
+        {
+            if (string.IsNullOrEmpty(buildId)) return;
+            string iniPath = NativeProfile(buildId);
+            if (!File.Exists(iniPath)) return;
+            bool isVodka = Builds.IsVodkaBuild(buildId);
+            HashSet<string> removeExact = isVodka
+                ? new HashSet<string>(new[]
+                {
+                    "antilag2", "borderless", "texture_level_bias", "people_texture_limit",
+                    "people_props_texture_limit", "vehicle_texture_limit", "weapon_texture_limit",
+                    "dlss_rr", "pipeline_cache_dir", "keep_graphics_pipelines", "object_detail_distance",
+                    "hud_placement", "hud_scale", "exposure", "hdr_paper_white", "hdr_peak_nits",
+                    "nvapi_cvv", "fov_third_on_foot", "fov_third_vehicle", "fov_first_on_foot",
+                    "fov_first_vehicle", "film_grain", "lens_flares", "decoration_texture_shift",
+                    "texture_upgrades_a_frame", "pom_quality", "decal_quality", "timecycle_quality",
+                    "hair_gpu_memory_budget", "hair_simulation_quality", "weather_fix"
+                }, StringComparer.OrdinalIgnoreCase)
+                : new HashSet<string>(new[]
+                {
+                    "display_mode", "upscaler_sharpener", "manual_mip_bias", "draw_scale",
+                    "crowd_density", "traffic_density", "desired_fps", "decoration_resolution_shift",
+                    "hair_gpu_memory_budget", "hair_simulation_quality", "pom_quality",
+                    "decal_quality", "timecycle_quality", "lod_scale"
+                }, StringComparer.OrdinalIgnoreCase);
+
+            try
+            {
+                string[] lines = File.ReadAllLines(iniPath);
+                List<string> kept = new List<string>(lines.Length);
+                bool changed = false;
+                foreach (string line in lines)
+                {
+                    string trim = (line ?? "").Trim();
+                    if (trim.Length > 0 && !trim.StartsWith(";") && !trim.StartsWith("#") && !trim.StartsWith("["))
+                    {
+                        int eq = trim.IndexOf('=');
+                        if (eq > 0)
+                        {
+                            string key = trim.Substring(0, eq).Trim();
+                            if (removeExact.Contains(key) ||
+                                (isVodka && key.StartsWith("texture_distance_", StringComparison.OrdinalIgnoreCase)) ||
+                                (!isVodka && key.StartsWith("tex_lod_scale_", StringComparison.OrdinalIgnoreCase)))
+                            {
+                                changed = true;
+                                continue;
+                            }
+                        }
+                    }
+                    kept.Add(line);
+                }
+                if (changed) File.WriteAllLines(iniPath, kept.ToArray());
+            }
+            catch (Exception ex) { Log.Write("settings.clean", buildId + " -> " + ex.Message); }
         }
 
         public static Dictionary<string, object> ApplyPresetUniversal(string presetId, string buildId, bool syncAllPorts)
@@ -617,130 +711,134 @@ namespace HaruLauncher
                 Dictionary<string, object> hw = Hardware.Report();
                 string gpuName = Json.Str(Json.PathGetRaw(hw, "gpu.name"), "");
                 string vendor = Json.Str(Json.PathGetRaw(hw, "gpu.vendor"), "amd").ToLowerInvariant();
+                int vramMb = Json.Int(Json.PathGetRaw(hw, "gpu.vramMb"), 8192);
                 bool isRtx = vendor == "nvidia" && gpuName.IndexOf("RTX", StringComparison.OrdinalIgnoreCase) >= 0;
+                bool isVodka = Builds.IsVodkaBuild(buildId);
                 string up = isRtx ? "dlss" : "fsr";
 
                 Dictionary<string, string> changes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                ResetUntestedToDefault(changes, isVodka);
                 string consoleTarget;
 
                 if (presetId == "qualidade")
                 {
                     consoleTarget = "series-x";
-                    changes["resolution"] = "2560x1440";
-                    changes["display_mode"] = "borderless";
+                    changes["resolution"] = (vramMb > 0 && vramMb <= 8700) ? "1920x1080" : "2560x1440";
+                    changes["vsync"] = "off";
                     changes["frame_rate"] = "60";
-                    changes["desired_fps"] = "60";
                     changes["upscaler"] = up;
                     changes["upscaler_mode"] = "quality";
+                    changes["upscaler_sharpening"] = "0.7";
                     changes["frame_generation"] = "2x";
                     changes["frame_generator"] = up;
                     changes["texture_detail"] = "full";
-                    changes["texture_quality"] = "high";
-                    changes["draw_scale"] = "100%";
-                    changes["traffic_density"] = "100%";
-                    changes["crowd_density"] = "100%";
-                    changes["directional_shadow_quality"] = "high";
-                    changes["reflection_quality"] = "high";
-                    changes["lighting_quality"] = "high";
-                    changes["volumetrics_quality"] = "high";
-                    changes["graphics_quality_preset"] = "2";
+                    changes["motion_blur"] = "off";
+                    changes["vignette"] = "off";
+                    changes["vrs_enabled"] = "on";
+                    changes["async_compute_enabled"] = "on";
+                    if (isVodka)
+                    {
+                        changes["display_mode"] = "borderless";
+                        changes["upscaler_sharpener"] = "rcas";
+                        changes["draw_scale"] = "100%";
+                        changes["crowd_density"] = "100%";
+                        changes["traffic_density"] = "100%";
+                    }
+                    else
+                    {
+                        changes["borderless"] = "on";
+                        if (vendor == "amd") changes["antilag2"] = "on";
+                    }
                 }
                 else if (presetId == "desempenho")
                 {
                     consoleTarget = "series-s";
                     changes["resolution"] = "1920x1080";
-                    changes["display_mode"] = "borderless";
+                    changes["vsync"] = "off";
                     changes["frame_rate"] = "40";
-                    changes["desired_fps"] = "40";
                     changes["upscaler"] = up;
                     changes["upscaler_mode"] = "performance";
-                    changes["frame_generation"] = "2x";
+                    changes["upscaler_sharpening"] = "0.7";
+                    changes["frame_generation"] = "off";
                     changes["frame_generator"] = up;
                     changes["texture_detail"] = "2 levels down";
-                    changes["texture_quality"] = "low";
-                    changes["draw_scale"] = "70%";
-                    changes["traffic_density"] = "50%";
-                    changes["crowd_density"] = "50%";
-                    changes["directional_shadow_quality"] = "low";
-                    changes["reflection_quality"] = "low";
-                    changes["lighting_quality"] = "medium";
-                    changes["volumetrics_quality"] = "low";
                     changes["motion_blur"] = "off";
-                    changes["graphics_quality_preset"] = "0";
+                    changes["vignette"] = "off";
+                    changes["vrs_enabled"] = "on";
+                    changes["async_compute_enabled"] = "on";
+                    changes["tree_tessellation_enabled"] = "off";
+                    changes["rt_lod_light_shadows"] = "off";
+                    changes["rt_dynamic_shadows"] = "off";
+                    if (isVodka)
+                    {
+                        changes["display_mode"] = "borderless";
+                        changes["upscaler_sharpener"] = "rcas";
+                        changes["draw_scale"] = "75%";
+                        changes["crowd_density"] = "60%";
+                        changes["traffic_density"] = "60%";
+                    }
+                    else
+                    {
+                        changes["borderless"] = "on";
+                        if (vendor == "amd") changes["antilag2"] = "on";
+                    }
                 }
                 else
                 {
                     presetId = "equilibrio";
-                    consoleTarget = "series-s";
+                    consoleTarget = vramMb >= 11500 ? "series-x" : "series-s";
                     changes["resolution"] = "1920x1080";
-                    changes["display_mode"] = "borderless";
-                    changes["borderless"] = "on";
                     changes["vsync"] = "off";
                     changes["frame_rate"] = "60";
-                    changes["desired_fps"] = "60";
                     changes["upscaler"] = up;
-                    changes["upscaler_mode"] = "quality";
+                    changes["upscaler_mode"] = (vramMb > 0 && vramMb <= 8700) ? "balanced" : "quality";
                     changes["upscaler_sharpening"] = "0.7";
-                    changes["upscaler_sharpener"] = "rcas";
-                    changes["frame_generation"] = "2x";
+                    changes["frame_generation"] = isRtx ? "2x" : "off";
                     changes["frame_generator"] = up;
-                    changes["texture_detail"] = "1 level down";
-                    changes["texture_level_bias"] = "-0.5";
-                    changes["manual_mip_bias"] = "-0.5";
-                    changes["texture_quality"] = "high";
-                    changes["texture_streaming_quality"] = "medium";
-                    changes["people_texture_limit"] = "high";
-                    changes["people_props_texture_limit"] = "high";
-                    changes["weapon_texture_limit"] = "high";
-                    changes["vehicle_texture_limit"] = "high";
-                    changes["subsurface_scatter_quality"] = "high";
-                    changes["decal_quality"] = "high";
-                    changes["lighting_quality"] = "high";
-                    changes["global_illumination_quality"] = "medium";
-                    changes["directional_shadow_quality"] = "high";
-                    changes["local_shadow_quality"] = "medium";
-                    changes["shadow_soft_shadows"] = "medium";
-                    changes["shadow_grass_shadows"] = "low";
-                    changes["shadow_long_shadows"] = "off";
-                    changes["shadow_particle_shadows"] = "off";
-                    changes["particle_quality"] = "high";
-                    changes["pom_quality"] = "medium";
-                    changes["reflection_quality"] = "medium";
-                    changes["mirror_quality"] = "low";
-                    changes["volumetrics_quality"] = "medium";
-                    changes["volumetrics_lighting_quality"] = "medium";
-                    changes["volumetrics_raymarch_resolution_unclamped"] = "off";
-                    changes["water_quality"] = "high";
-                    changes["water_simulation_quality"] = "medium";
-                    changes["water_tessellation_quality"] = "medium";
-                    changes["water_reflection_res_x"] = "512";
-                    changes["water_reflection_res_y"] = "256";
-                    changes["water_reflection_ssr"] = "on";
-                    changes["timecycle_quality"] = "high";
-                    changes["hair_simulation_quality"] = "medium";
-                    changes["hair_gpu_memory_budget"] = "medium";
-                    changes["async_compute_enabled"] = "on";
-                    changes["bvh_quality"] = "low";
-                    changes["rt_directional_shadows"] = "low";
-                    changes["rt_local_shadows"] = "low";
-                    changes["rt_lod_light_shadows"] = "off";
-                    changes["rt_dynamic_shadows"] = "off";
-                    changes["tree_tessellation_enabled"] = "off";
+                    changes["texture_detail"] = (vramMb > 0 && vramMb <= 8700) ? "1 level down" : "full";
                     changes["motion_blur"] = "off";
                     changes["vignette"] = "off";
-                    changes["film_grain"] = "off";
                     changes["vrs_enabled"] = "on";
-                    changes["weather_fix"] = "on";
-                    changes["draw_scale"] = "95%";
-                    changes["traffic_density"] = "80%";
-                    changes["crowd_density"] = "80%";
-                    changes["graphics_quality_preset"] = "2";
+                    changes["async_compute_enabled"] = "on";
+                    changes["tree_tessellation_enabled"] = "off";
+                    changes["rt_lod_light_shadows"] = "off";
+                    changes["rt_dynamic_shadows"] = "off";
+                    if (isVodka)
+                    {
+                        changes["display_mode"] = "borderless";
+                        changes["upscaler_sharpener"] = "rcas";
+                        changes["manual_mip_bias"] = "-0.5";
+                        changes["draw_scale"] = "90%";
+                        changes["crowd_density"] = "85%";
+                        changes["traffic_density"] = "85%";
+                    }
+                    else
+                    {
+                        changes["borderless"] = "on";
+                        changes["film_grain"] = "off";
+                        changes["weather_fix"] = "on";
+                        changes["texture_level_bias"] = "-0.5";
+                        if (vendor == "amd") changes["antilag2"] = "on";
+                    }
                 }
 
-                Config.Set("graphics.consoleTarget", consoleTarget);
+                if (!string.IsNullOrEmpty(buildId)) Config.Set("graphics.consoleTarget." + buildId, consoleTarget);
+                if (syncAllPorts || string.IsNullOrEmpty(buildId)) Config.Set("graphics.consoleTarget", consoleTarget);
                 Config.Set("graphics.visualPreset", presetId);
 
                 LiveSync.PropagateSettingsFromLauncher(buildId, "settings", changes);
+                if (!syncAllPorts && !string.IsNullOrEmpty(buildId))
+                {
+                    CleanPortSettingsIni(buildId);
+                }
+                else if (syncAllPorts && Directory.Exists(Paths.Builds))
+                {
+                    foreach (string dir in Directory.GetDirectories(Paths.Builds))
+                    {
+                        string bid = Path.GetFileName(dir);
+                        if (!bid.StartsWith("_")) CleanPortSettingsIni(bid);
+                    }
+                }
                 string resStr = "1920x1080";
                 changes.TryGetValue("resolution", out resStr);
                 string[] dims = resStr.Split('x');
@@ -823,7 +921,8 @@ namespace HaruLauncher
                 if (string.Equals(key, "console_target", StringComparison.OrdinalIgnoreCase))
                 {
                     string ct = (cleanVal == "series-s" || cleanVal == "series-x") ? cleanVal : "auto";
-                    Config.Set("graphics.consoleTarget", ct);
+                    if (!string.IsNullOrEmpty(buildId)) Config.Set("graphics.consoleTarget." + buildId, ct);
+                    if (LiveSync.GlobalSettingsSync || string.IsNullOrEmpty(buildId)) Config.Set("graphics.consoleTarget", ct);
                     LiveSync.Bump("graphics", "Console alvo alterado para " + ct.ToUpperInvariant());
                     res["ok"] = true;
                     res["key"] = key;
@@ -833,8 +932,6 @@ namespace HaruLauncher
 
                 Dictionary<string, string> changes = new Dictionary<string, string>();
                 changes[key] = cleanVal;
-                if (key == "frame_rate" && (cleanVal == "30" || cleanVal == "40" || cleanVal == "60"))
-                    changes["desired_fps"] = cleanVal;
 
                 LiveSync.PropagateSettingsFromLauncher(buildId, "settings", changes);
                 res["ok"] = true;
@@ -850,7 +947,8 @@ namespace HaruLauncher
 
         public static Dictionary<string, object> ResetToDefaults(string buildId)
         {
-            Config.Set("graphics.consoleTarget", "auto");
+            if (!string.IsNullOrEmpty(buildId)) Config.Set("graphics.consoleTarget." + buildId, "auto");
+            if (LiveSync.GlobalSettingsSync || string.IsNullOrEmpty(buildId)) Config.Set("graphics.consoleTarget", "auto");
             Config.Set("graphics.visualPreset", "equilibrio");
             return ApplyPresetUniversal("equilibrio", buildId, LiveSync.GlobalSettingsSync);
         }
