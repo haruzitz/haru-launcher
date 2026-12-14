@@ -186,7 +186,7 @@ class ProfileTests
               catPsi.EnvironmentVariables["LARP_UPSCALER_SCALE"] == "balanced" &&
               catPsi.EnvironmentVariables["LARP_SHARPENING"] == "0.7" &&
               catPsi.EnvironmentVariables["LARP_KEPT_MIPS_MB"] == "512" &&
-              catPsi.EnvironmentVariables["LARP_DRIVER_CACHE_TRIM"] == null &&
+              catPsi.EnvironmentVariables["LARP_DRIVER_CACHE_TRIM"] == "0" &&
               catPsi.EnvironmentVariables["LARP_FRAME_GENERATOR"] == "fsr" &&
               catPsi.EnvironmentVariables["LARP_FRAME_GENERATION"] == "off", "catalog vodka AMD FSR Balanced, 512MB mips, FG off & startup banner");
 
@@ -281,14 +281,14 @@ class ProfileTests
         Check(!LiveSync.GlobalSettingsSync, "Per-port graphics isolation enabled by default");
         Check(Optimizer.IsAutoEnabled && Optimizer.Mode == "smart", "Optimizer auto anti-lag enabled with smart default");
         Check(catPsi.EnvironmentVariables["LARP_KEPT_MIPS_MB"] == "512" &&
-              catPsi.EnvironmentVariables["LARP_DRIVER_CACHE_TRIM"] == null &&
+              catPsi.EnvironmentVariables["LARP_DRIVER_CACHE_TRIM"] == "0" &&
               catPsi.EnvironmentVariables["LARP_ARENA_KEEP"] == "0" &&
               catPsi.EnvironmentVariables["LARP_BG_ECORES"] == "1" &&
               catPsi.EnvironmentVariables["LARP_DSTORAGE_CACHE_GB"] == "12", "catalog vodka 8GB RX 7600 anti-lag & VRAM env vars");
         var cat32Psi = new ProcessStartInfo(Path.Combine(vBinDir, "vodka.exe")) { UseShellExecute = false };
         cfgVodka.Invoke(null, new object[] { cat32Psi, new Map { { "gpu", new Map { { "name", "AMD Radeon RX 7600" }, { "vramMb", 8192 } } }, { "ram", new Map { { "totalMb", 32768 } } } }, Path.Combine(Paths.Builds, "vodka-0-6-3") });
         Check(cat32Psi.EnvironmentVariables["LARP_ARENA_KEEP"] == "128" &&
-              cat32Psi.EnvironmentVariables["LARP_DRIVER_CACHE_TRIM"] == null &&
+              cat32Psi.EnvironmentVariables["LARP_DRIVER_CACHE_TRIM"] == "0" &&
               rtxCatPsi.EnvironmentVariables["LARP_DRIVER_CACHE_TRIM"] == "1", "32GB RAM keeps 128MB arena & DXCache trim stays NVIDIA-only");
 
         string fakeBudgetExe = Path.Combine(Paths.Cache, "fake-budget-runner.exe");
@@ -450,8 +450,12 @@ class ProfileTests
               whAmdPsi.EnvironmentVariables["LARP_RT_POSITIONS_MB"] == "256" &&
               whAmdPsi.EnvironmentVariables["LARP_DSTORAGE_CACHE_GB"] == "12" &&
               whAmdPsi.EnvironmentVariables["LARP_KEEP_DRAWN_PIPELINES"] == "1" &&
-              whAmdPsi.EnvironmentVariables["LARP_LAZY_COMPUTE"] == null,
-              "ConfigureWhiskeyHybrid AMD 8GB applies v4 anti-spill flags, whiskey-shader-replace & 512MB kept mips");
+              whAmdPsi.EnvironmentVariables["LARP_LAZY_COMPUTE"] == "1" &&
+              whAmdPsi.EnvironmentVariables["LARP_PIPELINE_BANNER"] == "startup" &&
+              whAmdPsi.EnvironmentVariables["LARP_HIDE_PIPELINE_BANNER"] == null &&
+              whAmdPsi.EnvironmentVariables["LARP_DRIVER_CACHE_TRIM"] == "0" &&
+              whAmdPsi.EnvironmentVariables["LARP_SUBRENDER_WORKERS"] == "5",
+              "ConfigureWhiskeyHybrid AMD 8GB keeps LARP_LAZY_COMPUTE=1, startup banner, 5 subrender workers (Async Compute ON) & 512MB kept mips");
         var whRtxPsi = new ProcessStartInfo(Path.Combine(whProbe, "whiskey-hybrid.exe")) { UseShellExecute = false };
         cfgWhiskey.Invoke(null, new object[] { whRtxPsi, new Map { { "gpu", new Map { { "name", "NVIDIA GeForce RTX 4070" }, { "vramMb", 12288 } } } }, whProfile });
         Check(whRtxPsi.EnvironmentVariables["LARP_THROTTLE_NV_COMPILER"] == "1" &&

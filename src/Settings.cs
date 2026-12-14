@@ -711,7 +711,7 @@ namespace HaruLauncher
                     "hud_placement", "hud_scale", "exposure", "hdr_paper_white", "hdr_peak_nits",
                     "nvapi_cvv", "fov_third_on_foot", "fov_third_vehicle", "fov_first_on_foot",
                     "fov_first_vehicle", "film_grain", "decoration_texture_shift",
-                    "texture_upgrades_a_frame", "weather_fix"
+                    "texture_upgrades_a_frame", "weather_fix", "vsync"
                 }, StringComparer.OrdinalIgnoreCase)
                 : new HashSet<string>(new[]
                 {
@@ -775,7 +775,7 @@ namespace HaruLauncher
                 {
                     consoleTarget = "series-x";
                     changes["resolution"] = (vramMb > 0 && vramMb <= 8700) ? "1920x1080" : "2560x1440";
-                    changes["vsync"] = "off";
+                    if (!isVodka) changes["vsync"] = "off";
                     changes["hdr"] = "off";
                     changes["frame_rate"] = "60";
                     changes["upscaler"] = up;
@@ -825,7 +825,7 @@ namespace HaruLauncher
                     consoleTarget = "series-s";
                     ApplySurgicalVramCuts(changes);
                     changes["resolution"] = "1920x1080";
-                    changes["vsync"] = "off";
+                    if (!isVodka) changes["vsync"] = "off";
                     changes["hdr"] = "off";
                     changes["frame_rate"] = "40";
                     changes["upscaler"] = up;
@@ -865,7 +865,7 @@ namespace HaruLauncher
                     consoleTarget = vramMb >= 11500 ? "series-x" : "series-s";
                     ApplySurgicalVramCuts(changes);
                     changes["resolution"] = "1920x1080";
-                    changes["vsync"] = "off";
+                    if (!isVodka) changes["vsync"] = "off";
                     changes["hdr"] = "off";
                     changes["frame_rate"] = "60";
                     changes["upscaler"] = up;

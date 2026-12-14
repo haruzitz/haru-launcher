@@ -1376,9 +1376,9 @@ namespace HaruLauncher
                 if (Optimizer.IsAutoEnabled)
                 {
                     int cores = Math.Max(4, Environment.ProcessorCount);
-                    int subrender = cores >= 12 ? 8 : cores >= 8 ? 6 : 4;
+                    int subrender = cores >= 10 ? 5 : 4;
                     if (isNvidia) env["LARP_DRIVER_CACHE_TRIM"] = "1";
-                    else env.Remove("LARP_DRIVER_CACHE_TRIM");
+                    else env["LARP_DRIVER_CACHE_TRIM"] = "0";
                     env["LARP_ARENA_KEEP"] = (Optimizer.Mode == "aggressive" || ramMb < 20000 || (mb > 0 && mb < 7500)) ? "0" : "128";
                     env["LARP_BG_ECORES"] = "1";
                     env["LARP_DSTORAGE_CACHE_GB"] = "12";
@@ -1543,19 +1543,21 @@ namespace HaruLauncher
             if (Directory.Exists(shaderReplace)) env["LARP_SHADER_REPLACE"] = shaderReplace;
 
             int cores = Math.Max(4, Environment.ProcessorCount);
-            int subrender = cores >= 12 ? 8 : cores >= 8 ? 6 : 4;
+            // Keep subrender <= 5 so (1 + subrender * 2) <= 12 title context slots, keeping hardware Async Compute active!
+            int subrender = cores >= 10 ? 5 : 4;
             int thin = Math.Min(6, Math.Max(2, cores - 2));
             int ramMb = Json.Int(Json.PathGetRaw(hardware, "ram.totalMb"), 16384);
             int mb = Json.Int(Json.PathGetRaw(hardware, "gpu.vramMb"), 0);
 
             env["LARP_LAZY_PIPELINES"] = "1";
-            env.Remove("LARP_LAZY_COMPUTE");
+            env["LARP_LAZY_COMPUTE"] = "1";
             env["LARP_PREFETCH_PACK"] = "0";
             env["LARP_PIPELINE_WORKERS"] = "6";
-            env["LARP_IN_WORLD_PIPELINE_WORKERS"] = cores >= 8 ? "3" : "2";
+            env["LARP_IN_WORLD_PIPELINE_WORKERS"] = cores >= 8 ? "2" : "1";
             env["LARP_KEEP_DRAWN_PIPELINES"] = ramMb >= 20000 ? "1" : "0";
             env["LARP_PRELOAD_NO_DEPTH"] = "auto";
-            env["LARP_HIDE_PIPELINE_BANNER"] = "1";
+            env.Remove("LARP_HIDE_PIPELINE_BANNER");
+            env["LARP_PIPELINE_BANNER"] = "startup";
             env["LARP_DSTORAGE_WORKERS"] = "4";
             env["LARP_DSTORAGE_STAGING_MB"] = "128";
             env["LARP_DSTORAGE_COALESCE"] = "1";
@@ -1634,6 +1636,7 @@ namespace HaruLauncher
             string defaultFgGen;
             if (isNvidia)
             {
+                env["LARP_DRIVER_CACHE_TRIM"] = "1";
                 env["LARP_THROTTLE_NV_COMPILER"] = "1";
                 env["LARP_NV_COMPILER_PRIO"] = "-1";
                 if (rtx)
@@ -1658,6 +1661,7 @@ namespace HaruLauncher
             }
             else
             {
+                env["LARP_DRIVER_CACHE_TRIM"] = "0";
                 defaultUpscaler = "fsr";
                 defaultFgGen = "fsr";
                 env["LARP_KEPT_MIPS_MB"] = mb >= 16000 ? "4096" : mb >= 11500 ? "2560" : mb >= 9500 ? "1024" : "512";
@@ -1667,13 +1671,7 @@ namespace HaruLauncher
             if (!((upscalerVal == "off" || upscalerVal == "dlss" || upscalerVal == "fsr" || upscalerVal == "xess") && (rtx || upscalerVal != "dlss")))
                 upscalerVal = defaultUpscaler;
             env["LARP_UPSCALER"] = upscalerVal;
-
-            string scaleVal = ini.ContainsKey("upscaler_mode") ? ini["upscaler_mode"].ToLowerInvariant() : "";
-            if (scaleVal == "native" || scaleVal == "ultra quality" || scaleVal == "quality" ||
-                scaleVal == "balanced" || scaleVal == "performance" || scaleVal == "ultra performance")
-                env["LARP_UPSCALER_SCALE"] = scaleVal;
-            else
-                env.Remove("LARP_UPSCALER_SCALE");
+            env.Remove("LARP_UPSCALER_SCALE");
 
             string sharpVal = ini.ContainsKey("upscaler_sharpening") ? ini["upscaler_sharpening"].ToLowerInvariant() : "";
             if (!string.IsNullOrEmpty(sharpVal) && sharpVal != "default")
