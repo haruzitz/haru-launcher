@@ -365,6 +365,35 @@ class ProfileTests
         Check(!Json.Bool(Json.Opt(dxgiConflict, "ok"), true), "ScanModConflicts detects dxgi.dll conflict with Controller Icons");
         Check(Optimizer.DiagnoseExitCode(-1073741819).Contains("0xC0000005"), "DiagnoseExitCode explains Access Violation");
 
+        // Regression test 5: Atomic zero-trace build uninstall with async progress + read-only file cleanup
+        string ghostId = "uninstall-ghost-test";
+        string ghostDir = Path.Combine(Paths.Builds, ghostId);
+        string roFile = Path.Combine(ghostDir, "cache", "ro.dat");
+        Touch(roFile);
+        File.WriteAllBytes(roFile, new byte[2048]);
+        File.SetAttributes(roFile, FileAttributes.ReadOnly);
+        Touch(Path.Combine(ghostDir, "build.json"));
+        File.WriteAllText(Path.Combine(ghostDir, "build.json"), "{\"name\":\"Ghost Build\",\"version\":\"1.0\"}");
+        string ghostZip = Path.Combine(Paths.Cache, "build-" + ghostId + ".zip");
+        Touch(ghostZip);
+        record.Invoke(null, new object[] { ghostId, 0 });
+        LiveSync.SyncModsToAllBuilds("pre-uninstall-test");
+        var uRes = Builds.StartUninstall(ghostId, true);
+        Check(Json.Bool(Json.Opt(uRes, "ok"), false), "StartUninstall begins cleanly");
+        string uJobId = Json.Str(Json.Opt(uRes, "jobId"), "");
+        for (int wait = 0; wait < 50 && !Json.Bool(Json.Opt(uRes, "done"), false); wait++)
+        {
+            System.Threading.Thread.Sleep(50);
+            uRes = Builds.UninstallStatus(uJobId);
+        }
+        Check(Json.Bool(Json.Opt(uRes, "done"), false) &&
+              Json.Bool(Json.Opt(uRes, "ok"), false) &&
+              Json.Int(Json.Opt(uRes, "percent"), 0) == 100 &&
+              !Directory.Exists(ghostDir) &&
+              !File.Exists(ghostZip) &&
+              !Builds.Installed().Exists(b => (string)b["id"] == ghostId),
+              "Zero-trace async uninstall removes read-only files, cache zips, and build registry cleanly");
+
         Console.WriteLine("Native toggle, future LARP profile, duplicate protection, universal port install, VODKA warmup, LiveSync, 3% save, Smart Optimizer, GTM layout, VISE 0.5.2, Discord RPC & PortWatch Power Pack passed");
     }
 }

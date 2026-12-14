@@ -733,13 +733,47 @@ function renderHomeBuilds(builds) {
         'Todos os arquivos desta build serao apagados de verdade para liberar espaco (' + size + ').\n\nPasta: ' + path +
         '\n\nSeus saves continuam protegidos no cofre compartilhado do Six Apples. Continuar?',
         async () => {
-          const res = await api('/api/builds/uninstall', { method: 'POST', body: { id: id, deleteFiles: true } });
-          if (!res.ok) toast(res.error || 'Nao foi possivel desinstalar.', 'err');
-          else {
-            toast(res.message || 'Build desinstalada.', 'ok');
-            state.installedBuilds = [];
-            await loadHome();
+          btn.disabled = true;
+          const res = await api('/api/builds/uninstall', { method: 'POST', body: { id: id, deleteFiles: true, async: true } });
+          if (!res.ok && !res.jobId) {
+            btn.disabled = false;
+            toast(res.error || 'Nao foi possivel desinstalar.', 'err');
+            return;
           }
+          state.installedBuilds = [];
+          if (state.selectedBuild === id) state.selectedBuild = '';
+          const uModal = document.getElementById('uninstallModal');
+          const uTitle = document.getElementById('uninstallTitle');
+          const uPhase = document.getElementById('uninstallPhase');
+          const uFill = document.getElementById('uninstallBarFill');
+          const uCount = document.getElementById('uninstallCount');
+          const uPct = document.getElementById('uninstallPct');
+          const paint = (st) => {
+            const pct = Math.max(5, Math.min(100, Number(st.percent) || 10));
+            if (uTitle) uTitle.textContent = (isPt() ? 'Desinstalando ' : 'Uninstalling ') + name;
+            if (uPhase) uPhase.textContent = st.phase || (isPt() ? 'Removendo arquivos…' : 'Removing files…');
+            if (uFill) uFill.style.width = pct + '%';
+            if (uPct) uPct.textContent = pct + '%';
+            if (uCount) {
+              const freedTxt = bytes(Number(st.freedBytes) || 0);
+              uCount.textContent = st.totalFiles > 0 ? `${st.deletedFiles || 0} / ${st.totalFiles} · ${freedTxt}` : freedTxt;
+            }
+          };
+          let cur = res;
+          if (uModal) { paint(cur); uModal.classList.remove('hidden'); }
+          loadHome().catch(() => {});
+          while (!cur.done && cur.jobId) {
+            await new Promise(r => setTimeout(r, 200));
+            try { cur = await api('/api/builds/uninstall/status?job=' + encodeURIComponent(cur.jobId)); paint(cur); }
+            catch { break; }
+          }
+          if (uModal) uModal.classList.add('hidden');
+          if (!cur.ok) toast(cur.error || 'Nao foi possivel desinstalar.', 'err');
+          else toast(cur.message || 'Build desinstalada.', 'ok');
+          state.installedBuilds = [];
+          await loadHome();
+          if (typeof loadBuilds === 'function') await loadBuilds();
+          window.dispatchEvent(new Event('haru-ready'));
         });
     };
   });

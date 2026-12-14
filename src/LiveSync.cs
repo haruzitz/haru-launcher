@@ -1696,6 +1696,18 @@ namespace HaruLauncher
             catch { }
         }
 
+        public static void ForgetBuild(string buildId)
+        {
+            if (string.IsNullOrEmpty(buildId)) return;
+            lock (Gate)
+            {
+                LoadProvisionedSet();
+                ProvisionedBuilds.Remove(buildId);
+                SaveProvisionedSet();
+            }
+            Bump("builds", "Build removida: " + buildId);
+        }
+
         // ------------------------------------------------------------------ Live Status & Community API
 
         public static Dictionary<string, object> Status()

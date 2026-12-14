@@ -654,108 +654,491 @@ namespace HaruLauncher
             }
         }
 
-        /// <summary>
-        /// Remove uma build. Com deleteFiles o launcher apaga de fato os arquivos da build
-        /// (a pasta installada e o registro), liberando espaco. Sem isso, so o registro e
-        /// removido e a pasta fica intacta.
-        /// </summary>
-        public static Dictionary<string, object> Uninstall(string buildId, bool deleteFiles)
+        private sealed class UninstallJob
         {
-            Dictionary<string, object> result = new Dictionary<string, object>();
-            result["ok"] = false;
+            public string Id;
+            public string BuildId;
+            public string Name;
+            public bool Done;
+            public bool Ok;
+            public string Phase;
+            public int Percent;
+            public int TotalFiles;
+            public int DeletedFiles;
+            public long FreedBytes;
+            public List<string> CleanedTraces = new List<string>();
+            public string Message;
+            public string Error;
+        }
 
-            if (string.Equals(buildId, VodkaId, StringComparison.OrdinalIgnoreCase))
-                return new Dictionary<string, object> { { "ok", false }, { "error", "External build / Build externa." } };
+        private static readonly object UninstallLock = new object();
+        private static readonly Dictionary<string, UninstallJob> UninstallJobs = new Dictionary<string, UninstallJob>(StringComparer.OrdinalIgnoreCase);
+
+        private static bool IsProtectedBaselineCacheName(string leafLower)
+        {
+            return leafLower.Contains("truekeys") ||
+                   leafLower.Contains("controller-icons") ||
+                   leafLower.Contains("nativesettings") ||
+                   leafLower.Contains("discord-rpc") ||
+                   leafLower.Contains("vise-runner") ||
+                   leafLower.Contains("vicecrash") ||
+                   leafLower.Contains("vicemon") ||
+                   leafLower.Contains("scripthook");
+        }
+
+        private static void DeleteFileSafe(string path)
+        {
+            for (int attempt = 0; attempt < 3; attempt++)
+            {
+                try
+                {
+                    if (!File.Exists(path)) return;
+                    try { File.SetAttributes(path, FileAttributes.Normal); } catch { }
+                    File.Delete(path);
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    if (attempt == 2 || (!(ex is IOException) && !(ex is UnauthorizedAccessException))) throw;
+                    System.Threading.Thread.Sleep(40);
+                }
+            }
+        }
+
+        private static void DeleteDirectoryRobust(string dir, Action<int, int, long> onProgress)
+        {
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return;
+            string[] files = new string[0];
+            try { files = Directory.GetFiles(dir, "*", SearchOption.AllDirectories); }
+            catch { }
+            int total = files.Length;
+            int deleted = 0;
+            long freed = 0;
+            long lastTick = Environment.TickCount;
+
+            foreach (string f in files)
+            {
+                try
+                {
+                    long len = 0;
+                    try { len = new FileInfo(f).Length; } catch { }
+                    DeleteFileSafe(f);
+                    deleted++;
+                    freed += len;
+                }
+                catch { }
+                if (onProgress != null && ((deleted & 127) == 0 || unchecked(Environment.TickCount - lastTick) >= 140))
+                {
+                    lastTick = Environment.TickCount;
+                    onProgress(deleted, total, freed);
+                }
+            }
+
+            try
+            {
+                string[] dirs = Directory.GetDirectories(dir, "*", SearchOption.AllDirectories);
+                Array.Sort(dirs, delegate (string a, string b) { return b.Length.CompareTo(a.Length); });
+                foreach (string d in dirs)
+                {
+                    try { File.SetAttributes(d, FileAttributes.Normal); } catch { }
+                    for (int attempt = 0; attempt < 2; attempt++)
+                    {
+                        try { Directory.Delete(d, false); break; }
+                        catch { System.Threading.Thread.Sleep(25); }
+                    }
+                }
+            }
+            catch { }
+
+            try
+            {
+                File.SetAttributes(dir, FileAttributes.Normal);
+                Directory.Delete(dir, true);
+            }
+            catch { }
+
+            if (Directory.Exists(dir))
+            {
+                try
+                {
+                    string full = Path.GetFullPath(dir).TrimEnd('\\');
+                    ProcessStartInfo psi = new ProcessStartInfo("cmd.exe", "/c rmdir /s /q \"\\\\?\\" + full + "\"");
+                    psi.UseShellExecute = false;
+                    psi.CreateNoWindow = true;
+                    using (Process p = Process.Start(psi))
+                    {
+                        if (p != null) p.WaitForExit(15000);
+                    }
+                }
+                catch { }
+            }
+
+            if (onProgress != null) onProgress(Math.Max(deleted, total), total, freed);
+        }
+
+        private static void CleanupBuildTraces(string buildId, string buildDir, Dictionary<string, object> data, List<string> cleaned, ref long freed)
+        {
+            lock (SizeCache) { SizeCache.Remove(buildDir); }
+            RemoveSessionRecord(buildId);
+            cleaned.Add("port-sessions");
+            LiveSync.ForgetBuild(buildId);
+            cleaned.Add("provisioned-builds");
+
+            try
+            {
+                string selected = Json.Str(Config.Get("build.selected", ""), "");
+                if (string.Equals(selected, buildId, StringComparison.OrdinalIgnoreCase))
+                {
+                    Config.Set("build.selected", "");
+                    cleaned.Add("build.selected");
+                }
+            }
+            catch { }
+
+            try
+            {
+                string dlDir = Path.Combine(Paths.Builds, "_downloads", Catalog.Slug(buildId));
+                if (Directory.Exists(dlDir))
+                {
+                    freed += Net.DirSize(dlDir);
+                    DeleteDirectoryRobust(dlDir, null);
+                    cleaned.Add("_downloads");
+                }
+            }
+            catch { }
+
+            try
+            {
+                string bkpBuilds = Path.Combine(Paths.Backups, "builds");
+                if (Directory.Exists(bkpBuilds))
+                {
+                    foreach (string d in Directory.GetDirectories(bkpBuilds, buildId + "-*"))
+                    {
+                        freed += Net.DirSize(d);
+                        DeleteDirectoryRobust(d, null);
+                        cleaned.Add("backup:" + Path.GetFileName(d));
+                    }
+                }
+                string bkpNative = Path.Combine(Paths.Backups, "native-settings");
+                if (Directory.Exists(bkpNative))
+                {
+                    foreach (string f in Directory.GetFiles(bkpNative, buildId + "-*"))
+                    {
+                        try { freed += new FileInfo(f).Length; DeleteFileSafe(f); cleaned.Add("native-bak"); } catch { }
+                    }
+                }
+            }
+            catch { }
+
+            try
+            {
+                if (Directory.Exists(Paths.Cache))
+                {
+                    string cacheRoot = Path.GetFullPath(Paths.Cache).TrimEnd('\\');
+                    string archived = Json.Str(Json.Opt(data, "archive"), "");
+                    if (!string.IsNullOrEmpty(archived) && File.Exists(archived))
+                    {
+                        string fullArch = Path.GetFullPath(archived);
+                        string archLeaf = Path.GetFileName(fullArch).ToLowerInvariant();
+                        if (fullArch.StartsWith(cacheRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) &&
+                            !IsProtectedBaselineCacheName(archLeaf))
+                        {
+                            try { freed += new FileInfo(fullArch).Length; DeleteFileSafe(fullArch); cleaned.Add("cache:" + Path.GetFileName(fullArch)); } catch { }
+                        }
+                    }
+
+                    string exactZip = Path.Combine(Paths.Cache, "build-" + buildId + ".zip");
+                    if (File.Exists(exactZip))
+                    {
+                        try { freed += new FileInfo(exactZip).Length; DeleteFileSafe(exactZip); cleaned.Add("cache:build-" + buildId + ".zip"); } catch { }
+                    }
+
+                    string token = (buildId.Split('-')[0] ?? "").ToLowerInvariant();
+                    string repoSlug = Updates.OwnerRepo(Json.Str(Json.Opt(data, "repoUrl"), "")).Replace('/', '_').ToLowerInvariant();
+                    foreach (string f in Directory.GetFiles(Paths.Cache))
+                    {
+                        string leaf = Path.GetFileName(f).ToLowerInvariant();
+                        if (IsProtectedBaselineCacheName(leaf)) continue;
+                        bool matchZip = token.Length >= 4 && token != "gta6" && token != "haru" && leaf.EndsWith(".zip") &&
+                            (leaf.Contains("-" + token + "-") || leaf.Contains("-" + token + ".") || leaf.StartsWith(token + "-") || leaf.StartsWith("build-" + buildId.ToLowerInvariant()));
+                        bool matchGh = leaf.StartsWith("gh-") && leaf.EndsWith(".json") &&
+                            ((!string.IsNullOrEmpty(repoSlug) && leaf == "gh-" + repoSlug + ".json") ||
+                             (token.Length >= 4 && token != "gta6" && token != "clancy" && leaf.EndsWith("_" + token + ".json")));
+                        if (matchZip || matchGh)
+                        {
+                            try { freed += new FileInfo(f).Length; DeleteFileSafe(f); cleaned.Add("cache:" + Path.GetFileName(f)); } catch { }
+                        }
+                    }
+                }
+            }
+            catch { }
+        }
+
+        private static bool PrepareUninstallIsolation(string buildId, bool deleteFiles, out string error, out string trashDir, out string deleteRoot, out string name, out Dictionary<string, object> data, out long preFreed, out List<string> cleaned)
+        {
+            error = "";
+            trashDir = "";
+            deleteRoot = "";
+            name = PrettyName(buildId);
+            data = new Dictionary<string, object>();
+            preFreed = 0;
+            cleaned = new List<string>();
+
+            if (string.IsNullOrEmpty(buildId) || string.Equals(buildId, VodkaId, StringComparison.OrdinalIgnoreCase))
+            {
+                error = "External build / Build externa.";
+                return false;
+            }
             string registry = Workspace.BuildFolder(buildId);
             string manifest = Workspace.BuildManifest(buildId);
-
-            Dictionary<string, object> data = new Dictionary<string, object>();
             if (File.Exists(manifest))
             {
-                try { data = Json.Obj(Json.Parse(File.ReadAllText(manifest))); }
-                catch { data = new Dictionary<string, object>(); }
+                try { data = Json.Obj(Json.Parse(File.ReadAllText(manifest))); } catch { data = new Dictionary<string, object>(); }
             }
             else if (!Directory.Exists(registry))
             {
-                result["error"] = "Build nao encontrada.";
-                return result;
+                error = "Build nao encontrada.";
+                return false;
             }
+            if (Json.Str(Json.Opt(data, "name"), "").Length > 0) name = Json.Str(data["name"], name);
 
-            string exe = Json.Str(Json.Opt(data, "exe"), "");
-            string currentGameFolder = GameFolder();
+            RequireGameClosed();
             string buildRoot = Path.GetFullPath(Paths.Builds).TrimEnd('\\');
+            deleteRoot = registry;
+            string fullDeleteRoot = Path.GetFullPath(deleteRoot).TrimEnd('\\');
+            if (string.Equals(fullDeleteRoot, buildRoot, StringComparison.OrdinalIgnoreCase) ||
+                !fullDeleteRoot.StartsWith(buildRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            {
+                error = "Por seguranca, so e permitido apagar builds dentro de " + buildRoot + ".";
+                return false;
+            }
+            string currentGameFolder = GameFolder();
+            if (deleteFiles && currentGameFolder.Length > 0 &&
+                (string.Equals(fullDeleteRoot, Path.GetFullPath(currentGameFolder).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase) ||
+                 Path.GetFullPath(currentGameFolder).StartsWith(fullDeleteRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)))
+            {
+                error = "Esta pasta contem o titulo do jogo. Ele nao sera apagado.";
+                return false;
+            }
+
+            if (deleteFiles && Directory.Exists(deleteRoot))
+            {
+                try
+                {
+                    foreach (Process p in Process.GetProcesses())
+                    {
+                        using (p)
+                        {
+                            try
+                            {
+                                string exePath = p.MainModule.FileName;
+                                if (!string.IsNullOrEmpty(exePath) && exePath.StartsWith(fullDeleteRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                                {
+                                    if (!p.HasExited) { p.Kill(); p.WaitForExit(3000); }
+                                }
+                            }
+                            catch { }
+                        }
+                    }
+                }
+                catch { }
+
+                string trashBase = Paths.Ensure(Path.Combine(Paths.Builds, "_trash"));
+                string dest = Path.Combine(trashBase, Catalog.Slug(buildId) + "-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+                bool moved = false;
+                for (int attempt = 0; attempt < 3 && !moved; attempt++)
+                {
+                    try { Directory.Move(deleteRoot, dest); moved = true; }
+                    catch { System.Threading.Thread.Sleep(150); }
+                }
+                trashDir = moved ? dest : deleteRoot;
+            }
+
+            CleanupBuildTraces(buildId, deleteRoot, data, cleaned, ref preFreed);
+            return true;
+        }
+
+        public static void CleanupTrashAsync()
+        {
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    string trashBase = Path.Combine(Paths.Builds, "_trash");
+                    if (!Directory.Exists(trashBase)) return;
+                    foreach (string dir in Directory.GetDirectories(trashBase))
+                    {
+                        DeleteDirectoryRobust(dir, null);
+                    }
+                    try { if (Directory.GetFileSystemEntries(trashBase).Length == 0) Directory.Delete(trashBase, false); } catch { }
+                }
+                catch { }
+            });
+        }
+
+        public static Dictionary<string, object> StartUninstall(string buildId, bool deleteFiles)
+        {
+            string err, trashDir, deleteRoot, name;
+            Dictionary<string, object> data;
+            long preFreed;
+            List<string> cleaned;
+            try
+            {
+                if (!PrepareUninstallIsolation(buildId, deleteFiles, out err, out trashDir, out deleteRoot, out name, out data, out preFreed, out cleaned))
+                    return new Dictionary<string, object> { { "ok", false }, { "error", err } };
+            }
+            catch (Exception ex)
+            {
+                return new Dictionary<string, object> { { "ok", false }, { "error", ex.Message } };
+            }
+
+            string jobId = Guid.NewGuid().ToString("N");
+            UninstallJob job = new UninstallJob
+            {
+                Id = jobId,
+                BuildId = buildId,
+                Name = name,
+                Done = !deleteFiles || string.IsNullOrEmpty(trashDir) || !Directory.Exists(trashDir),
+                Ok = true,
+                Phase = deleteFiles && !string.IsNullOrEmpty(trashDir) ? "Contando arquivos e preparando remoção…" : "Build removida.",
+                Percent = deleteFiles && !string.IsNullOrEmpty(trashDir) ? 12 : 100,
+                FreedBytes = preFreed,
+                CleanedTraces = cleaned
+            };
+            lock (UninstallLock) { UninstallJobs[jobId] = job; }
+
+            if (job.Done)
+            {
+                job.Message = "Build removida sem rastros. " + Fmt.Bytes(job.FreedBytes) + " liberados.";
+                Log.Write("builds", "build " + buildId + " removida: " + job.Message);
+                return UninstallStatus(jobId);
+            }
+
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    DeleteDirectoryRobust(trashDir, delegate (int delCount, int totalCount, long bytesFreed)
+                    {
+                        lock (UninstallLock)
+                        {
+                            job.DeletedFiles = delCount;
+                            job.TotalFiles = totalCount;
+                            job.FreedBytes = preFreed + bytesFreed;
+                            job.Phase = totalCount > 0
+                                ? string.Format(CultureInfo.InvariantCulture, "Apagando {0:N0} / {1:N0} arquivos…", delCount, totalCount)
+                                : "Removendo pastas…";
+                            job.Percent = totalCount > 0 ? Math.Min(98, 15 + (int)Math.Round(delCount * 83.0 / totalCount)) : 90;
+                        }
+                    });
+                    string trashBase = Path.Combine(Paths.Builds, "_trash");
+                    try { if (Directory.Exists(trashBase) && Directory.GetFileSystemEntries(trashBase).Length == 0) Directory.Delete(trashBase, false); } catch { }
+                    bool stillExists = Directory.Exists(trashDir);
+                    lock (UninstallLock)
+                    {
+                        job.Done = true;
+                        job.Ok = !stillExists;
+                        job.Percent = 100;
+                        job.Phase = stillExists ? "Pasta parcialmente bloqueada pelo Windows." : "Limpeza concluída sem rastros.";
+                        job.Error = stillExists ? "Alguns arquivos continuam em uso por outro programa." : "";
+                        job.Message = stillExists ? job.Error : "Build removida sem rastros. " + Fmt.Bytes(job.FreedBytes) + " liberados.";
+                    }
+                    Log.Write("builds", "build " + buildId + " removida (async): " + job.Message);
+                }
+                catch (Exception ex)
+                {
+                    lock (UninstallLock)
+                    {
+                        job.Done = true;
+                        job.Ok = false;
+                        job.Error = ex.Message;
+                        job.Message = ex.Message;
+                    }
+                }
+            });
+
+            return UninstallStatus(jobId);
+        }
+
+        public static Dictionary<string, object> UninstallStatus(string jobId)
+        {
+            lock (UninstallLock)
+            {
+                UninstallJob job;
+                if (string.IsNullOrEmpty(jobId) || !UninstallJobs.TryGetValue(jobId, out job))
+                    return new Dictionary<string, object> { { "ok", false }, { "done", true }, { "error", "Tarefa de desinstalação não encontrada." } };
+                return new Dictionary<string, object>
+                {
+                    { "ok", job.Ok },
+                    { "async", true },
+                    { "jobId", job.Id },
+                    { "buildId", job.BuildId },
+                    { "name", job.Name },
+                    { "done", job.Done },
+                    { "phase", job.Phase ?? "" },
+                    { "percent", job.Percent },
+                    { "totalFiles", job.TotalFiles },
+                    { "deletedFiles", job.DeletedFiles },
+                    { "freedBytes", job.FreedBytes },
+                    { "cleanedTraces", job.CleanedTraces },
+                    { "message", job.Message ?? "" },
+                    { "error", job.Error ?? "" }
+                };
+            }
+        }
+
+        /// <summary>
+        /// Remove uma build por completo, isolando a pasta e limpando rastros de cache/estado.
+        /// </summary>
+        public static Dictionary<string, object> Uninstall(string buildId, bool deleteFiles)
+        {
+            string err, trashDir, deleteRoot, name;
+            Dictionary<string, object> data;
+            long freed;
+            List<string> cleaned;
+            try
+            {
+                if (!PrepareUninstallIsolation(buildId, deleteFiles, out err, out trashDir, out deleteRoot, out name, out data, out freed, out cleaned))
+                    return new Dictionary<string, object> { { "ok", false }, { "error", err } };
+            }
+            catch (Exception ex)
+            {
+                return new Dictionary<string, object> { { "ok", false }, { "error", ex.Message } };
+            }
+
             List<string> removed = new List<string>();
-            long freed = 0;
-
-            if (deleteFiles)
+            int deletedFiles = 0;
+            if (deleteFiles && !string.IsNullOrEmpty(trashDir) && Directory.Exists(trashDir))
             {
-                // Só apaga diretórios-filhos diretos de Builds. Nunca aceita caminho vindo
-                // de um manifesto para fora da pasta dedicada, nem a pasta-raiz inteira.
-                // Arquivos gerenciados pelo launcher ficam sempre no diretorio exclusivo Builds/<id>.
-                // Nunca apaga root externo, mesmo se um manifesto legado ainda apontar para ele.
-                string deleteRoot = registry;
-                string fullDeleteRoot = Path.GetFullPath(deleteRoot).TrimEnd('\\');
-                if (string.Equals(fullDeleteRoot, buildRoot, StringComparison.OrdinalIgnoreCase) ||
-                    !fullDeleteRoot.StartsWith(buildRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                DeleteDirectoryRobust(trashDir, delegate (int delCount, int totalCount, long bytesFreed)
                 {
-                    result["error"] = "Por seguranca, so e permitido apagar builds dentro de " + buildRoot + ".";
-                    return result;
-                }
-                if (currentGameFolder.Length > 0 &&
-                    (string.Equals(fullDeleteRoot, Path.GetFullPath(currentGameFolder).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase) ||
-                     Path.GetFullPath(currentGameFolder).StartsWith(fullDeleteRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)))
-                {
-                    result["error"] = "Esta pasta contem o titulo do jogo. Ele nao sera apagado.";
-                    return result;
-                }
-
-                if (Directory.Exists(deleteRoot))
-                {
-                    freed += Net.DirSize(deleteRoot);
-                    try
-                    {
-                        Directory.Delete(deleteRoot, true);
-                        removed.Add(deleteRoot);
-                    }
-                    catch (Exception ex)
-                    {
-                        result["error"] = "Nao foi possivel apagar " + deleteRoot + ": " + ex.Message;
-                        return result;
-                    }
-                }
-
-                if (!string.Equals(fullDeleteRoot, Path.GetFullPath(registry).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase) && Directory.Exists(registry))
-                {
-                    freed += Net.DirSize(registry);
-                    try
-                    {
-                        Directory.Delete(registry, true);
-                        removed.Add(registry);
-                    }
-                    catch (Exception ex)
-                    {
-                        result["error"] = "Nao foi possivel apagar o registro da build: " + ex.Message;
-                        return result;
-                    }
-                }
+                    deletedFiles = delCount;
+                    freed = Math.Max(freed, bytesFreed);
+                });
+                string trashBase = Path.Combine(Paths.Builds, "_trash");
+                try { if (Directory.Exists(trashBase) && Directory.GetFileSystemEntries(trashBase).Length == 0) Directory.Delete(trashBase, false); } catch { }
+                if (Directory.Exists(trashDir))
+                    return new Dictionary<string, object> { { "ok", false }, { "error", "Nao foi possivel apagar " + deleteRoot + " completamente." } };
+                removed.Add(deleteRoot);
             }
-            else
+            else if (!deleteFiles)
             {
-                if (Directory.Exists(registry))
-                {
-                    try { Directory.Delete(registry, true); removed.Add(registry); }
-                    catch (Exception ex) { result["error"] = ex.Message; return result; }
-                }
+                removed.Add("registry:" + buildId);
             }
 
-            result["ok"] = true;
-            result["removed"] = removed;
-            result["freedBytes"] = freed;
-            result["message"] = deleteFiles
-                ? "Build removida. " + Fmt.Bytes(freed) + " liberados."
-                : "Registro da build removido (arquivos mantidos).";
-            Log.Write("builds", "build " + buildId + " removida: " + result["message"]);
-            return result;
+            string msg = deleteFiles
+                ? "Build removida sem rastros. " + Fmt.Bytes(freed) + " liberados."
+                : "Registro da build removido.";
+            Log.Write("builds", "build " + buildId + " removida: " + msg);
+            return new Dictionary<string, object>
+            {
+                { "ok", true },
+                { "removed", removed },
+                { "freedBytes", freed },
+                { "deletedFiles", deletedFiles },
+                { "cleanedTraces", cleaned },
+                { "message", msg }
+            };
         }
 
         /// <summary>Pasta do titulo do jogo (protegida contra exclusao).</summary>
@@ -1221,6 +1604,24 @@ namespace HaruLauncher
                 if(File.Exists(SessionPath))File.Replace(tmp,SessionPath,null);
                 else File.Move(tmp,SessionPath);
             }catch(Exception ex){Log.Write("sessions",ex.Message);}
+        }
+        static void RemoveSessionRecord(string id)
+        {
+            if (string.IsNullOrEmpty(id)) return;
+            lock (SessionLock)
+            {
+                try
+                {
+                    if (!File.Exists(SessionPath)) return;
+                    var totals = SessionTotals();
+                    if (!totals.Remove(id)) return;
+                    string tmp = SessionPath + ".tmp";
+                    File.WriteAllText(tmp, Json.Serialize(totals));
+                    if (File.Exists(SessionPath)) File.Replace(tmp, SessionPath, null);
+                    else File.Move(tmp, SessionPath);
+                }
+                catch (Exception ex) { Log.Write("sessions.remove", ex.Message); }
+            }
         }
 
         private static void StopCompanionHelpers()

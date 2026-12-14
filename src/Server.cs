@@ -250,8 +250,15 @@ namespace HaruLauncher
                 case "POST /api/builds/clancy-profile":
                     return Builds.ClancyConfig(Json.Str(Json.Opt(ctx.Body, "kind"), ""), Json.Opt(ctx.Body, "values") as Dictionary<string, object>);
                 case "POST /api/builds/uninstall":
-                    return Builds.Uninstall(Json.Str(Json.Opt(ctx.Body, "id"), ""),
-                                            Json.Bool(Json.Opt(ctx.Body, "deleteFiles"), true));
+                    {
+                        string uid = Json.Str(Json.Opt(ctx.Body, "id"), "");
+                        bool delFiles = Json.Bool(Json.Opt(ctx.Body, "deleteFiles"), true);
+                        return Json.Bool(Json.Opt(ctx.Body, "async"), false)
+                            ? Builds.StartUninstall(uid, delFiles)
+                            : Builds.Uninstall(uid, delFiles);
+                    }
+                case "GET /api/builds/uninstall/status":
+                    return Builds.UninstallStatus(ctx.Query.ContainsKey("job") ? ctx.Query["job"] : "");
 
                 case "GET /api/downloads": return WrapList("downloads", Downloads.List());
                 case "POST /api/downloads/start":

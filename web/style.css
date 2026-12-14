@@ -1879,4 +1879,23 @@ body.starting{background:black}
 @media(max-width:640px) {
   .opt-kpi-grid { grid-template-columns: 1fr; }
 }
+.uninstall-bar {
+  height: 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+  margin: 14px 0 8px;
+}
+.uninstall-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #ff3e8a, #ffa149);
+  transition: width 180ms ease;
+}
+.uninstall-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
 
