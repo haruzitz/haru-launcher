@@ -150,9 +150,7 @@ namespace HaruLauncher
                     }
                 case "GET /api/ui/preferences":
                     {
-                        var ui = Json.Obj(Config.Get("ui.preferences", new Dictionary<string, object>()));
-                        if (String.IsNullOrWhiteSpace(Json.Str(Json.Opt(ui,"discordId"),""))) ui["discordId"] = DiscordPresence.DefaultId;
-                        return ui;
+                        return Json.Obj(Config.Get("ui.preferences", new Dictionary<string, object>()));
                     }
                 case "POST /api/ui/preferences":
                     {
@@ -161,12 +159,9 @@ namespace HaruLauncher
                             { "theme", theme == "ocean" || theme == "night" ? theme : "vice" },
                             { "apple", Json.Bool(Json.Opt(ctx.Body,"apple"),false) },
                             { "sound", Json.Bool(Json.Opt(ctx.Body, "sound"), true) },
-                            { "discord", Json.Bool(Json.Opt(ctx.Body,"discord"),false) },
-                            { "discordId", Json.Str(Json.Opt(ctx.Body,"discordId"),"") },
                             { "motion", Json.Bool(Json.Opt(ctx.Body, "motion"), true) }
                         };
                         Config.Set("ui.preferences", prefs);
-                        DiscordPresence.Configure(prefs);
                         return prefs;
                     }
                 case "GET /api/native-settings": return Essentials.Native(ctx.Query.ContainsKey("build")?ctx.Query["build"]:"",null);

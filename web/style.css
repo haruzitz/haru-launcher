@@ -769,7 +769,6 @@ html[lang="en"] .card.best::before {content:"BEST FOR YOU"}
 [hidden]{display:none!important}
 details.panel>summary,.game-console>summary{cursor:pointer;font:600 16px var(--font-body);color:var(--ink)}
 details.panel[open]>summary{margin-bottom:16px}
-#view-game,#view-saves{max-width:1120px;margin:auto}
 #view-game [data-fields]{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:8px;margin-bottom:14px}
 #view-game [data-fields] input,#view-game [data-fields] select{width:50%}
 #view-mods details .view-tools{margin-bottom:14px}
@@ -982,7 +981,6 @@ body.starting{background:black}
 @media(max-width:1050px){#nativeSettings .gfxBody{grid-template-columns:1fr}#nativeSettings #gfxSections{display:none}#nativeSettings #gfxHelp{height:auto}#nativeSettings #nativeSection{display:block}}
 
 #nativeSettings,#onlineDesk,.view>.panel{backdrop-filter:none}
-#view-graphics,#view-online,#view-game,#view-saves,#view-downloads{background-attachment:scroll}
 #nativeMod .essLine{display:flex;justify-content:space-between;align-items:center;gap:12px}
 #nativeMod p{margin-top:10px}
 .sourceNotes summary{font:600 14px var(--font-body);color:#ffd8ed;cursor:pointer;padding:8px 0}
@@ -1643,7 +1641,6 @@ body.starting{background:black}
 }
 
 /* 6. Saves Overhaul (Auto-Backup Switch, Active ASAV Card, Ready Presets, Players) */
-#view-saves { max-width: 1240px; }
 .saves-topbar {
   display: flex;
   justify-content: space-between;

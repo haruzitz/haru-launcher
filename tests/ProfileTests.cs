@@ -325,10 +325,13 @@ class ProfileTests
               !Directory.Exists(Path.Combine(clBin, "shvi")) &&
               !Directory.Exists(Path.Combine(Paths.Builds, "clancy", "mods", "GTM")), "Structured GTM deployed & legacy/duplicate folders cleaned");
 
-        // Regression test 3: EnsureViseRuntime strips unwanted vise-menu.asi and vise-vfs.asi hooks
+        // Regression test 3: VISE 0.5.2 runtime, unwanted hook cleanup, default toggles & Discord Rich Presence
+        Check(Essentials.IsModEnabled("rpc") && Essentials.IsModEnabled("native"), "rpc and native default enabled");
         Touch(Path.Combine(clBin, "clancy.exe"));
         Touch(Path.Combine(clBin, "vise_core.dll"));
         Touch(Path.Combine(clBin, "xinput1_4.dll"));
+        Touch(Path.Combine(clBin, "ViceHook.dll"));
+        File.WriteAllText(Path.Combine(clBin, "vise-bundle.json"), "{\"version\":\"0.5.2\"}");
         Touch(Path.Combine(clBin, "plugins", "vise-luau.asi"));
         Touch(Path.Combine(clBin, "plugins", "vise-menu.asi"));
         Touch(Path.Combine(clBin, "plugins", "vise-vfs.asi"));
@@ -336,8 +339,19 @@ class ProfileTests
         Essentials.EnsureViseRuntime(clBin);
         Check(!File.Exists(Path.Combine(clBin, "plugins", "vise-menu.asi")) &&
               !File.Exists(Path.Combine(clBin, "plugins", "vise-vfs.asi")) &&
-              File.Exists(Path.Combine(clBin, "plugins", "vise-luau.asi")), "EnsureViseRuntime removes unwanted vise-menu/vise-vfs while keeping vise-luau");
+              File.Exists(Path.Combine(clBin, "plugins", "vise-luau.asi")) &&
+              File.Exists(Path.Combine(clBin, "ViceHook.dll")), "EnsureViseRuntime strips unwanted hooks and keeps VISE 0.5.2 + ViceHook");
 
-        Console.WriteLine("Native toggle, future LARP profile, duplicate protection, universal port install, VODKA warmup, LiveSync, 3% save, Smart Optimizer, GTM layout & section INI passed");
+        string cachedRpcZip = Path.Combine(Paths.Cache, "gta6-discord-rpc-windows-x64.zip");
+        if (File.Exists(cachedRpcZip))
+        {
+            string rpcPath = Essentials.PrepareDiscordRpcForLaunch("clancy", clBin);
+            Check(File.Exists(rpcPath) &&
+                  File.Exists(Path.Combine(clBin, "scripts", "discord_rpc.luau")) &&
+                  File.ReadAllText(Path.Combine(Paths.Root, "tools", "discord-rpc", "config.json")).Contains("clancy.exe"),
+                  "PrepareDiscordRpcForLaunch deploys discord_rpc.luau, gta6_rpc.exe & clancy config.json");
+        }
+
+        Console.WriteLine("Native toggle, future LARP profile, duplicate protection, universal port install, VODKA warmup, LiveSync, 3% save, Smart Optimizer, GTM layout, VISE 0.5.2 & Discord RPC passed");
     }
 }

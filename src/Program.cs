@@ -165,7 +165,6 @@ namespace HaruLauncher
 
             Paths.EnsureAll();
             Workspace.EnsureLayout();
-            DiscordPresence.Configure(Json.Obj(Config.Get("ui.preferences",new System.Collections.Generic.Dictionary<string,object>())));
             Migration.WriteFolderMapDoc();
             Log.Write("app", "SIX APPLES iniciado em " + Paths.Root);
 

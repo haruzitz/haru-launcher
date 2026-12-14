@@ -33,14 +33,21 @@ public static class Essentials {
         }
     }
     internal static readonly Package nativeHook=new Package("native","rdtg/native-settings","0.2.1","NativeSettings-scripthookvi-v0.2.1.zip","AB5B996A1862FAB4D19498D18BFB8ECAC3A1DF312639488FC6C46150717353E1");
-    internal static readonly Package nativeVise=new Package("native","rdtg/native-settings","0.2.1","NativeSettings-vise-v0.2.1.zip","");
-    internal static readonly Package viseRunner=new Package("vise","letilav0/VISE","0.4.0","VISE-Runner-Bundle-0.4.0-windows-x64.zip","63FF34F61F2B126630FC43480197D867B86408A5A78D6C2753C1D1D8A7E20E6E");
+    internal static readonly Package nativeVise=new Package("native","rdtg/native-settings","0.2.1","NativeSettings-vise-v0.2.1.zip","A6630A414CAC2F0E3DC10C835FBEC04F441FB6A98F66C35F52A81AEE5C788952");
+    internal static readonly Package viseRunner=new Package("vise","letilav0/VISE","0.5.2","VISE-Runner-Bundle-0.5.2-windows-x64.zip","715C8F97E31BFD4DB2AE50A44C9996AB4CDF128B8E2601503694243EA89FEF4E");
+    internal static readonly Package discordRpc=new Package("rpc","michaelpopi1/GTA-VI-Rich-Presence","1.0.3","gta6-discord-rpc-windows-x64.zip","424FAE862FD7728A711862CBC1F115865AECCDED70ADE9C4EEDAB1DBDD9872A1");
     internal static readonly Package[] baseline={
         new Package("keys","FiveNine/truekeys","0.4.1","truekeys-0.4.1-windows.zip","35CD3A0456836B48788AD5BF694110161495C8B5A0F8CA1799CE5328D5F4CFDD"),
         new Package("hook","modpapi/scripthook-vi","0.5.0","scripthook-vi-0.5.0-runner.zip","AA51036E2777E8A7872F68914FDCFED86E26086E07459AEE1349712C1C5E515C"),
         nativeHook,
-        new Package("icons","thyaguster/gta-vi-controller-icons-mod","0.8.11","GTA-VI-Controller-Icons-v0.8.11-Windows-x64.zip","1940C962394049ECB85EE4CD7A93441E8BB074BD4A9D94F40CF64127F6FD2598")
+        new Package("icons","thyaguster/gta-vi-controller-icons-mod","0.8.11","GTA-VI-Controller-Icons-v0.8.11-Windows-x64.zip","1940C962394049ECB85EE4CD7A93441E8BB074BD4A9D94F40CF64127F6FD2598"),
+        discordRpc
     };
+    public static bool IsModEnabled(string id){
+        return Json.Bool(Config.Get("essentials.enabled."+id,true),true);
+    }
+    internal static string RpcDir(){ return Path.Combine(Paths.Root,"tools","discord-rpc"); }
+    internal static string RpcExePath(){ return Path.Combine(RpcDir(),"gta6_rpc.exe"); }
     static readonly string[] styles={"Keyboard","Xbox","PlayStation"};
     static string Field(Map m,string key){return m==null?"":Json.Str(Json.Opt(m,key),"");}
     static readonly object gate=new object();
@@ -191,14 +198,17 @@ public static class Essentials {
         }catch{}
         string core=Path.Combine(bin,"vise_core.dll");
         string xinput=Path.Combine(bin,"xinput1_4.dll");
+        string viceHook=Path.Combine(bin,"ViceHook.dll");
         string luau=Path.Combine(pluginsDir,"vise-luau.asi");
         string promptHelpers=Path.Combine(bin,"scripts","lib","prompt_helpers.luau");
-        if(File.Exists(core)&&File.Exists(xinput)&&File.Exists(luau)&&File.Exists(promptHelpers)){
+        string bundleJson=Path.Combine(bin,"vise-bundle.json");
+        bool is052=File.Exists(bundleJson)&&File.ReadAllText(bundleJson).IndexOf("\"0.5.2\"",StringComparison.Ordinal)>=0;
+        if(File.Exists(core)&&File.Exists(xinput)&&File.Exists(viceHook)&&File.Exists(luau)&&File.Exists(promptHelpers)&&is052){
             return;
         }
         RetireLegacyScriptHook(bin);
         string zipPath=viseRunner.Download();
-        const string prefix="VISE-Runner-Bundle-0.4.0-windows-x64/";
+        const string prefix="VISE-Runner-Bundle-0.5.2-windows-x64/";
         using(var zip=ZipFile.OpenRead(zipPath)){
             foreach(var entry in zip.Entries){
                 if(string.IsNullOrEmpty(entry.Name))continue;
@@ -208,6 +218,7 @@ public static class Essentials {
                 bool copy=
                     sub=="xinput1_4.dll"||
                     sub=="vise_core.dll"||
+                    sub=="ViceHook.dll"||
                     sub=="vise-bundle.json"||
                     (sub=="vise.ini"&&!File.Exists(Path.Combine(bin,"vise.ini")))||
                     sub.StartsWith("profiles/",StringComparison.OrdinalIgnoreCase)||
@@ -254,6 +265,10 @@ public static class Essentials {
     static string Installed(string bin,Map m,string id){
         if(id=="keys")return TrueKeys.InstalledVersion();
         if(bin=="")return "";
+        if(id=="rpc"){
+            string scriptPath=Path.Combine(bin,"scripts","discord_rpc.luau");
+            return File.Exists(scriptPath)&&File.Exists(RpcExePath())&&m.ContainsKey("rpc")?Field(m,"rpc"):"";
+        }
         foreach(string name in Files(id,bin)){
             string path=Path.Combine(bin,name);
             if(!File.Exists(path)||!m.ContainsKey(name))return "";
@@ -269,12 +284,12 @@ public static class Essentials {
         var items=new List<Map>();
         bool isF10=IsF10Runner(build,bin);
         if(build!=Builds.VodkaId)foreach(var p in baseline){
-            if(isF10 && (p.Id=="hook" || p.Id=="native")) continue;
+            if(p.Id=="hook" && (isF10 || vise)) continue;
             string v=Installed(bin,m,p.Id);
             Package next;
             lock(gate)latest.TryGetValue(p.Id,out next);
-            bool supported=p.Id=="keys"||(bin!=""&&(p.Id!="hook"||!vise));
-            items.Add(new Map{{"id",p.Id},{"version",v},{"supported",supported},
+            bool supported=p.Id=="keys"||bin!="";
+            items.Add(new Map{{"id",p.Id},{"version",v},{"supported",supported},{"enabled",IsModEnabled(p.Id)},
                 {"latest",(next??p).Version},{"update",v!=""&&new Version((next??p).Version)>new Version(v)}});
         }
         lock(gate)return new Map{{"items",items},{"mods",catalog.FindAll(delegate(Map item){var current=Mods.InstalledState(Field(item,"id"));return current!=null&&Field(current,"version")!=Field(item,"version");})},{"checking",checking},{"failed",failed+(AppUpdate.Failed?1:0)},
@@ -310,7 +325,7 @@ public static class Essentials {
         string[] files=Files(p.Id,bin);
         foreach(string name in files){
             string path=Path.Combine(bin,name);
-            if(File.Exists(path)&&(!m.ContainsKey(name)||(!name.EndsWith(".xml")&&TrueKeys.Hash(path)!=Field(m,name))))
+            if(p.Id=="icons"&&File.Exists(path)&&(!m.ContainsKey(name)||TrueKeys.Hash(path)!=Field(m,name)))
                 throw new IOException("Manual file / arquivo externo: "+path);
         }
         using(var zip=ZipFile.OpenRead(p.Download())){
@@ -332,6 +347,59 @@ public static class Essentials {
         m[p.Id]=p.Version;
         if(p.Id=="icons")m["style"]=style;
     }
+    static void EnsureRpcConfig(string buildId,string bin){
+        string rpcDir=Paths.Ensure(RpcDir());
+        string cfgPath=Path.Combine(rpcDir,"config.json");
+        Map cfg=File.Exists(cfgPath)?Json.Obj(Json.Parse(File.ReadAllText(cfgPath,Encoding.UTF8))):new Map();
+        if(Field(cfg,"application_id")=="")cfg["application_id"]="1581823566062686361";
+        if(!cfg.ContainsKey("poll_interval_sec"))cfg["poll_interval_sec"]=2.5;
+        cfg["process_names"]=new[]{"clancy.exe","larp.exe","vodka.exe","MiniXS.exe","victory.exe","victory-amd.exe","game_scarlett_master.exe","cnf-larp.exe","xmem","vesper"};
+        Map pathsObj=Json.Obj(Json.Opt(cfg,"paths"));
+        pathsObj["vise_json"]=Path.Combine(bin,"scripts",".data","discord_rpc.json");
+        pathsObj["larp_data_dir"]=string.IsNullOrEmpty(buildId)?"auto":Path.Combine(Paths.Builds,buildId,"data");
+        if(!pathsObj.ContainsKey("play_log"))pathsObj["play_log"]="auto";
+        if(!pathsObj.ContainsKey("ipc_socket"))pathsObj["ipc_socket"]="auto";
+        cfg["paths"]=pathsObj;
+        File.WriteAllText(cfgPath,Json.Serialize(cfg),new UTF8Encoding(false));
+    }
+    static void DeployRpc(string buildId,string bin,Map m,Package p,string backup,List<Action> undo){
+        string rpcDir=Paths.Ensure(RpcDir());
+        using(var zip=ZipFile.OpenRead(p.Download())){
+            var luauEntry=zip.GetEntry("scripts/discord_rpc.luau");
+            if(luauEntry==null||luauEntry.Length==0)throw new IOException("Invalid package: scripts/discord_rpc.luau");
+            string scriptPath=Path.Combine(bin,"scripts","discord_rpc.luau");
+            byte[] luauBytes;
+            using(var s=luauEntry.Open())using(var ms=new MemoryStream()){s.CopyTo(ms);luauBytes=ms.ToArray();}
+            if(undo!=null)Put(scriptPath,luauBytes,backup,undo);
+            else{Paths.Ensure(Path.GetDirectoryName(scriptPath));File.WriteAllBytes(scriptPath,luauBytes);}
+            if(m!=null){m["scripts/discord_rpc.luau"]=TrueKeys.Hash(scriptPath);m["rpc"]=p.Version;}
+            foreach(string tool in new[]{"gta6_rpc.exe","places.json","config.json"}){
+                string dst=Path.Combine(rpcDir,tool);
+                if(tool=="config.json"&&File.Exists(dst))continue;
+                var te=zip.GetEntry(tool);
+                if(te==null||te.Length==0)continue;
+                byte[] tb;
+                using(var s=te.Open())using(var ms=new MemoryStream()){s.CopyTo(ms);tb=ms.ToArray();}
+                if(!File.Exists(dst)||TrueKeys.Hash(dst)!=Sha256Bytes(tb))File.WriteAllBytes(dst,tb);
+            }
+        }
+        EnsureRpcConfig(buildId,bin);
+    }
+    public static string PrepareDiscordRpcForLaunch(string buildId,string binDir){
+        if(!IsModEnabled("rpc")||string.IsNullOrEmpty(binDir)||!Directory.Exists(binDir))return "";
+        try{
+            string scriptPath=Path.Combine(binDir,"scripts","discord_rpc.luau");
+            if(!File.Exists(RpcExePath())||!File.Exists(scriptPath)){
+                DeployRpc(buildId,binDir,null,discordRpc,null,null);
+            }else{
+                EnsureRpcConfig(buildId,binDir);
+            }
+            return File.Exists(RpcExePath())?RpcExePath():"";
+        }catch(Exception ex){
+            Log.Write("essentials.rpc",ex.Message);
+            return File.Exists(RpcExePath())?RpcExePath():"";
+        }
+    }
     static bool OfflineOnly(string bin){
         return !String.IsNullOrEmpty(bin)&&(File.Exists(Path.Combine(bin,"shvi","ScriptHookVI.dll"))||File.Exists(Path.Combine(NativeDir(bin),"NativeSettings.asi")));
     }
@@ -343,6 +411,7 @@ public static class Essentials {
             string path=Path.Combine(NativeDir(bin),"NativeSettings.asi");
             string off=path+".disabled";
             File.Move(enable?off:path,enable?path:off);
+            Config.Set("essentials.enabled.native",enable);
         }
     }
     internal static void BeforeLaunch(string id,bool online){
@@ -354,10 +423,7 @@ public static class Essentials {
         }
         bool useF10=IsF10Runner(id,bin);
         if(useF10||HasActiveHostOrLuauMods())RetireLegacyScriptHook(bin);
-        if(id!=Builds.VodkaId && !Builds.IsVodkaBuild(id) && Json.Bool(Config.Get("essentials.auto",true),true))Apply(id,false,"");
-        else if(id!=Builds.VodkaId && Builds.IsVodkaBuild(id) && Json.Bool(Config.Get("essentials.auto",true),true)){
-            try{TrueKeys.ApplyPackage(baseline[0]);}catch{}
-        }
+        if(id!=Builds.VodkaId && Json.Bool(Config.Get("essentials.auto",true),true))Apply(id,false,"");
     }
     internal static void Apply(string id,bool update,string style){
         lock(Updates.FilesLock){
@@ -370,24 +436,55 @@ public static class Essentials {
             if(Array.IndexOf(styles,style)<0)throw new IOException("Invalid style");
             var undo=new List<Action>();
             string backup=Path.Combine(Paths.Backups,"essentials",Guid.NewGuid().ToString("N"));
+            bool manifestDirty=false;
             try{
+                if(bin!=""&&(IsModEnabled("native")||IsModEnabled("rpc")||IsF10Runner(id,bin)||HasActiveHostOrLuauMods()))
+                    EnsureViseRuntime(bin);
                 bool vise=Vise(bin);
                 bool skipLegacyHook=IsF10Runner(id,bin)||HasActiveHostOrLuauMods();
                 if(skipLegacyHook)RetireLegacyScriptHook(bin);
                 foreach(var p in baseline){
-                    if(p.Id!="keys"&&bin=="")continue;
-                    if((p.Id=="hook"||p.Id=="native")&&skipLegacyHook)continue;
-                    if(p.Id=="hook"&&vise)continue;
-                    if(p.Id=="native"&&File.Exists(Path.Combine(NativeDir(bin),"NativeSettings.asi.disabled")))continue;
+                    bool modOn=IsModEnabled(p.Id);
+                    if(p.Id=="keys"){
+                        if(modOn && (update || TrueKeys.InstalledVersion()==""))TrueKeys.ApplyPackage(p);
+                        continue;
+                    }
+                    if(bin=="")continue;
+                    if(p.Id=="hook" && (skipLegacyHook || vise))continue;
+                    if(!modOn){
+                        if(p.Id=="native"){
+                            string asi=Path.Combine(NativeDir(bin),"NativeSettings.asi");
+                            string off=asi+".disabled";
+                            if(File.Exists(asi)){if(File.Exists(off))File.Delete(off);File.Move(asi,off);}
+                        }else if(p.Id=="rpc"){
+                            string sp=Path.Combine(bin,"scripts","discord_rpc.luau");
+                            if(File.Exists(sp))File.Delete(sp);
+                            if(m.Remove("rpc")||m.Remove("scripts/discord_rpc.luau"))manifestDirty=true;
+                        }else if(p.Id=="icons"){
+                            foreach(string fn in Files("icons",bin)){
+                                string fp=Path.Combine(bin,fn);
+                                if(File.Exists(fp)&&m.ContainsKey(fn)&&TrueKeys.Hash(fp)==Field(m,fn))File.Delete(fp);
+                                if(m.Remove(fn))manifestDirty=true;
+                            }
+                            if(m.Remove("icons"))manifestDirty=true;
+                        }
+                        continue;
+                    }
+                    if(p.Id=="native"){
+                        string asi=Path.Combine(NativeDir(bin),"NativeSettings.asi");
+                        string off=asi+".disabled";
+                        if(!File.Exists(asi)&&File.Exists(off))File.Move(off,asi);
+                    }
                     Package source=p;
-                    if(p.Id=="native"&&vise)source=Find(nativeVise)??nativeVise;
+                    if(p.Id=="native"&&vise)source=update?(Find(nativeVise)??nativeVise):nativeVise;
                     string v=Installed(bin,m,p.Id);
-                    Package next;
-                    lock(gate)latest.TryGetValue(p.Id,out next);
+                    Package next=null;
+                    if(update)lock(gate)latest.TryGetValue(p.Id,out next);
                     var target=p.Id=="native"?source:(update&&next!=null?next:p);
                     if(p.Id=="native"&&update&&next!=null&&new Version(next.Version)>new Version(source.Version))
                         target=new Package("native",nativeVise.Repo,next.Version,(vise?nativeVise:nativeHook).Name,vise?"":next.Digest);
                     if(v!=""&&(!update||new Version(v)>=new Version(target.Version))){
+                        if(p.Id=="rpc"){EnsureRpcConfig(id,bin);continue;}
                         if(p.Id!="icons"||style==Field(m,"style"))continue;
                         Paths.Ensure(backup);
                         string ini="larp-button-icons.ini";
@@ -395,17 +492,18 @@ public static class Essentials {
                         m[ini]=TrueKeys.Hash(Path.Combine(bin,ini));m["style"]=style;
                         continue;
                     }
-                    if(p.Id=="keys"){TrueKeys.ApplyPackage(target);continue;}
                     if(p.Id=="native")RemoveOtherProvider(bin,m,vise,backup,undo);
                     Paths.Ensure(backup);
+                    if(p.Id=="rpc"){DeployRpc(id,bin,m,target,backup,undo);continue;}
                     Deploy(bin,m,target,style,backup,undo);
                 }
-                if(undo.Count>0){
+                if(undo.Count>0||manifestDirty){
+                    Paths.Ensure(backup);
                     Put(Marker(bin),Encoding.UTF8.GetBytes(Json.Serialize(m)),backup,undo);
                     string legacy=Path.Combine(bin,"mods","button-icons-dxgi.dll");
                     string index=Path.Combine(bin,"mods","haru-managed.txt");
                     if(File.Exists(index)&&Array.IndexOf(File.ReadAllLines(index),"button-icons-dxgi.dll")>=0&&
-                       TrueKeys.Hash(legacy)=="C62EDA8ABCCF14C5E123173C762867234B566C0241EEC0AB751A331F5A552F9D")
+                       File.Exists(legacy)&&TrueKeys.Hash(legacy)=="C62EDA8ABCCF14C5E123173C762867234B566C0241EEC0AB751A331F5A552F9D")
                         File.Move(legacy,Path.Combine(backup,"button-icons-dxgi.dll"));
                 }
             }catch{
@@ -499,9 +597,14 @@ public static class Essentials {
         }catch(Exception e){return new Map{{"error",e.Message}};}
     }
     internal static Map NativeState(string build,string bin){
-        if(((build==Builds.VodkaId && Builds.VodkaExe!="") || IsF10Runner(build,bin)) && Environment.GetEnvironmentVariable("LARP_HARU_F10")!="0")
-            return new Map{{"edition","f10"},{"installed",false},{"active",false},{"reason",""},{"log",""},
+        bool hasNative=bin!=""&&File.Exists(Path.Combine(NativeDir(bin),"NativeSettings.asi"))&&File.Exists(Path.Combine(NativeDir(bin),"NativeSettings.xml"));
+        bool hasDisabled=!hasNative&&bin!=""&&File.Exists(Path.Combine(NativeDir(bin),"NativeSettings.asi.disabled"));
+        if(((build==Builds.VodkaId && Builds.VodkaExe!="") || IsF10Runner(build,bin)) && Environment.GetEnvironmentVariable("LARP_HARU_F10")!="0"){
+            string logPath=hasNative&&Vise(bin)?ViseLog(bin):"";
+            string f10Line=logPath!=""?LastLine(logPath,"[Native Settings]"):"";
+            return new Map{{"edition","f10"},{"installed",hasNative},{"disabled",hasDisabled},{"active",hasNative&&f10Line.IndexOf("refused",StringComparison.OrdinalIgnoreCase)<0},{"reason",""},{"log",logPath},
                 {"ready",File.Exists(Graphics.NativeProfile(build))},{"auto",Environment.GetEnvironmentVariable("LARP_HARU_AUTO")!="0"}};
+        }
         var state=new Map{{"edition",bin==""?"":Vise(bin)?"vise":"scripthook"},{"installed",false},{"active",false},{"reason",""},{"log",""}};
         if(bin=="")return state;
         string dir=NativeDir(bin);
@@ -548,6 +651,22 @@ public static class Essentials {
             }
         }catch{return "";}
     }
+    static void ToggleMod(string modId,string buildId,bool enabled,string style){
+        if(modId!="keys"&&modId!="icons"&&modId!="native"&&modId!="rpc")throw new IOException("Unknown mod: "+modId);
+        Config.Set("essentials.enabled."+modId,enabled);
+        var targets=new List<string>();
+        foreach(var b in Builds.Installed()){
+            string bid=Field(b,"id");
+            if(bid!=""&&bid!=Builds.VodkaId&&!targets.Contains(bid))targets.Add(bid);
+        }
+        if(!string.IsNullOrEmpty(buildId)&&buildId!=Builds.VodkaId&&!targets.Contains(buildId)&&Directory.Exists(Path.Combine(Paths.Builds,buildId)))
+            targets.Add(buildId);
+        if(targets.Count==0){
+            if(modId=="keys"&&enabled)TrueKeys.ApplyPackage(baseline[0]);
+            return;
+        }
+        foreach(string bid in targets)Apply(bid,false,style);
+    }
     internal static Map ActionRequest(Map body){
         try{
             string action=Field(body,"action");
@@ -555,6 +674,7 @@ public static class Essentials {
             else if(action=="app")AppUpdate.Request(true);
             else if(action=="auto")Config.Set("essentials.auto",Json.Bool(Json.Opt(body,"enabled"),true));
             else if(action=="native")ToggleNative(Field(body,"build"),Json.Bool(Json.Opt(body,"enabled"),false));
+            else if(action=="toggle")ToggleMod(Field(body,"id"),Field(body,"build"),Json.Bool(Json.Opt(body,"enabled"),true),Field(body,"style"));
             else if(action=="apply")Apply(Field(body,"build"),true,Field(body,"style"));
             else throw new IOException("Unknown action");
             return new Map{{"ok",true}};

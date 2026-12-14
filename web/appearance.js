@@ -6,7 +6,6 @@
   function loadBites(){
     if(!bites.length)bites=Array.from({length:9},(_,i)=>fetch('assets/apple-'+(i+1)+'.mp3').then(r=>{if(!r.ok)throw Error(r.status);return r.arrayBuffer()}).catch(()=>null));
   }
-  const discord = byId("discordEnabled"), discordId = byId("discordId");
   motion.checked = !matchMedia('(prefers-reduced-motion: reduce)').matches;
   let changed = false, audio, saving = Promise.resolve();
   function apply() {
@@ -21,17 +20,15 @@
   fetch('/api/ui/preferences').then(r => r.json()).then(data => {
     if (changed) return;
     theme.value = data.theme || 'vice';
-    discord.checked = !!data.discord;
-    discordId.value = data.discordId || "";
     apple.checked=!!data.apple;
     sound.checked = data.sound !== false;
     motion.checked = data.motion ?? motion.checked;
     apply();
   }).catch(console.error);
-  for (const control of [theme,sound,apple,motion,discord,discordId]) control.onchange = () => {
+  for (const control of [theme,sound,apple,motion]) control.onchange = () => {
     changed = true;
     apply();
-    const body = JSON.stringify({discord:discord.checked,discordId:discordId.validity.valid?discordId.value:"",theme:theme.value,apple:apple.checked,sound:sound.checked,motion:motion.checked});
+    const body = JSON.stringify({theme:theme.value,apple:apple.checked,sound:sound.checked,motion:motion.checked});
     saving = saving.then(async () => {
       const res = await fetch('/api/ui/preferences',{method:'POST',headers:{'Content-Type':'application/json'},body});
       if (!res.ok) throw Error(res.status);

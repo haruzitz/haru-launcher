@@ -1,7 +1,7 @@
 (()=>{
  const panel=document.getElementById('essentials');
  const t=(en,pt)=>document.documentElement.lang.startsWith('pt')?pt:en;
- const names={keys:'TrueKeys',hook:'ScriptHook VI',native:'Native Settings',icons:'Controller Icons'};
+ const names={keys:'TrueKeys',hook:'ScriptHook VI',native:'Native Settings',icons:'Controller Icons',rpc:'Discord Rich Presence'};
  const post=(path,body)=>api(path,{method:'POST',body});
  let last='',busy=false,loading=false,notifiedApp='';
  const badge=document.createElement('button');
@@ -68,19 +68,20 @@
      }
      for(const x of d.mods)alerts+=line(x.name,x.version,()=>act('mod',{id:x.id,targetBuild:x.targetBuild},'/api/mods/install'));
      panel.innerHTML=`<div class="essLine"><h2 class="panel-title">${t('Default mods','Mods padrão')} · ${esc(build||'GTA VI')}</h2><button class="ghost-btn small" id="essCheck" ${d.checking?'disabled':''}>${d.checking?t('Checking…','Verificando…'):t('Check for updates','Buscar atualizações')}</button></div>
-     <div class="essItems">${d.items.map(x=>`<div><strong>${names[x.id]}</strong><small class="${x.update?'essNew':''}">${!x.supported?t('Requires LARP','Requer LARP'):x.update?esc(x.version)+' → '+esc(x.latest):x.version?'✓ '+esc(x.version):t('Pending','Pendente')+' · '+esc(x.latest)}</small></div>`).join('')}</div>
+     <div class="essItems">${d.items.map(x=>`<div><label class="essToggle"><input type="checkbox" data-mod-toggle="${x.id}" ${x.enabled!==false?'checked':''}><strong>${names[x.id]||esc(x.id)}</strong></label><small class="${x.update?'essNew':''}">${!x.supported?t('Install a build','Instale uma build'):x.enabled===false?t('Disabled','Desativado'):x.update?esc(x.version)+' → '+esc(x.latest):x.version?'✓ '+esc(x.version):t('Ready · ','Pronto · ')+esc(x.latest)}</small></div>`).join('')}</div>
      <div class="essLine" ${build==='vodka-custom'?'hidden':''}><label><input type="checkbox" ${d.auto?'checked':''}> ${t('Install missing mods on Play · Story mode only','Instalar mods ausentes ao jogar · Só modo história')}</label>
      <label>${t('Icons','Ícones')} <select class="select" ${build?'':'disabled'}>${['Keyboard','Xbox','PlayStation'].map(s=>`<option value="${s}" ${s===style?'selected':''}>${s==='Keyboard'?t('Keyboard','Teclado'):s}</option>`).join('')}</select></label>
      <button class="${needs||newer?'primary':'outline'}-btn small" id="essApply">${newer?update:needs?t('Install now','Instalar agora'):t('Apply icons','Aplicar ícones')}</button></div>
      <output role="status" class="muted">${build==='vodka-custom'?t('External build. Default mods are disabled.', 'Build externa. Mods padrão desativados.'):d.failed?t('Some update checks failed.','Algumas consultas falharam.'):t('TrueKeys uses the shared game folder. Native Settings requires offline play.','TrueKeys usa a pasta compartilhada do jogo. Native Settings exige modo offline.')}</output>${alerts}`;
      panel.querySelector('#essApply').onclick=()=>act('apply',{build,style:panel.querySelector('select').value});
      panel.querySelector('#essCheck').onclick=()=>act('check');
-     panel.querySelector('input').onchange=e=>act('auto',{enabled:e.target.checked});
+     panel.querySelectorAll('[data-mod-toggle]').forEach(cb=>cb.onchange=e=>act('toggle',{id:cb.dataset.modToggle,build,enabled:e.target.checked,style:panel.querySelector('select').value}));
+     panel.querySelector('.essLine input[type=checkbox]').onchange=e=>act('auto',{enabled:e.target.checked});
      panel.querySelectorAll('[data-do]').forEach(b=>b.onclick=actions[b.dataset.do]);
      const card=document.getElementById('nativeMod'), ns=d.native;
      card.hidden=!build||!ns?.edition||build==='vodka-custom';
      if(!card.hidden){
-       const mode=ns.edition==='vise'?'VISE':'ScriptHook VI';
+       const mode=(ns.edition==='vise'||d.edition==='vise')?'VISE':'ScriptHook VI';
        const toggle=ns.disabled||ns.installed;
        card.innerHTML='<div class="essLine"><strong>Native Settings · '+mode+' · '+esc(build)+'</strong><button class="outline-btn small"></button></div><p class="muted"></p>';
        card.querySelector('p').textContent=ns.reason?t(ns.reason,'O jogo recusou o plugin. Confira o registro de inicialização do port.'): (ns.disabled?t('Disabled','Desativado'):ns.active?t('Loaded in game','Carregado no jogo'):ns.installed?t('Enabled · waiting for game log','Ativado · aguardando log do jogo'):t('Install the default mod pack for story mode.','Instale o pacote de mods padrão para o modo história.'));

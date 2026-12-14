@@ -27,7 +27,6 @@ $sources = @(
   "$src\LiveSync.cs",
   "$src\Server.cs",
   "$src\GameSetup.cs",
-  "$src\DiscordPresence.cs",
   "$src\AppUpdate.cs",
   "$src\Program.cs"
 )

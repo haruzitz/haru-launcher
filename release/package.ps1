@@ -23,6 +23,24 @@ Copy-Item web/index.html,web/style.css "$stage/web"
 Copy-Item web/assets/apple-*.mp3,web/assets/haru-apple.png,web/assets/photo-*.jpg,web/assets/bite-*.png,web/assets/six-apples.png,web/assets/vice.png,web/assets/intro.mp4 "$stage/web/assets"
 if(Test-Path web/assets/fonts){Copy-Item web/assets/fonts "$stage/web/assets/fonts" -Recurse}
 if(Test-Path saves/presets){New-Item -ItemType Directory -Force "$stage/saves" | Out-Null; Copy-Item saves/presets "$stage/saves/presets" -Recurse}
+New-Item -ItemType Directory -Force cache,"$stage/cache" | Out-Null
+$baselineAssets = @(
+  @{ Name='truekeys-0.4.1-windows.zip'; Url='https://github.com/FiveNine/truekeys/releases/download/v0.4.1/truekeys-0.4.1-windows.zip'; Hash='35CD3A0456836B48788AD5BF694110161495C8B5A0F8CA1799CE5328D5F4CFDD' },
+  @{ Name='GTA-VI-Controller-Icons-v0.8.11-Windows-x64.zip'; Url='https://github.com/thyaguster/gta-vi-controller-icons-mod/releases/download/v0.8.11/GTA-VI-Controller-Icons-v0.8.11-Windows-x64.zip'; Hash='1940C962394049ECB85EE4CD7A93441E8BB074BD4A9D94F40CF64127F6FD2598' },
+  @{ Name='NativeSettings-vise-v0.2.1.zip'; Url='https://git.gtahub.st/rdtg/native-settings/releases/download/release3/NativeSettings-vise-v0.2.1.zip'; Hash='A6630A414CAC2F0E3DC10C835FBEC04F441FB6A98F66C35F52A81AEE5C788952' },
+  @{ Name='NativeSettings-scripthookvi-v0.2.1.zip'; Url='https://git.gtahub.st/rdtg/native-settings/releases/download/release3/NativeSettings-scripthookvi-v0.2.1.zip'; Hash='AB5B996A1862FAB4D19498D18BFB8ECAC3A1DF312639488FC6C46150717353E1' },
+  @{ Name='gta6-discord-rpc-windows-x64.zip'; Url='https://github.com/michaelpopi1/GTA-VI-Rich-Presence/releases/download/v1.0.3/gta6-discord-rpc-windows-x64.zip'; Hash='424FAE862FD7728A711862CBC1F115865AECCDED70ADE9C4EEDAB1DBDD9872A1' },
+  @{ Name='VISE-Runner-Bundle-0.5.2-windows-x64.zip'; Url='https://github.com/letilav0/VISE/releases/download/v0.5.2/VISE-Runner-Bundle-0.5.2-windows-x64.zip'; Hash='715C8F97E31BFD4DB2AE50A44C9996AB4CDF128B8E2601503694243EA89FEF4E' }
+)
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+foreach ($a in $baselineAssets) {
+  $cacheFile = Join-Path 'cache' $a.Name
+  if (!(Test-Path -LiteralPath $cacheFile) -or (Get-FileHash -LiteralPath $cacheFile -Algorithm SHA256).Hash -ne $a.Hash) {
+    Invoke-WebRequest -Uri $a.Url -OutFile $cacheFile -UseBasicParsing
+    if ((Get-FileHash -LiteralPath $cacheFile -Algorithm SHA256).Hash -ne $a.Hash) { throw "Unexpected baseline asset SHA-256: $($a.Name)" }
+  }
+  Copy-Item -LiteralPath $cacheFile -Destination "$stage/cache/$($a.Name)" -Force
+}
 foreach($file in 'app.js','language.js','appearance.js','keys.js','essentials.js','setup.js','start.js','ports.js','pt.js'){
  node .pack/node_modules/terser/bin/terser "web/$file" -c -m -o "$stage/web/$file"
  if($LASTEXITCODE){throw "Minification failed: $file"}

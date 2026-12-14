@@ -38,7 +38,7 @@ namespace HaruLauncher
         private static int consoleSession;
         private static int? consoleExitCode;
         private static volatile int gamePid;
-        private static Process companionProcess;
+        private static readonly List<Process> companionProcesses = new List<Process>();
         internal static int GamePid { get { return gamePid; } }
 
         internal static void RequireGameClosed()
@@ -1144,8 +1144,7 @@ namespace HaruLauncher
                         pid = process.Id;
                         gamePid = pid;
                         Optimizer.NotifyGameStarted(pid, buildId);
-                        if (String.IsNullOrEmpty(metricsFile)) DiscordPresence.Start(pid, online);
-                        StartCompanionHelpers(Path.GetDirectoryName(exe), session);
+                        StartCompanionHelpers(buildId, Path.GetDirectoryName(exe), session, String.IsNullOrEmpty(metricsFile));
                         WriteConsole(session, "Processo iniciado · PID " + pid + (budgetArgs.Length > 0 ? " · VRAM Guard:" + budgetArgs : ""));
                         process.BeginOutputReadLine();
                         process.BeginErrorReadLine();
@@ -1221,21 +1220,35 @@ namespace HaruLauncher
 
         private static void StopCompanionHelpers()
         {
-            Process proc = null;
+            List<Process> list;
             lock (ConsoleLock)
             {
-                proc = companionProcess;
-                companionProcess = null;
+                list = new List<Process>(companionProcesses);
+                companionProcesses.Clear();
             }
-            if (proc != null)
+            foreach (Process proc in list)
             {
-                try
-                {
-                    if (!proc.HasExited) proc.Kill();
-                }
-                catch { }
+                if (proc == null) continue;
+                try { if (!proc.HasExited) proc.Kill(); } catch { }
                 try { proc.Dispose(); } catch { }
             }
+            try
+            {
+                string rpcExe = Path.GetFullPath(Essentials.RpcExePath());
+                foreach (Process p in Process.GetProcessesByName("gta6_rpc"))
+                {
+                    using (p)
+                    {
+                        try
+                        {
+                            if (!p.HasExited && string.Equals(p.MainModule.FileName, rpcExe, StringComparison.OrdinalIgnoreCase))
+                                p.Kill();
+                        }
+                        catch { }
+                    }
+                }
+            }
+            catch { }
         }
 
         private static string FindPythonExecutable()
@@ -1307,9 +1320,34 @@ namespace HaruLauncher
             catch { }
         }
 
-        private static void StartCompanionHelpers(string binDir, int session)
+        private static void StartCompanionHelpers(string buildId, string binDir, int session, bool allowRpc)
         {
             StopCompanionHelpers();
+            if (allowRpc)
+            {
+                try
+                {
+                    string rpcExe = Essentials.PrepareDiscordRpcForLaunch(buildId, binDir);
+                    if (rpcExe.Length > 0 && File.Exists(rpcExe))
+                    {
+                        ProcessStartInfo rpi = new ProcessStartInfo(rpcExe);
+                        rpi.WorkingDirectory = Path.GetDirectoryName(rpcExe);
+                        rpi.UseShellExecute = false;
+                        rpi.CreateNoWindow = true;
+                        Process rpcProc = new Process { StartInfo = rpi };
+                        if (rpcProc.Start())
+                        {
+                            lock (ConsoleLock) companionProcesses.Add(rpcProc);
+                            WriteConsole(session, "[Discord RPC] Rich Presence conectado em segundo plano.");
+                        }
+                        else rpcProc.Dispose();
+                    }
+                }
+                catch (Exception ex)
+                {
+                    WriteConsole(session, "[Discord RPC] Falha ao iniciar: " + ex.Message);
+                }
+            }
             try
             {
                 if (string.IsNullOrEmpty(binDir) || !Directory.Exists(binDir)) return;
@@ -1379,7 +1417,7 @@ namespace HaruLauncher
                 helperProc.ErrorDataReceived += onLine;
                 if (helperProc.Start())
                 {
-                    companionProcess = helperProc;
+                    lock (ConsoleLock) companionProcesses.Add(helperProc);
                     helperProc.BeginOutputReadLine();
                     helperProc.BeginErrorReadLine();
                     WriteConsole(session, "[AI NPCs] Companion iniciado em segundo plano (aperte MOUSE4 perto de um NPC).");
