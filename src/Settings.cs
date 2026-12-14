@@ -199,7 +199,7 @@ namespace HaruLauncher
             {
                 string id=Path.GetFileName(dir);
                 if(id.StartsWith("_") || id==Builds.VodkaId || (File.GetAttributes(dir)&FileAttributes.ReparsePoint)!=0)continue;
-                if(id!="clancy" && id!="kaique" && id!="larpcity" && !Builds.IsVodkaBuild(id) && !File.Exists(Path.Combine(dir,"bin","larp.exe")))continue;
+                if(id!="clancy" && id!="kaique" && id!="larpcity" && !Builds.IsVodkaBuild(id) && !Builds.IsWhiskeyHybridBuild(id, null) && !File.Exists(Path.Combine(dir,"bin","larp.exe")))continue;
                 string file = NativeProfile(id);
                 if (!File.Exists(file) || File.GetLastWriteTimeUtc(file) <= modified) continue;
                 latest = file;
@@ -221,7 +221,7 @@ namespace HaruLauncher
         internal static void SyncForLaunch(string id)
         {
             if (!LiveSync.GlobalSettingsSync) return;
-            if (id != "clancy" && id != "kaique" && id != "larpcity" && !Builds.IsVodkaBuild(id) && !File.Exists(Path.Combine(Workspace.BuildFolder(id),"bin","larp.exe"))) return;
+            if (id != "clancy" && id != "kaique" && id != "larpcity" && !Builds.IsVodkaBuild(id) && !Builds.IsWhiskeyHybridBuild(id, null) && !File.Exists(Path.Combine(Workspace.BuildFolder(id),"bin","larp.exe"))) return;
             Dictionary<string, object> values = ReadShared();
             if (values.Count == 0) return;
             string file = NativeProfile(id);
@@ -488,10 +488,10 @@ namespace HaruLauncher
             else if (vramMb >= 7500)
             {
                 recPresetId = "equilibrio";
-                recSummaryPt = "console=Series S · fps=60 · texturas=nítidas (1 nível abaixo · 8 GB) · upscaler=" + bestUpscaler.ToUpperInvariant() + (isNvidiaRtx ? " Bal.+FG 2x" : " Balanceado + RCAS 0.7 (FG off)");
-                recSummaryEn = "console=Series S · fps=60 · textures=sharp 8 GB safe · upscaler=" + bestUpscaler.ToUpperInvariant() + (isNvidiaRtx ? " Bal.+FG 2x" : " Balanced + RCAS 0.7 (FG off)");
-                recReasonPt = "Perfil limpo por port para " + gpuName + " (" + Math.Max(1, (int)Math.Round(vramMb / 1024.0)) + " GB): deixa a qualidade interna fiel ao console (sem forçar filtros pesados) para evitar estouro de VRAM.";
-                recReasonEn = "Clean per-port profile for " + gpuName + " (" + Math.Max(1, (int)Math.Round(vramMb / 1024.0)) + " GB): keeps console-native engine defaults without heavy forced overrides.";
+                recSummaryPt = "console=Series S · fps=60 · texturas=completas (personagens/carros Ultra/Alto) · upscaler=" + bestUpscaler.ToUpperInvariant() + " Qualidade + FG 2x · teto VRAM=6.3 GB";
+                recSummaryEn = "console=Series S · fps=60 · textures=full (characters/vehicles Ultra/High) · upscaler=" + bestUpscaler.ToUpperInvariant() + " Quality + FG 2x · VRAM cap=6.3 GB";
+                recReasonPt = "Perfil cirúrgico para " + gpuName + " (" + Math.Max(1, (int)Math.Round(vramMb / 1024.0)) + " GB): mantém personagens, carros e decalques no máximo e corta reflexos de água, BVH e volumetria pesada para nunca estourar a VRAM.";
+                recReasonEn = "Surgical profile for " + gpuName + " (" + Math.Max(1, (int)Math.Round(vramMb / 1024.0)) + " GB): keeps characters, vehicles, and decals crisp while cutting non-visual water/BVH/volumetric VRAM drains.";
             }
             else
             {
@@ -625,24 +625,75 @@ namespace HaruLauncher
             {
                 "directional_shadow_quality", "global_illumination_quality", "lighting_quality",
                 "local_shadow_quality", "mirror_quality", "particle_quality", "reflection_quality",
-                "subsurface_scatter_quality", "texture_quality", "texture_streaming_quality",
+                "subsurface_scatter_quality", "tessellation", "texture_quality", "texture_streaming_quality",
                 "volumetrics_quality", "volumetrics_lighting_quality", "water_quality",
-                "water_simulation_quality", "water_tessellation_quality", "decal_quality",
-                "pom_quality", "timecycle_quality", "hair_simulation_quality",
-                "hair_gpu_memory_budget", "bvh_quality", "rt_directional_shadows",
-                "rt_local_shadows", "shadow_soft_shadows", "shadow_grass_shadows",
-                "shadow_long_shadows", "shadow_particle_shadows",
+                "water_lighting_quality", "water_simulation_quality", "water_surface_wave_sim_quality",
+                "water_tessellation_quality", "decal_quality", "pom_quality", "timecycle_quality",
+                "hair_simulation_quality", "hair_gpu_memory_budget", "bvh_quality",
+                "rt_directional_shadows", "rt_local_shadows", "rt_lod_light_shadows", "rt_dynamic_shadows",
+                "shadow_soft_shadows", "shadow_grass_shadows", "shadow_long_shadows", "shadow_particle_shadows",
                 "volumetrics_raymarch_resolution_unclamped", "water_reflection_res_x",
-                "water_reflection_res_y", "water_reflection_ssr", "graphics_quality_preset"
+                "water_reflection_res_y", "water_reflection_ssr", "ssro_sample_count",
+                "grass_lod", "map_msaa", "graphics_quality_preset"
             };
             foreach (string k in keys) changes[k] = "default";
-            if (!isVodka)
+            if (isVodka)
+            {
+                changes["ped_max_texture_quality"] = "default";
+                changes["ped_prop_max_texture_quality"] = "default";
+                changes["vehicle_max_texture_quality"] = "default";
+                changes["weapon_max_texture_quality"] = "default";
+                changes["decoration_resolution_shift"] = "default";
+                changes["max_tex_upgrades_per_frame"] = "default";
+                changes["manual_mip_bias"] = "default";
+            }
+            else
             {
                 changes["people_texture_limit"] = "default";
                 changes["people_props_texture_limit"] = "default";
                 changes["vehicle_texture_limit"] = "default";
                 changes["weapon_texture_limit"] = "default";
+                changes["decoration_texture_shift"] = "default";
+                changes["texture_upgrades_a_frame"] = "default";
+                changes["texture_level_bias"] = "default";
+                changes["object_detail_distance"] = "default";
             }
+        }
+
+        private static void ApplySurgicalVramCuts(Dictionary<string, string> changes)
+        {
+            changes["texture_streaming_quality"] = "low";
+            changes["water_quality"] = "low";
+            changes["water_lighting_quality"] = "low";
+            changes["water_reflection_res_x"] = "256";
+            changes["water_reflection_res_y"] = "128";
+            changes["water_reflection_ssr"] = "off";
+            changes["water_simulation_quality"] = "low";
+            changes["water_surface_wave_sim_quality"] = "low";
+            changes["water_tessellation_quality"] = "low";
+            changes["mirror_quality"] = "low";
+            changes["reflection_quality"] = "low";
+            changes["ssro_sample_count"] = "1";
+            changes["bvh_quality"] = "low";
+            changes["rt_directional_shadows"] = "low";
+            changes["rt_local_shadows"] = "low";
+            changes["rt_lod_light_shadows"] = "off";
+            changes["rt_dynamic_shadows"] = "off";
+            changes["directional_shadow_quality"] = "medium";
+            changes["local_shadow_quality"] = "low";
+            changes["shadow_soft_shadows"] = "low";
+            changes["shadow_grass_shadows"] = "low";
+            changes["shadow_long_shadows"] = "off";
+            changes["shadow_particle_shadows"] = "off";
+            changes["volumetrics_quality"] = "low";
+            changes["volumetrics_lighting_quality"] = "low";
+            changes["volumetrics_raymarch_resolution_unclamped"] = "off";
+            changes["hair_gpu_memory_budget"] = "low";
+            changes["hair_simulation_quality"] = "low";
+            changes["particle_quality"] = "low";
+            changes["tessellation"] = "low";
+            changes["tree_tessellation_enabled"] = "off";
+            changes["map_msaa"] = "off";
         }
 
         internal static void CleanPortSettingsIni(string buildId)
@@ -650,7 +701,7 @@ namespace HaruLauncher
             if (string.IsNullOrEmpty(buildId)) return;
             string iniPath = NativeProfile(buildId);
             if (!File.Exists(iniPath)) return;
-            bool isVodka = Builds.IsVodkaBuild(buildId);
+            bool isVodka = Builds.IsVodkaBuild(buildId) || Builds.IsWhiskeyHybridBuild(buildId, null);
             HashSet<string> removeExact = isVodka
                 ? new HashSet<string>(new[]
                 {
@@ -659,21 +710,21 @@ namespace HaruLauncher
                     "dlss_rr", "pipeline_cache_dir", "keep_graphics_pipelines", "object_detail_distance",
                     "hud_placement", "hud_scale", "exposure", "hdr_paper_white", "hdr_peak_nits",
                     "nvapi_cvv", "fov_third_on_foot", "fov_third_vehicle", "fov_first_on_foot",
-                    "fov_first_vehicle", "film_grain", "lens_flares", "decoration_texture_shift",
-                    "texture_upgrades_a_frame", "pom_quality", "decal_quality", "timecycle_quality",
-                    "hair_gpu_memory_budget", "hair_simulation_quality", "weather_fix"
+                    "fov_first_vehicle", "film_grain", "decoration_texture_shift",
+                    "texture_upgrades_a_frame", "weather_fix"
                 }, StringComparer.OrdinalIgnoreCase)
                 : new HashSet<string>(new[]
                 {
                     "display_mode", "upscaler_sharpener", "manual_mip_bias", "draw_scale",
-                    "crowd_density", "traffic_density", "desired_fps", "decoration_resolution_shift",
-                    "hair_gpu_memory_budget", "hair_simulation_quality", "pom_quality",
-                    "decal_quality", "timecycle_quality", "lod_scale"
+                    "decoration_resolution_shift", "ped_max_texture_quality", "ped_prop_max_texture_quality",
+                    "vehicle_max_texture_quality", "weapon_max_texture_quality", "max_tex_upgrades_per_frame",
+                    "aim_vignette", "depth_of_field", "heat_haze", "dark_edges", "ray_reconstruction",
+                    "lod_scale"
                 }, StringComparer.OrdinalIgnoreCase);
 
             try
             {
-                string[] lines = File.ReadAllLines(iniPath);
+                string[] lines = File.ReadAllLines(iniPath, Encoding.UTF8);
                 List<string> kept = new List<string>(lines.Length);
                 bool changed = false;
                 foreach (string line in lines)
@@ -696,7 +747,7 @@ namespace HaruLauncher
                     }
                     kept.Add(line);
                 }
-                if (changed) File.WriteAllLines(iniPath, kept.ToArray());
+                if (changed) File.WriteAllLines(iniPath, kept.ToArray(), new UTF8Encoding(false));
             }
             catch (Exception ex) { Log.Write("settings.clean", buildId + " -> " + ex.Message); }
         }
@@ -713,7 +764,7 @@ namespace HaruLauncher
                 string vendor = Json.Str(Json.PathGetRaw(hw, "gpu.vendor"), "amd").ToLowerInvariant();
                 int vramMb = Json.Int(Json.PathGetRaw(hw, "gpu.vramMb"), 8192);
                 bool isRtx = vendor == "nvidia" && gpuName.IndexOf("RTX", StringComparison.OrdinalIgnoreCase) >= 0;
-                bool isVodka = Builds.IsVodkaBuild(buildId);
+                bool isVodka = Builds.IsVodkaBuild(buildId) || Builds.IsWhiskeyHybridBuild(buildId, null);
                 string up = isRtx ? "dlss" : "fsr";
 
                 Dictionary<string, string> changes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -725,6 +776,7 @@ namespace HaruLauncher
                     consoleTarget = "series-x";
                     changes["resolution"] = (vramMb > 0 && vramMb <= 8700) ? "1920x1080" : "2560x1440";
                     changes["vsync"] = "off";
+                    changes["hdr"] = "off";
                     changes["frame_rate"] = "60";
                     changes["upscaler"] = up;
                     changes["upscaler_mode"] = "quality";
@@ -732,29 +784,49 @@ namespace HaruLauncher
                     changes["frame_generation"] = "2x";
                     changes["frame_generator"] = up;
                     changes["texture_detail"] = "full";
+                    changes["crowd_density"] = "100%";
+                    changes["traffic_density"] = "100%";
                     changes["motion_blur"] = "off";
                     changes["vignette"] = "off";
-                    changes["vrs_enabled"] = "on";
+                    changes["vrs_enabled"] = (vendor == "amd") ? "off" : "on";
                     changes["async_compute_enabled"] = "on";
+                    changes["lighting_quality"] = "ultra";
+                    changes["subsurface_scatter_quality"] = "ultra";
+                    changes["decal_quality"] = "ultra";
+                    changes["texture_quality"] = "ultra";
+                    changes["timecycle_quality"] = "high";
+                    changes["directional_shadow_quality"] = "high";
+                    changes["reflection_quality"] = "medium";
+                    changes["water_quality"] = "medium";
                     if (isVodka)
                     {
                         changes["display_mode"] = "borderless";
                         changes["upscaler_sharpener"] = "rcas";
                         changes["draw_scale"] = "100%";
-                        changes["crowd_density"] = "100%";
-                        changes["traffic_density"] = "100%";
+                        changes["ped_max_texture_quality"] = "ultra";
+                        changes["ped_prop_max_texture_quality"] = "ultra";
+                        changes["vehicle_max_texture_quality"] = "ultra";
+                        changes["weapon_max_texture_quality"] = "ultra";
                     }
                     else
                     {
                         changes["borderless"] = "on";
+                        changes["film_grain"] = "off";
+                        changes["weather_fix"] = "on";
+                        changes["people_texture_limit"] = "ultra";
+                        changes["people_props_texture_limit"] = "ultra";
+                        changes["vehicle_texture_limit"] = "ultra";
+                        changes["weapon_texture_limit"] = "ultra";
                         if (vendor == "amd") changes["antilag2"] = "on";
                     }
                 }
                 else if (presetId == "desempenho")
                 {
                     consoleTarget = "series-s";
+                    ApplySurgicalVramCuts(changes);
                     changes["resolution"] = "1920x1080";
                     changes["vsync"] = "off";
+                    changes["hdr"] = "off";
                     changes["frame_rate"] = "40";
                     changes["upscaler"] = up;
                     changes["upscaler_mode"] = "performance";
@@ -762,24 +834,28 @@ namespace HaruLauncher
                     changes["frame_generation"] = "off";
                     changes["frame_generator"] = up;
                     changes["texture_detail"] = "2 levels down";
+                    changes["crowd_density"] = "50%";
+                    changes["traffic_density"] = "50%";
                     changes["motion_blur"] = "off";
                     changes["vignette"] = "off";
-                    changes["vrs_enabled"] = "on";
+                    changes["vrs_enabled"] = "off";
                     changes["async_compute_enabled"] = "on";
-                    changes["tree_tessellation_enabled"] = "off";
-                    changes["rt_lod_light_shadows"] = "off";
-                    changes["rt_dynamic_shadows"] = "off";
+                    changes["directional_shadow_quality"] = "low";
+                    changes["grass_lod"] = "0.25";
                     if (isVodka)
                     {
                         changes["display_mode"] = "borderless";
                         changes["upscaler_sharpener"] = "rcas";
-                        changes["draw_scale"] = "75%";
-                        changes["crowd_density"] = "60%";
-                        changes["traffic_density"] = "60%";
+                        changes["draw_scale"] = "70%";
+                        changes["depth_of_field"] = "off";
+                        changes["aim_vignette"] = "off";
+                        changes["heat_haze"] = "off";
                     }
                     else
                     {
                         changes["borderless"] = "on";
+                        changes["film_grain"] = "off";
+                        changes["object_detail_distance"] = "0.5";
                         if (vendor == "amd") changes["antilag2"] = "on";
                     }
                 }
@@ -787,37 +863,60 @@ namespace HaruLauncher
                 {
                     presetId = "equilibrio";
                     consoleTarget = vramMb >= 11500 ? "series-x" : "series-s";
+                    ApplySurgicalVramCuts(changes);
                     changes["resolution"] = "1920x1080";
                     changes["vsync"] = "off";
+                    changes["hdr"] = "off";
                     changes["frame_rate"] = "60";
                     changes["upscaler"] = up;
-                    changes["upscaler_mode"] = (vramMb > 0 && vramMb <= 8700) ? "balanced" : "quality";
-                    changes["upscaler_sharpening"] = "0.7";
-                    changes["frame_generation"] = isRtx ? "2x" : "off";
+                    changes["upscaler_mode"] = (vramMb > 0 && vramMb < 7500) ? "balanced" : "quality";
+                    changes["upscaler_sharpening"] = "0.8";
+                    changes["frame_generation"] = (vramMb > 0 && vramMb < 7500) ? "off" : "2x";
                     changes["frame_generator"] = up;
-                    changes["texture_detail"] = (vramMb > 0 && vramMb <= 8700) ? "1 level down" : "full";
+                    changes["texture_detail"] = (vramMb > 0 && vramMb < 7500) ? "1 level down" : "full";
+                    changes["crowd_density"] = "75%";
+                    changes["traffic_density"] = "75%";
                     changes["motion_blur"] = "off";
                     changes["vignette"] = "off";
-                    changes["vrs_enabled"] = "on";
+                    changes["vrs_enabled"] = "off";
                     changes["async_compute_enabled"] = "on";
-                    changes["tree_tessellation_enabled"] = "off";
-                    changes["rt_lod_light_shadows"] = "off";
-                    changes["rt_dynamic_shadows"] = "off";
+                    changes["lighting_quality"] = "high";
+                    changes["subsurface_scatter_quality"] = "high";
+                    changes["decal_quality"] = "high";
+                    changes["texture_quality"] = "high";
+                    changes["timecycle_quality"] = "high";
+                    changes["global_illumination_quality"] = "medium";
+                    changes["pom_quality"] = vramMb >= 11500 ? "medium" : "low";
+                    changes["grass_lod"] = "0.5";
                     if (isVodka)
                     {
                         changes["display_mode"] = "borderless";
                         changes["upscaler_sharpener"] = "rcas";
-                        changes["manual_mip_bias"] = "-0.5";
                         changes["draw_scale"] = "90%";
-                        changes["crowd_density"] = "85%";
-                        changes["traffic_density"] = "85%";
+                        changes["depth_of_field"] = "off";
+                        changes["aim_vignette"] = "off";
+                        changes["heat_haze"] = "off";
+                        changes["ped_max_texture_quality"] = "ultra";
+                        changes["ped_prop_max_texture_quality"] = "ultra";
+                        changes["vehicle_max_texture_quality"] = "high";
+                        changes["weapon_max_texture_quality"] = "high";
+                        changes["decoration_resolution_shift"] = "0";
+                        changes["max_tex_upgrades_per_frame"] = "20";
+                        changes["manual_mip_bias"] = "default";
                     }
                     else
                     {
                         changes["borderless"] = "on";
                         changes["film_grain"] = "off";
                         changes["weather_fix"] = "on";
-                        changes["texture_level_bias"] = "-0.5";
+                        changes["people_texture_limit"] = "ultra";
+                        changes["people_props_texture_limit"] = "ultra";
+                        changes["vehicle_texture_limit"] = "high";
+                        changes["weapon_texture_limit"] = "high";
+                        changes["decoration_texture_shift"] = "0";
+                        changes["texture_upgrades_a_frame"] = "20";
+                        changes["texture_level_bias"] = "default";
+                        changes["object_detail_distance"] = "0.75";
                         if (vendor == "amd") changes["antilag2"] = "on";
                     }
                 }
@@ -848,7 +947,9 @@ namespace HaruLauncher
                     int.TryParse(dims[0], out rw);
                     int.TryParse(dims[1], out rh);
                 }
-                SanitizeStorageSettingsXml(rw > 0 ? rw : 1920, rh > 0 ? rh : 1080, false, true);
+                bool enableVrsXml = presetId == "qualidade" && vendor != "amd";
+                bool lowHeavyXml = presetId != "qualidade";
+                SanitizeStorageSettingsXml(rw > 0 ? rw : 1920, rh > 0 ? rh : 1080, false, enableVrsXml, lowHeavyXml);
                 res["ok"] = true;
                 res["preset"] = presetId;
                 res["consoleTarget"] = consoleTarget;
@@ -863,6 +964,11 @@ namespace HaruLauncher
         }
 
         internal static void SanitizeStorageSettingsXml(int width, int height, bool motionBlur, bool vrs)
+        {
+            SanitizeStorageSettingsXml(width, height, motionBlur, vrs, false);
+        }
+
+        internal static void SanitizeStorageSettingsXml(int width, int height, bool motionBlur, bool vrs, bool cutHeavyVramEffects)
         {
             try
             {
@@ -889,6 +995,13 @@ namespace HaruLauncher
                         updated = Regex.Replace(updated, "(<anisotropicFiltering\\s+value=\")[^\"]*(\")", "${1}16${2}", RegexOptions.IgnoreCase);
                         updated = Regex.Replace(updated, "(<motionBlur\\s+value=\")[^\"]*(\")", "${1}" + (motionBlur ? "true" : "false") + "${2}", RegexOptions.IgnoreCase);
                         updated = Regex.Replace(updated, "(<vrsEnabled\\s+value=\")[^\"]*(\")", "${1}" + (vrs ? "true" : "false") + "${2}", RegexOptions.IgnoreCase);
+                        if (cutHeavyVramEffects)
+                        {
+                            updated = Regex.Replace(updated, "(<shadowParticleShadows\\s+value=\")[^\"]*(\")", "${1}false${2}", RegexOptions.IgnoreCase);
+                            updated = Regex.Replace(updated, "(<waterReflectionResX\\s+value=\")[^\"]*(\")", "${1}256${2}", RegexOptions.IgnoreCase);
+                            updated = Regex.Replace(updated, "(<waterReflectionResY\\s+value=\")[^\"]*(\")", "${1}128${2}", RegexOptions.IgnoreCase);
+                            updated = Regex.Replace(updated, "(<waterReflectionSSR\\s+value=\")[^\"]*(\")", "${1}false${2}", RegexOptions.IgnoreCase);
+                        }
                         if (updated != content)
                         {
                             File.WriteAllText(file, updated, new UTF8Encoding(false));

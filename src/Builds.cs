@@ -34,7 +34,10 @@ namespace HaruLauncher
 
         private static readonly object ConsoleLock = new object();
         private static readonly Queue<string> ConsoleLines = new Queue<string>();
+        private static readonly Regex ConsoleAnsiRegex = new Regex(@"\x1b\[[0-9;]*[A-Za-z]");
         private static string consoleBuild = "";
+        private static string consoleLogPath = "";
+        private static long consoleLogBytes;
         private static int consoleSession;
         private static int? consoleExitCode;
         private static volatile int gamePid;
@@ -52,7 +55,7 @@ namespace HaruLauncher
                 }
                 catch (ArgumentException) { }
             }
-            foreach (string name in new[] { "clancy", "larp", "vodka", VodkaId })
+            foreach (string name in new[] { "clancy", "larp", "vodka", "whiskey-hybrid", "whiskey-hybrid-compat", VodkaId })
                 foreach (var game in Process.GetProcessesByName(name))
                     using (game)
                         if (!game.HasExited) throw new IOException("Feche o jogo antes de continuar.");
@@ -94,6 +97,16 @@ namespace HaruLauncher
                 if (session != consoleSession) return;
                 ConsoleLines.Enqueue(line.Length > 2000 ? line.Substring(0, 2000) + "…" : line);
                 while (ConsoleLines.Count > 400) ConsoleLines.Dequeue();
+                if (!string.IsNullOrEmpty(consoleLogPath) && consoleLogBytes < 4L * 1024L * 1024L)
+                {
+                    try
+                    {
+                        string clean = ConsoleAnsiRegex.Replace(line, "") + "\r\n";
+                        File.AppendAllText(consoleLogPath, clean, new System.Text.UTF8Encoding(false));
+                        consoleLogBytes += clean.Length;
+                    }
+                    catch { }
+                }
             }
         }
         public static Dictionary<string, object> DownloadRelease(string id, bool install)
@@ -238,20 +251,36 @@ namespace HaruLauncher
             return !string.IsNullOrEmpty(exe) && string.Equals(Path.GetFileName(exe), "vodka.exe", StringComparison.OrdinalIgnoreCase);
         }
 
+        internal static bool IsWhiskeyHybridBuild(string buildId, string exePath)
+        {
+            if (!string.IsNullOrEmpty(buildId) && buildId.StartsWith("whiskey", StringComparison.OrdinalIgnoreCase))
+                return true;
+            string exe = !string.IsNullOrEmpty(exePath) ? exePath : Optimizer.FindGameExecutable(buildId);
+            if (string.IsNullOrEmpty(exe)) return false;
+            string leaf = Path.GetFileName(exe);
+            if (string.Equals(leaf, "whiskey-hybrid.exe", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(leaf, "whiskey-hybrid-compat.exe", StringComparison.OrdinalIgnoreCase))
+                return true;
+            string exeDir = Path.GetDirectoryName(exe);
+            return !string.IsNullOrEmpty(exeDir) && Directory.Exists(Path.Combine(exeDir, "whiskey-shader-replace"));
+        }
+
         internal static bool UsesLarpCliProtocol(string buildId, string exePath)
         {
             if (string.Equals(buildId, "clancy", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(buildId, "kaique", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(buildId, "larpcity", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(buildId, VodkaId, StringComparison.OrdinalIgnoreCase) ||
-                IsVodkaBuild(buildId))
+                IsVodkaBuild(buildId) ||
+                IsWhiskeyHybridBuild(buildId, exePath))
                 return true;
 
             if (!string.IsNullOrEmpty(exePath))
             {
                 string leaf = Path.GetFileName(exePath).ToLowerInvariant();
-                if (leaf == "clancy.exe" || leaf == "vodka.exe" || leaf == "larp.exe" ||
-                    leaf == "larp-amd.exe" || leaf == "larp-xmem.exe" || leaf == "minixs.exe")
+                if (leaf == "clancy.exe" || leaf == "vodka.exe" ||
+                    leaf == "whiskey-hybrid.exe" || leaf == "whiskey-hybrid-compat.exe" ||
+                    leaf == "larp.exe" || leaf == "larp-amd.exe" || leaf == "larp-xmem.exe" || leaf == "minixs.exe")
                     return true;
 
                 try
@@ -1338,18 +1367,38 @@ namespace HaruLauncher
             {
                 env["LARP_KEPT_MIPS_MB"] = mb >= 16000 ? "2560" : mb >= 11500 ? "1536" : mb >= 9500 ? "1024" : mb >= 7500 ? "512" : "256";
             }
-            env["LARP_VRS"] = "1";
+            string vrsIni = ini.ContainsKey("vrs_enabled") ? ini["vrs_enabled"].ToLowerInvariant() : "";
+            env["LARP_VRS"] = (!isExternalCustom && (vrsIni == "off" || vrsIni == "0" || vrsIni == "false")) ? "0" : "1";
             env["LARP_PRELOAD_NO_DEPTH"] = "auto";
             if (!isExternalCustom)
             {
                 int ramMb = Json.Int(Json.PathGetRaw(hardware, "ram.totalMb"), 16384);
                 if (Optimizer.IsAutoEnabled)
                 {
+                    int cores = Math.Max(4, Environment.ProcessorCount);
+                    int subrender = cores >= 12 ? 8 : cores >= 8 ? 6 : 4;
                     if (isNvidia) env["LARP_DRIVER_CACHE_TRIM"] = "1";
                     else env.Remove("LARP_DRIVER_CACHE_TRIM");
                     env["LARP_ARENA_KEEP"] = (Optimizer.Mode == "aggressive" || ramMb < 20000 || (mb > 0 && mb < 7500)) ? "0" : "128";
                     env["LARP_BG_ECORES"] = "1";
                     env["LARP_DSTORAGE_CACHE_GB"] = "12";
+                    env["LARP_DSTORAGE_WORKERS"] = "4";
+                    env["LARP_SUBRENDER_WORKERS"] = subrender.ToString(CultureInfo.InvariantCulture);
+                    env["LARP_IN_WORLD_PIPELINE_WORKERS"] = cores >= 8 ? "3" : "2";
+                    env["LARP_INFLATE_CACHE_MB"] = ramMb >= 24000 ? "384" : "192";
+                    env["LARP_KEEP_DRAWN_PIPELINES"] = ramMb >= 20000 ? "1" : "0";
+                    if (mb > 0 && mb <= 10500)
+                    {
+                        env["LARP_TEX_BLOCK_MB"] = "16";
+                        env["LARP_RT_POSITIONS_MB"] = "256";
+                        env["LARP_TILES_AFTER_COPIES"] = "1";
+                    }
+                    else
+                    {
+                        env.Remove("LARP_TEX_BLOCK_MB");
+                        env.Remove("LARP_RT_POSITIONS_MB");
+                        env.Remove("LARP_TILES_AFTER_COPIES");
+                    }
                 }
                 else
                 {
@@ -1357,6 +1406,14 @@ namespace HaruLauncher
                     env.Remove("LARP_ARENA_KEEP");
                     env.Remove("LARP_BG_ECORES");
                     env.Remove("LARP_DSTORAGE_CACHE_GB");
+                    env.Remove("LARP_DSTORAGE_WORKERS");
+                    env.Remove("LARP_SUBRENDER_WORKERS");
+                    env.Remove("LARP_IN_WORLD_PIPELINE_WORKERS");
+                    env.Remove("LARP_INFLATE_CACHE_MB");
+                    env.Remove("LARP_KEEP_DRAWN_PIPELINES");
+                    env.Remove("LARP_TEX_BLOCK_MB");
+                    env.Remove("LARP_RT_POSITIONS_MB");
+                    env.Remove("LARP_TILES_AFTER_COPIES");
                 }
                 string weatherVal = ini.ContainsKey("weather_fix") ? ini["weather_fix"].ToLowerInvariant() : "";
                 if (weatherVal == "on" || weatherVal == "1" || weatherVal == "true")
@@ -1385,23 +1442,259 @@ namespace HaruLauncher
                 env["LARP_PIPELINE_BANNER"] = "startup";
             }
             env["LARP_PROMPTS"] = "xbox";
-            string gameDir = GameFolder();
-            if (!string.IsNullOrEmpty(gameDir) &&
+            ApplyVodkaInputConflictGuard(env, bin, GameFolder());
+        }
+
+        private static void ApplyVodkaInputConflictGuard(System.Collections.Specialized.StringDictionary env, string bin, string gameDir)
+        {
+            string bindings = Path.Combine(bin, "bindings.ini");
+            bool hasTrueKeys = !string.IsNullOrEmpty(gameDir) &&
                 File.Exists(Path.Combine(gameDir, "truekeys.ini")) &&
-                File.Exists(Path.Combine(gameDir, "amd_fidelityfx_loader_xbox_original.dll")))
+                File.Exists(Path.Combine(gameDir, "amd_fidelityfx_loader_xbox_original.dll")) &&
+                Essentials.IsModEnabled("keys");
+
+            if (hasTrueKeys)
             {
                 env["LARP_MOUSE_RAW_THREAD"] = "0";
+                env["LARP_MNK"] = "0";
+                env.Remove("LARP_MNK_BINDINGS");
+                SyncBindingsEnabledFlag(bindings, false);
             }
             else
             {
                 env.Remove("LARP_MOUSE_RAW_THREAD");
+                SyncBindingsEnabledFlag(bindings, true);
+                if (File.Exists(bindings))
+                {
+                    env["LARP_MNK"] = "1";
+                    env["LARP_MNK_BINDINGS"] = bindings;
+                }
             }
-            string bindings = Path.Combine(bin, "bindings.ini");
-            if (File.Exists(bindings))
+        }
+
+        private static void SyncTrueKeysVodkaOption(string gameDir, bool isVodkaRunner)
+        {
+            try
             {
-                env["LARP_MNK"] = "1";
-                env["LARP_MNK_BINDINGS"] = bindings;
+                if (string.IsNullOrEmpty(gameDir) || !Essentials.IsModEnabled("keys")) return;
+                string tkIni = Path.Combine(gameDir, "truekeys.ini");
+                if (!File.Exists(tkIni) || !File.Exists(Path.Combine(gameDir, "amd_fidelityfx_loader_xbox_original.dll"))) return;
+                string raw = File.ReadAllText(tkIni, new System.Text.UTF8Encoding(false));
+                string desired = "vodka = " + (isVodkaRunner ? "on" : "off");
+                string updated = Regex.Replace(raw, @"(?m)^([ \t]*vodka[ \t]*=[ \t]*)(?:on|off)\b", "${1}" + (isVodkaRunner ? "on" : "off"));
+                if (updated != raw && updated.IndexOf(desired, StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    File.WriteAllText(tkIni, updated, new System.Text.UTF8Encoding(false));
+                }
             }
+            catch { }
+        }
+
+        private static void SyncBindingsEnabledFlag(string bindingsPath, bool enableVodkaMnk)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(bindingsPath) || !File.Exists(bindingsPath)) return;
+                FileInfo fi = new FileInfo(bindingsPath);
+                if (fi.Length == 0) return;
+                string[] raw = File.ReadAllLines(bindingsPath, System.Text.Encoding.UTF8);
+                List<string> lines = new List<string>(raw);
+                string desired = enableVodkaMnk ? "Enabled = 1" : "Enabled = 0";
+                int foundIdx = -1;
+                int firstSettingIdx = lines.Count;
+                for (int i = 0; i < lines.Count; i++)
+                {
+                    string t = (lines[i] ?? "").Trim();
+                    if (t.Length == 0 || t.StartsWith("#") || t.StartsWith(";")) continue;
+                    if (firstSettingIdx == lines.Count) firstSettingIdx = i;
+                    if (Regex.IsMatch(t, @"^Enabled\s*=", RegexOptions.IgnoreCase))
+                    {
+                        foundIdx = i;
+                        break;
+                    }
+                }
+                if (foundIdx >= 0)
+                {
+                    if (string.Equals(lines[foundIdx].Trim(), desired, StringComparison.OrdinalIgnoreCase)) return;
+                    lines[foundIdx] = desired;
+                }
+                else
+                {
+                    if (enableVodkaMnk) return;
+                    lines.Insert(firstSettingIdx, desired);
+                }
+                File.WriteAllLines(bindingsPath, lines.ToArray(), new System.Text.UTF8Encoding(false));
+            }
+            catch { }
+        }
+
+        internal static void ConfigureWhiskeyHybrid(ProcessStartInfo psi, Dictionary<string, object> hardware, string profile)
+        {
+            string bin = Path.GetDirectoryName(psi.FileName);
+            var env = psi.EnvironmentVariables;
+            string gameDir = GameFolder();
+            env["LARP_GAME_DIR"] = gameDir;
+            env["LARP_DATA_DIR"] = Path.Combine(profile, "data");
+            env["LARP_CACHE_DIR"] = Path.Combine(profile, "cache");
+            env["LARP_CONTROLS_INI"] = Path.Combine(profile, "controls.ini");
+            if (env["LARP_HARU_AUTO"] == "0") return;
+
+            string shaderReplace = Path.Combine(bin, "whiskey-shader-replace");
+            if (Directory.Exists(shaderReplace)) env["LARP_SHADER_REPLACE"] = shaderReplace;
+
+            int cores = Math.Max(4, Environment.ProcessorCount);
+            int subrender = cores >= 12 ? 8 : cores >= 8 ? 6 : 4;
+            int thin = Math.Min(6, Math.Max(2, cores - 2));
+            int ramMb = Json.Int(Json.PathGetRaw(hardware, "ram.totalMb"), 16384);
+            int mb = Json.Int(Json.PathGetRaw(hardware, "gpu.vramMb"), 0);
+
+            env["LARP_LAZY_PIPELINES"] = "1";
+            env.Remove("LARP_LAZY_COMPUTE");
+            env["LARP_PREFETCH_PACK"] = "0";
+            env["LARP_PIPELINE_WORKERS"] = "6";
+            env["LARP_IN_WORLD_PIPELINE_WORKERS"] = cores >= 8 ? "3" : "2";
+            env["LARP_KEEP_DRAWN_PIPELINES"] = ramMb >= 20000 ? "1" : "0";
+            env["LARP_PRELOAD_NO_DEPTH"] = "auto";
+            env["LARP_HIDE_PIPELINE_BANNER"] = "1";
+            env["LARP_DSTORAGE_WORKERS"] = "4";
+            env["LARP_DSTORAGE_STAGING_MB"] = "128";
+            env["LARP_DSTORAGE_COALESCE"] = "1";
+            env["LARP_DSTORAGE_CACHE_ZLIB"] = "1";
+            env["LARP_DSTORAGE_CACHE_GB"] = "12";
+            env["LARP_INFLATE_CACHE_MB"] = ramMb >= 24000 ? "384" : "192";
+            env["LARP_SEND_AS_PREPARED"] = "0";
+            env["LARP_ASYNC_COMPUTE"] = "1";
+            env["LARP_SUBRENDER_WORKERS"] = subrender.ToString(CultureInfo.InvariantCulture);
+            env["LARP_DEFER_LISTS"] = "1";
+            env["LARP_THIN_THREADS"] = thin.ToString(CultureInfo.InvariantCulture);
+            env["LARP_SUBMIT_AHEAD"] = "1";
+            env["LARP_HEAP_DIRECT"] = "1";
+            env["LARP_OBJECT_DIRECT"] = "1";
+            env["LARP_VRS"] = "0";
+            env["LARP_SWAPCHAIN_BUFFERS"] = "3";
+            env["LARP_MIP_BIAS"] = "auto-soft";
+            env["LARP_HOST_RAM_FLOOR_MB"] = "3072";
+            env["LARP_WC_NT_STORES"] = "1";
+            env["LARP_SUBMIT_SPIN"] = "1";
+            env["LARP_THIN_EARLY_PRIORITY"] = "1";
+            env["LARP_HEAP_SCATTER"] = "1";
+            env["LARP_ALIAS_SHARE"] = "0";
+            env["LARP_RT_FAST_TRACE"] = "1";
+            if (mb > 0 && mb <= 10500)
+            {
+                env["LARP_TEX_BLOCK_MB"] = "16";
+                env["LARP_RT_POSITIONS_MB"] = "256";
+                env["LARP_TILES_AFTER_COPIES"] = "1";
+            }
+            else
+            {
+                env.Remove("LARP_TEX_BLOCK_MB");
+                env.Remove("LARP_RT_POSITIONS_MB");
+                env.Remove("LARP_TILES_AFTER_COPIES");
+            }
+
+            Dictionary<string, string> ini = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                string iniPath = Path.Combine(profile, "data", "7952987A", "settings.ini");
+                if (File.Exists(iniPath))
+                {
+                    foreach (string rawLine in File.ReadAllLines(iniPath))
+                    {
+                        string line = (rawLine ?? "").Trim();
+                        if (line.Length == 0 || line.StartsWith(";") || line.StartsWith("#") || line.StartsWith("[")) continue;
+                        int eq = line.IndexOf('=');
+                        if (eq < 1) continue;
+                        string k = line.Substring(0, eq).Trim();
+                        string v = line.Substring(eq + 1).Split(';', '#')[0].Trim();
+                        if (k.Length > 0 && v.Length > 0) ini[k] = v;
+                    }
+                }
+            }
+            catch { }
+
+            string resVal = ini.ContainsKey("resolution") ? ini["resolution"] : "";
+            if (Regex.IsMatch(resVal, @"^\d{3,5}x\d{3,5}$")) env["LARP_RESOLUTION"] = resVal;
+            else env["LARP_RESOLUTION"] = "1920x1080";
+
+            foreach (string key in new[] { "DLSS_INT8", "DLSS_INT8_DIR", "DLSS_INT8_FG", "DLSS_PATH", "MFG_UNLOCKER", "STREAMLINE_DIR", "THROTTLE_NV_COMPILER", "NV_COMPILER_PRIO", "XESS_FG", "AMD_GLASS_PREPASS" })
+                env.Remove("LARP_" + key);
+
+            string fsrDir = Path.Combine(bin, "fsr");
+            if (Directory.Exists(fsrDir)) env["LARP_FSR_PATH"] = fsrDir;
+            string xessDir = Path.Combine(bin, "xess");
+            if (Directory.Exists(xessDir)) env["LARP_XESS_PATH"] = xessDir;
+
+            string name = Json.Str(Json.PathGetRaw(hardware, "gpu.name"), "");
+            string vendor = Hardware.VendorOf(name);
+            bool isNvidia = vendor == "nvidia";
+            bool rtx = isNvidia && name.IndexOf("RTX", StringComparison.OrdinalIgnoreCase) >= 0;
+
+            string defaultUpscaler;
+            string defaultFgGen;
+            if (isNvidia)
+            {
+                env["LARP_THROTTLE_NV_COMPILER"] = "1";
+                env["LARP_NV_COMPILER_PRIO"] = "-1";
+                if (rtx)
+                {
+                    string dlssDir = Path.Combine(bin, "dlss");
+                    if (Directory.Exists(dlssDir)) env["LARP_DLSS_PATH"] = dlssDir;
+                    string int8Dir = Path.Combine(bin, "dlss-int8");
+                    if (File.Exists(Path.Combine(int8Dir, "dlssg_sm86.dll")))
+                    {
+                        env["LARP_DLSS_INT8"] = "auto-int8";
+                        env["LARP_DLSS_INT8_DIR"] = int8Dir;
+                        env["LARP_DLSS_INT8_FG"] = "0";
+                    }
+                    defaultUpscaler = "dlss";
+                }
+                else
+                {
+                    defaultUpscaler = "fsr";
+                }
+                defaultFgGen = "xess";
+                env["LARP_KEPT_MIPS_MB"] = mb >= 12000 ? "4096" : mb >= 9500 ? "1536" : "512";
+            }
+            else
+            {
+                defaultUpscaler = "fsr";
+                defaultFgGen = "fsr";
+                env["LARP_KEPT_MIPS_MB"] = mb >= 16000 ? "4096" : mb >= 11500 ? "2560" : mb >= 9500 ? "1024" : "512";
+            }
+
+            string upscalerVal = ini.ContainsKey("upscaler") ? ini["upscaler"].ToLowerInvariant() : "";
+            if (!((upscalerVal == "off" || upscalerVal == "dlss" || upscalerVal == "fsr" || upscalerVal == "xess") && (rtx || upscalerVal != "dlss")))
+                upscalerVal = defaultUpscaler;
+            env["LARP_UPSCALER"] = upscalerVal;
+
+            string scaleVal = ini.ContainsKey("upscaler_mode") ? ini["upscaler_mode"].ToLowerInvariant() : "";
+            if (scaleVal == "native" || scaleVal == "ultra quality" || scaleVal == "quality" ||
+                scaleVal == "balanced" || scaleVal == "performance" || scaleVal == "ultra performance")
+                env["LARP_UPSCALER_SCALE"] = scaleVal;
+            else
+                env.Remove("LARP_UPSCALER_SCALE");
+
+            string sharpVal = ini.ContainsKey("upscaler_sharpening") ? ini["upscaler_sharpening"].ToLowerInvariant() : "";
+            if (!string.IsNullOrEmpty(sharpVal) && sharpVal != "default")
+                env["LARP_SHARPENING"] = sharpVal;
+            else
+                env.Remove("LARP_SHARPENING");
+
+            string fgGen = ini.ContainsKey("frame_generator") ? ini["frame_generator"].ToLowerInvariant() : "";
+            if (!((fgGen == "dlss" || fgGen == "fsr" || fgGen == "xess") && (rtx || fgGen != "dlss")))
+                fgGen = defaultFgGen;
+            string fgMode = ini.ContainsKey("frame_generation") ? ini["frame_generation"].ToLowerInvariant() : "";
+            if (fgMode != "off" && fgMode != "2x" && fgMode != "3x" && fgMode != "4x")
+                fgMode = "2x";
+
+            if (fgGen == "xess" && fgMode != "off")
+                env["LARP_XESS_FG"] = "2";
+            env["LARP_FRAME_GENERATOR"] = fgGen;
+            env["LARP_FRAME_GENERATION"] = fgMode;
+
+            env["LARP_PROMPTS"] = "xbox";
+            ApplyVodkaInputConflictGuard(env, bin, gameDir);
         }
 
         private static string EnsureGtmHostExeAlias(string exe)
@@ -1477,6 +1770,7 @@ namespace HaruLauncher
             string workingDirectory = Path.GetDirectoryName(exe);
             bool externalVodka = buildId == VodkaId;
             bool catalogVodka = !externalVodka && IsVodkaBuild(buildId);
+            bool whiskeyHybrid = !externalVodka && !catalogVodka && IsWhiskeyHybridBuild(buildId, exe);
             bool larpCli = UsesLarpCliProtocol(buildId, exe);
 
             if (!externalVodka)
@@ -1496,15 +1790,15 @@ namespace HaruLauncher
                 string cfgConsole = Graphics.ConsoleTargetFor(buildId);
                 string consoleArg = (cfgConsole == "series-s" || cfgConsole == "series-x")
                     ? cfgConsole
-                    : ((externalVodka || catalogVodka) ? "series-s" : "series-x");
+                    : ((externalVodka || catalogVodka || whiskeyHybrid) ? "series-s" : "series-x");
                 arguments = "run \"" + gameExe.Replace("\"", "\\\"") + "\" --execute --console " + consoleArg +
                     (string.IsNullOrWhiteSpace(extraArgs) ? "" : " " + extraArgs);
                 if (!externalVodka)
                 {
                     budgetArgs = Optimizer.BuildLaunchBudgetArgs(exe, arguments, hwReport);
                     if (budgetArgs.Length > 0) arguments += budgetArgs;
-                    // For vodka.exe, shader-replace sits next to vodka.exe in bin/, while LARP_DATA_DIR points to buildRoot/data
-                    workingDirectory = catalogVodka ? Path.GetDirectoryName(exe) : buildRoot;
+                    // For vodka.exe & whiskey-hybrid.exe, shader-replace sits next to the exe in bin/, while LARP_DATA_DIR points to buildRoot/data
+                    workingDirectory = (catalogVodka || whiskeyHybrid) ? Path.GetDirectoryName(exe) : buildRoot;
                 }
             }
             else if (string.IsNullOrWhiteSpace(arguments))
@@ -1523,6 +1817,7 @@ namespace HaruLauncher
                 Saves.SyncProfile(buildId,true);
                 if (!externalVodka) Graphics.SyncForLaunch(buildId);
                 if (!externalVodka) LiveSync.SyncModsToAllBuilds("pre-launch");
+                SyncTrueKeysVodkaOption(gameFolder, externalVodka || catalogVodka || whiskeyHybrid);
                 Optimizer.PrepareForLaunch(buildId);
                 string launchExe = EnsureGtmHostExeAlias(exe);
                 ProcessStartInfo psi = new ProcessStartInfo(launchExe);
@@ -1537,11 +1832,12 @@ namespace HaruLauncher
                 if (online) psi.EnvironmentVariables["VICELAUNCH_ONLINE"] = "1";
                 if (externalVodka) ConfigureVodka(psi, hwReport);
                 else if (catalogVodka) ConfigureVodkaForProfile(psi, hwReport, buildRoot);
+                else if (whiskeyHybrid) ConfigureWhiskeyHybrid(psi, hwReport, buildRoot);
                 else if (File.Exists(Path.Combine(Path.GetDirectoryName(exe),"shvi","plugins","NativeSettings.asi"))){
                     psi.EnvironmentVariables["LARP_DATA_DIR"]=Path.Combine(buildRoot,"data");
                     psi.EnvironmentVariables["LARP_CONTROLS_INI"]=Path.Combine(buildRoot,"controls.ini");
                 }
-                if (larpCli && !externalVodka && !catalogVodka)
+                if (larpCli && !externalVodka && !catalogVodka && !whiskeyHybrid)
                 {
                     psi.EnvironmentVariables["LARP_GAME_DIR"] = gameFolder;
                     psi.EnvironmentVariables["LARP_DATA_DIR"] = Path.Combine(buildRoot, "data");
@@ -1559,15 +1855,38 @@ namespace HaruLauncher
                     psi.EnvironmentVariables["CLANCY_FSR_PATH"] = Path.Combine(Paths.Builds, "clancy", "bin", "fsr");
                     if (metricsFile.Length > 0) psi.EnvironmentVariables["CLANCY_METRICS"] = metricsFile;
                 }
-                if ((string.Equals(buildId, "clancy", StringComparison.OrdinalIgnoreCase) || (larpCli && !externalVodka && !catalogVodka)) && Optimizer.IsAutoEnabled)
+                if ((string.Equals(buildId, "clancy", StringComparison.OrdinalIgnoreCase) || (larpCli && !externalVodka && !catalogVodka && !whiskeyHybrid)) && Optimizer.IsAutoEnabled)
                 {
                     int vramMb = Json.Int(Json.PathGetRaw(hwReport, "gpu.vramMb"), 0);
                     int ramMb = Json.Int(Json.PathGetRaw(hwReport, "ram.totalMb"), 16384);
+                    int cores = Math.Max(4, Environment.ProcessorCount);
+                    int subrender = cores >= 12 ? 8 : cores >= 8 ? 6 : 4;
                     psi.EnvironmentVariables["CLANCY_SPARE_TRIM"] = "1";
                     psi.EnvironmentVariables["CLANCY_ALLOCATOR"] = "mimalloc";
                     psi.EnvironmentVariables["CLANCY_MIMALLOC_PURGE_DELAY"] = "100";
                     psi.EnvironmentVariables["CLANCY_DSTORAGE_CACHE_GB"] = "12";
-                    if (vramMb > 0 && vramMb < 9500 && ramMb > 0 && ramMb < 20000)
+                    psi.EnvironmentVariables["CLANCY_DSTORAGE_WORKERS"] = "4";
+                    psi.EnvironmentVariables["CLANCY_DSTORAGE_STAGING_MB"] = "128";
+                    psi.EnvironmentVariables["CLANCY_SUBRENDER_WORKERS"] = subrender.ToString(CultureInfo.InvariantCulture);
+                    psi.EnvironmentVariables["CLANCY_PIPELINE_WAIT_MS"] = "8";
+                    psi.EnvironmentVariables["CLANCY_TILE_HEAPS"] = "1";
+                    psi.EnvironmentVariables["CLANCY_STREAM_LOAN"] = "1";
+                    psi.EnvironmentVariables["CLANCY_PACK_COPIES"] = "1";
+                    psi.EnvironmentVariables["CLANCY_RESIDENCY_PRIORITY"] = "1";
+                    psi.EnvironmentVariables["CLANCY_KEPT_MIPS_MB"] = (vramMb >= 16000 ? "2560" : vramMb >= 11500 ? "1536" : vramMb >= 9500 ? "1024" : vramMb >= 7500 ? "512" : "256");
+                    if (vramMb > 0 && vramMb <= 10500)
+                    {
+                        psi.EnvironmentVariables["CLANCY_HEAP_MB"] = "32";
+                        psi.EnvironmentVariables["CLANCY_TEXHEAP_MB"] = "16";
+                        psi.EnvironmentVariables["CLANCY_TEXHEAP_SIZED"] = "1";
+                        psi.EnvironmentVariables["CLANCY_RT_POSITIONS_MB"] = "256";
+                        psi.EnvironmentVariables["CLANCY_DRAWN_CAP"] = "4000";
+                    }
+                    if (ramMb >= 20000)
+                    {
+                        psi.EnvironmentVariables["CLANCY_KEEP_DRAWN_PIPELINES"] = "1";
+                    }
+                    else if (vramMb > 0 && vramMb < 9500 && ramMb > 0)
                     {
                         psi.EnvironmentVariables["CLANCY_KEEP_DRAWN_PIPELINES"] = "0";
                         psi.EnvironmentVariables["CLANCY_KEEP_GRAPHICS_PIPELINES"] = "0";
@@ -1586,6 +1905,19 @@ namespace HaruLauncher
                     consoleExitCode = null;
                     consoleBuild = buildId;
                     ConsoleLines.Clear();
+                    consoleLogPath = "";
+                    consoleLogBytes = 0;
+                    if (string.IsNullOrEmpty(metricsFile))
+                    {
+                        try
+                        {
+                            consoleLogPath = Path.Combine(Paths.Ensure(Paths.Logs), "play-" + Catalog.Slug(buildId) + "-latest.log");
+                            string hdr = "# Six Apples session · " + buildId + " · " + DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture) + "\r\n";
+                            File.WriteAllText(consoleLogPath, hdr, new System.Text.UTF8Encoding(false));
+                            consoleLogBytes = hdr.Length;
+                        }
+                        catch { consoleLogPath = ""; }
+                    }
                     process.OutputDataReceived += (sender, e) => WriteConsole(session, e.Data);
                     process.ErrorDataReceived += (sender, e) => WriteConsole(session, e.Data);
                     try

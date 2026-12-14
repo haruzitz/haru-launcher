@@ -959,11 +959,16 @@ namespace HaruLauncher
                             effectiveIncoming["borderless"] = (dm == "windowed" || dm == "off") ? "off" : "on";
                             continue;
                         }
-                        if (string.Equals(kv.Key, "draw_scale", StringComparison.OrdinalIgnoreCase) ||
-                            string.Equals(kv.Key, "traffic_density", StringComparison.OrdinalIgnoreCase) ||
-                            string.Equals(kv.Key, "crowd_density", StringComparison.OrdinalIgnoreCase))
+                        if (string.Equals(kv.Key, "draw_scale", StringComparison.OrdinalIgnoreCase))
                         {
                             continue;
+                        }
+                        if (string.Equals(kv.Key, "traffic_density", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(kv.Key, "crowd_density", StringComparison.OrdinalIgnoreCase))
+                        {
+                            string dv = kv.Value.Trim().ToLowerInvariant();
+                            if (dv != "default" && dv != "25%" && dv != "50%" && dv != "75%" && dv != "100%")
+                                continue;
                         }
                     }
                     effectiveIncoming[kv.Key] = kv.Value;

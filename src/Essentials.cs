@@ -145,7 +145,7 @@ public static class Essentials {
         return game!=""&&(File.Exists(Path.Combine(game,"vise_core.dll"))||File.Exists(Path.Combine(game,"VISE.dll")));
     }
     internal static bool IsF10Runner(string build,string bin){
-        if(build==Builds.VodkaId||Builds.IsVodkaBuild(build))return true;
+        if(build==Builds.VodkaId||Builds.IsVodkaBuild(build)||Builds.IsWhiskeyHybridBuild(build,bin))return true;
         if(string.Equals(build,"clancy",StringComparison.OrdinalIgnoreCase))return true;
         return bin!=""&&File.Exists(Path.Combine(bin,"clancy.exe"));
     }
@@ -259,27 +259,45 @@ public static class Essentials {
             bool disableOverlay=File.Exists(Path.Combine(bin,"mods","GTM_Host.dll"))||
                 File.Exists(Path.Combine(VisePluginDir(bin),"ViceMon.asi"))||
                 !File.Exists(Path.Combine(VisePluginDir(bin),"vise-menu.asi"));
-            if(!disableOverlay)return;
             var lines=File.Exists(iniPath)
                 ?new List<string>(File.ReadAllLines(iniPath,Encoding.UTF8))
-                :new List<string>{"[vise]","tick_hz = 60","log_level = info","enable_luau_watch = true"};
-            int secIdx=-1,nextSec=lines.Count,ovIdx=-1;
+                :new List<string>{"[vise]","tick_hz = 60","log_level = info","enable_luau_watch = false"};
+            bool changed=!File.Exists(iniPath);
+            int secIdx=-1,nextSec=lines.Count,ovIdx=-1,watchIdx=-1;
             for(int i=0;i<lines.Count;i++){
                 string t=lines[i].Trim();
                 if(t.StartsWith("[",StringComparison.Ordinal)){
                     if(string.Equals(t,"[vise]",StringComparison.OrdinalIgnoreCase)){secIdx=i;continue;}
                     if(secIdx>=0&&nextSec==lines.Count){nextSec=i;break;}
                 }
-                if(secIdx>=0&&nextSec==lines.Count&&Regex.IsMatch(t,@"^enable_overlay\s*="))ovIdx=i;
+                if(secIdx>=0&&nextSec==lines.Count){
+                    if(Regex.IsMatch(t,@"^enable_overlay\s*=",RegexOptions.IgnoreCase))ovIdx=i;
+                    else if(Regex.IsMatch(t,@"^enable_luau_watch\s*=",RegexOptions.IgnoreCase))watchIdx=i;
+                }
             }
-            if(secIdx<0){lines.Insert(0,"[vise]");secIdx=0;nextSec=lines.Count;}
-            if(ovIdx>=0){
-                if(Regex.IsMatch(lines[ovIdx].Trim(),@"^enable_overlay\s*=\s*false$",RegexOptions.IgnoreCase))return;
-                lines[ovIdx]="enable_overlay = false";
+            if(secIdx<0){lines.Insert(0,"[vise]");secIdx=0;nextSec=lines.Count;changed=true;}
+            if(watchIdx>=0){
+                if(!Regex.IsMatch(lines[watchIdx].Trim(),@"^enable_luau_watch\s*=\s*false$",RegexOptions.IgnoreCase)){
+                    lines[watchIdx]="enable_luau_watch = false";
+                    changed=true;
+                }
             }else{
-                lines.Insert(nextSec,"enable_overlay = false");
+                lines.Insert(nextSec,"enable_luau_watch = false");
+                nextSec++;
+                changed=true;
             }
-            File.WriteAllLines(iniPath,lines.ToArray(),new UTF8Encoding(false));
+            if(disableOverlay){
+                if(ovIdx>=0){
+                    if(!Regex.IsMatch(lines[ovIdx].Trim(),@"^enable_overlay\s*=\s*false$",RegexOptions.IgnoreCase)){
+                        lines[ovIdx]="enable_overlay = false";
+                        changed=true;
+                    }
+                }else{
+                    lines.Insert(nextSec,"enable_overlay = false");
+                    changed=true;
+                }
+            }
+            if(changed)File.WriteAllLines(iniPath,lines.ToArray(),new UTF8Encoding(false));
         }catch{}
     }
     static string Sha256Bytes(byte[] bytes){
@@ -336,7 +354,7 @@ public static class Essentials {
         var items=new List<Map>();
         bool isF10=IsF10Runner(build,bin);
         if(build!=Builds.VodkaId)foreach(var p in baseline){
-            if(p.Id=="hook" && (isF10 || vise)) continue;
+            if((p.Id=="hook" && (isF10 || vise)) || (p.Id=="native" && isF10)) continue;
             string v=Installed(bin,m,p.Id);
             Package next;
             lock(gate)latest.TryGetValue(p.Id,out next);
@@ -405,7 +423,7 @@ public static class Essentials {
         Map cfg=File.Exists(cfgPath)?Json.Obj(Json.Parse(File.ReadAllText(cfgPath,Encoding.UTF8))):new Map();
         if(Field(cfg,"application_id")=="")cfg["application_id"]="1581823566062686361";
         if(!cfg.ContainsKey("poll_interval_sec"))cfg["poll_interval_sec"]=2.5;
-        cfg["process_names"]=new[]{"clancy.exe","larp.exe","vodka.exe","MiniXS.exe","victory.exe","victory-amd.exe","game_scarlett_master.exe","cnf-larp.exe","xmem","vesper"};
+        cfg["process_names"]=new[]{"clancy.exe","larp.exe","vodka.exe","whiskey-hybrid.exe","whiskey-hybrid-compat.exe","MiniXS.exe","victory.exe","victory-amd.exe","game_scarlett_master.exe","cnf-larp.exe","xmem","vesper"};
         Map pathsObj=Json.Obj(Json.Opt(cfg,"paths"));
         pathsObj["vise_json"]=Path.Combine(bin,"scripts",".data","discord_rpc.json");
         pathsObj["larp_data_dir"]=string.IsNullOrEmpty(buildId)?"auto":Path.Combine(Paths.Builds,buildId,"data");
@@ -548,6 +566,17 @@ public static class Essentials {
                     }
                     if(bin=="")continue;
                     if(p.Id=="hook" && (skipLegacyHook || vise))continue;
+                    if(p.Id=="native" && IsF10Runner(id,bin)){
+                        string vpDir=VisePluginDir(bin);
+                        foreach(string fn in new[]{"NativeSettings.asi","NativeSettings.asi.disabled","NativeSettings.xml"}){
+                            string fp=Path.Combine(vpDir,fn);
+                            if(File.Exists(fp)){File.Delete(fp);manifestDirty=true;}
+                            string relKey=Rel(bin,fp);
+                            if(m.Remove(relKey))manifestDirty=true;
+                        }
+                        if(m.Remove("native"))manifestDirty=true;
+                        continue;
+                    }
                     if(!modOn){
                         if(p.Id=="vicemon"&&File.Exists(Path.Combine(bin,"mods","GTM_Host.dll"))){
                         string fp=Path.Combine(VisePluginDir(bin),"ViceMon.asi");

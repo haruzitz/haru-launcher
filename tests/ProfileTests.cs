@@ -237,6 +237,9 @@ class ProfileTests
         pipeLine.Invoke(null, new object[] { "scanning for shaders (files scanned: 10, unique shaders: 18936, processed: 5000)" });
         ws = Optimizer.WarmupState();
         Check((int)ws["queued"] == 18936 && (int)ws["pending"] == 13936, "prepare-shaders scan progress parsed");
+        pipeLine.Invoke(null, new object[] { "PROGRESS 896/18871" });
+        ws = Optimizer.WarmupState();
+        Check((int)ws["queued"] == 18871 && (int)ws["pending"] == 17975 && (string)ws["status"] == "compilando", "prepare-shaders PROGRESS X/Y parsed");
         pipeLine.Invoke(null, new object[] { "prepared     18936/18936 shaders (18000 cached, 936 newly translated, 500 pipelines, 0 skipped)" });
         ws = Optimizer.WarmupState();
         Check((int)ws["queued"] == 18936 && (int)ws["pending"] == 0 && (string)ws["status"] == "finalizando", "prepare-shaders completion parsed");
@@ -292,7 +295,10 @@ class ProfileTests
         Touch(fakeBudgetExe);
         File.WriteAllText(fakeBudgetExe, "usage: --card-budget <MB> --stream-budget <MB>");
         string smart8GbArgs = Optimizer.BuildLaunchBudgetArgs(fakeBudgetExe, "--console series-s", new Map { { "gpu", new Map { { "vramMb", 8192 } } } });
-        Check(smart8GbArgs == "", "Smart mode lets 8GB+ GPUs use native DXGI VRAM budget");
+        Check(smart8GbArgs.Contains("--card-budget 6300") && smart8GbArgs.Contains("--stream-budget 2750"),
+              "Smart mode protects 8GB GPUs from WDDM PCIe VRAM spill (--card-budget 6300 --stream-budget 2750)");
+        string smart16GbArgs = Optimizer.BuildLaunchBudgetArgs(fakeBudgetExe, "--console series-x", new Map { { "gpu", new Map { { "vramMb", 16384 } } } });
+        Check(smart16GbArgs == "", "Smart mode leaves 16GB+ GPUs uncapped");
         string budget6GbArgs = Optimizer.BuildLaunchBudgetArgs(fakeBudgetExe, "--console series-s", new Map { { "gpu", new Map { { "vramMb", 6144 } } } });
         Check(budget6GbArgs.Contains("--card-budget 5294") && budget6GbArgs.Contains("--stream-budget 1350"), "VRAM Guard emits --card-budget and --stream-budget on <= 6 GB GPUs");
         string noDupArgs = Optimizer.BuildLaunchBudgetArgs(fakeBudgetExe, "--card-budget 5000 --stream-budget 1200", new Map { { "gpu", new Map { { "vramMb", 6144 } } } });
@@ -365,7 +371,9 @@ class ProfileTests
         Check(!File.Exists(Path.Combine(clBin, "plugins", "vise-menu.asi")) &&
               !File.Exists(Path.Combine(clBin, "plugins", "vise-vfs.asi")) &&
               File.Exists(Path.Combine(clBin, "plugins", "vise-luau.asi")) &&
-              File.Exists(Path.Combine(clBin, "ViceHook.dll")), "EnsureViseRuntime strips unwanted hooks and keeps VISE 0.5.2 + ViceHook");
+              File.Exists(Path.Combine(clBin, "ViceHook.dll")) &&
+              File.ReadAllText(Path.Combine(clBin, "vise.ini")).Contains("enable_luau_watch = false"),
+              "EnsureViseRuntime strips unwanted hooks, disables 40Hz luau disk watch, and keeps VISE 0.5.2 + ViceHook");
 
         string cachedRpcZip = Path.Combine(Paths.Cache, "gta6-discord-rpc-windows-x64.zip");
         if (File.Exists(cachedRpcZip))
@@ -419,6 +427,84 @@ class ProfileTests
               !Builds.Installed().Exists(b => (string)b["id"] == ghostId),
               "Zero-trace async uninstall removes read-only files, cache zips, and build registry cleanly");
 
-        Console.WriteLine("Native toggle, future LARP profile, duplicate protection, universal port install, VODKA warmup, LiveSync, 3% save, Smart Optimizer, GTM layout, VISE 0.5.2, Discord RPC & PortWatch Power Pack passed");
+        // Regression test 6: Whiskey Hybrid v4 PGO detection, runner priority & GPU env vars
+        string whProbe = Path.Combine(Paths.Cache, "whiskey-probe");
+        Touch(Path.Combine(whProbe, "whiskey-hybrid-compat.exe"));
+        Touch(Path.Combine(whProbe, "whiskey-hybrid.exe"));
+        Touch(Path.Combine(whProbe, "whiskey-shader-replace", "test.dxil"));
+        Check(Path.GetFileName(Optimizer.FindExecutableInDirectory(whProbe)).Equals("whiskey-hybrid.exe", StringComparison.OrdinalIgnoreCase),
+              "whiskey-hybrid.exe preferred over whiskey-hybrid-compat.exe");
+        var isWhiskey = typeof(Builds).GetMethod("IsWhiskeyHybridBuild", flags);
+        Check((bool)isWhiskey.Invoke(null, new object[] { "whiskey-hybrid", Path.Combine(whProbe, "whiskey-hybrid.exe") }),
+              "IsWhiskeyHybridBuild recognizes whiskey-hybrid");
+        var cfgWhiskey = typeof(Builds).GetMethod("ConfigureWhiskeyHybrid", flags);
+        var whProfile = Path.Combine(Paths.Builds, "whiskey-hybrid");
+        var whAmdPsi = new ProcessStartInfo(Path.Combine(whProbe, "whiskey-hybrid.exe")) { UseShellExecute = false };
+        cfgWhiskey.Invoke(null, new object[] { whAmdPsi, new Map { { "gpu", new Map { { "name", "AMD Radeon RX 7600" }, { "vramMb", 8192 } } }, { "ram", new Map { { "totalMb", 32768 } } } }, whProfile });
+        Check(whAmdPsi.EnvironmentVariables["LARP_SHADER_REPLACE"] == Path.Combine(whProbe, "whiskey-shader-replace") &&
+              whAmdPsi.EnvironmentVariables["LARP_VRS"] == "0" &&
+              whAmdPsi.EnvironmentVariables["LARP_WC_NT_STORES"] == "1" &&
+              whAmdPsi.EnvironmentVariables["LARP_UPSCALER"] == "fsr" &&
+              whAmdPsi.EnvironmentVariables["LARP_KEPT_MIPS_MB"] == "512" &&
+              whAmdPsi.EnvironmentVariables["LARP_TEX_BLOCK_MB"] == "16" &&
+              whAmdPsi.EnvironmentVariables["LARP_RT_POSITIONS_MB"] == "256" &&
+              whAmdPsi.EnvironmentVariables["LARP_DSTORAGE_CACHE_GB"] == "12" &&
+              whAmdPsi.EnvironmentVariables["LARP_KEEP_DRAWN_PIPELINES"] == "1" &&
+              whAmdPsi.EnvironmentVariables["LARP_LAZY_COMPUTE"] == null,
+              "ConfigureWhiskeyHybrid AMD 8GB applies v4 anti-spill flags, whiskey-shader-replace & 512MB kept mips");
+        var whRtxPsi = new ProcessStartInfo(Path.Combine(whProbe, "whiskey-hybrid.exe")) { UseShellExecute = false };
+        cfgWhiskey.Invoke(null, new object[] { whRtxPsi, new Map { { "gpu", new Map { { "name", "NVIDIA GeForce RTX 4070" }, { "vramMb", 12288 } } } }, whProfile });
+        Check(whRtxPsi.EnvironmentVariables["LARP_THROTTLE_NV_COMPILER"] == "1" &&
+              whRtxPsi.EnvironmentVariables["LARP_UPSCALER"] == "dlss" &&
+              whRtxPsi.EnvironmentVariables["LARP_KEPT_MIPS_MB"] == "4096",
+              "ConfigureWhiskeyHybrid RTX 12GB applies NV throttle, DLSS & 4096MB kept mips");
+
+        // Regression test 7: TrueKeys vs LARP_MNK conflict guard + Texture-First Surgical Equilibrio preset
+        string fakeGameDir = Path.Combine(Paths.Cache, "fake-tk-game");
+        Touch(Path.Combine(fakeGameDir, "truekeys.ini"));
+        File.WriteAllText(Path.Combine(fakeGameDir, "truekeys.ini"), "[options]\r\nvodka = off\r\n");
+        Touch(Path.Combine(fakeGameDir, "amd_fidelityfx_loader_xbox_original.dll"));
+        var syncTkOpt = typeof(Builds).GetMethod("SyncTrueKeysVodkaOption", flags);
+        syncTkOpt.Invoke(null, new object[] { fakeGameDir, true });
+        Check(File.ReadAllText(Path.Combine(fakeGameDir, "truekeys.ini")).Contains("vodka = on"), "SyncTrueKeysVodkaOption switches vodka = on for VODKA/Whiskey");
+        syncTkOpt.Invoke(null, new object[] { fakeGameDir, false });
+        Check(File.ReadAllText(Path.Combine(fakeGameDir, "truekeys.ini")).Contains("vodka = off"), "SyncTrueKeysVodkaOption switches vodka = off for Clancy");
+        string whBindings = Path.Combine(whProbe, "bindings.ini");
+        File.WriteAllText(whBindings, "# test bindings\r\nSensitivity = 0.135\r\n");
+        var guardMethod = typeof(Builds).GetMethod("ApplyVodkaInputConflictGuard", flags);
+        var tkPsi = new ProcessStartInfo(Path.Combine(whProbe, "whiskey-hybrid.exe")) { UseShellExecute = false };
+        tkPsi.EnvironmentVariables["LARP_MNK"] = "1";
+        tkPsi.EnvironmentVariables["LARP_MNK_BINDINGS"] = whBindings;
+        guardMethod.Invoke(null, new object[] { tkPsi.EnvironmentVariables, whProbe, fakeGameDir });
+        Check(tkPsi.EnvironmentVariables["LARP_MOUSE_RAW_THREAD"] == "0" &&
+              tkPsi.EnvironmentVariables["LARP_MNK"] == "0" &&
+              tkPsi.EnvironmentVariables["LARP_MNK_BINDINGS"] == null &&
+              File.ReadAllText(whBindings).Contains("Enabled = 0"),
+              "TrueKeys guard disables LARP_MNK and writes Enabled = 0 into bindings.ini");
+
+        var eqClancy = Graphics.ApplyPresetUniversal("equilibrio", "clancy", false);
+        var eqVodka = Graphics.ApplyPresetUniversal("equilibrio", "vodka-0-6-3", false);
+        Check(Json.Bool(Json.Opt(eqClancy, "ok"), false) && Json.Bool(Json.Opt(eqVodka, "ok"), false), "ApplyPresetUniversal equilibrio succeeds per-port");
+        string clancyEqText = File.ReadAllText(Path.Combine(Paths.Builds, "clancy", "data", "7952987A", "settings.ini"));
+        string vodkaEqText = File.ReadAllText(Path.Combine(Paths.Builds, "vodka-0-6-3", "data", "7952987A", "settings.ini"));
+        Check(clancyEqText.Contains("people_texture_limit = ultra") &&
+              clancyEqText.Contains("decal_quality = high") &&
+              clancyEqText.Contains("hair_gpu_memory_budget = low") &&
+              clancyEqText.Contains("water_reflection_res_x = 256") &&
+              clancyEqText.Contains("water_reflection_ssr = off") &&
+              clancyEqText.Contains("vrs_enabled = off") &&
+              !clancyEqText.Contains("ped_max_texture_quality") &&
+              !clancyEqText.Contains("draw_scale"),
+              "Clancy equilibrio keeps Ultra characters, decal/hair surgical keys & zero VODKA-only keys");
+        Check(vodkaEqText.Contains("ped_max_texture_quality = ultra") &&
+              vodkaEqText.Contains("decal_quality = high") &&
+              vodkaEqText.Contains("hair_gpu_memory_budget = low") &&
+              vodkaEqText.Contains("water_reflection_res_x = 256") &&
+              vodkaEqText.Contains("vrs_enabled = off") &&
+              !vodkaEqText.Contains("people_texture_limit") &&
+              !vodkaEqText.Contains("antilag2"),
+              "VODKA equilibrio keeps Ultra peds, decal/hair surgical keys & zero Clancy-only keys");
+
+        Console.WriteLine("Native toggle, future LARP profile, duplicate protection, universal port install, VODKA warmup, LiveSync, 3% save, Smart Optimizer, GTM layout, VISE 0.5.2, Discord RPC, PortWatch Power Pack, Whiskey Hybrid v4, TrueKeys conflict guard & Surgical Texture-First presets passed");
     }
 }

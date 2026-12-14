@@ -126,22 +126,25 @@ namespace HaruLauncher
                 env[envPrefix+"FSR_PATH"]=Path.Combine(exeDir,"fsr");
             if (Directory.Exists(Path.Combine(exeDir, "xess")))
                 env[envPrefix+"XESS_PATH"]=Path.Combine(exeDir,"xess");
+            if (Directory.Exists(Path.Combine(exeDir, "whiskey-shader-replace")))
+                env["LARP_SHADER_REPLACE"]=Path.Combine(exeDir,"whiskey-shader-replace");
             if (!usePrepareCli)
             {
                 env[envPrefix+"PRELOAD"]="1";
                 env[envPrefix+"PIPELINE_HOLD"]="all";
-                if (Builds.IsVodkaBuild(buildId))
+                if (Builds.IsVodkaBuild(buildId) || Builds.IsWhiskeyHybridBuild(buildId, exe))
                 {
                     Dictionary<string, object> hw = Hardware.Report();
                     string gpuName = Json.Str(Json.PathGetRaw(hw, "gpu.name"), "");
                     int vramMb = Json.Int(Json.PathGetRaw(hw, "gpu.vramMb"), 0);
-                    bool rtx = Hardware.VendorOf(gpuName) == "nvidia" && gpuName.IndexOf("RTX", StringComparison.OrdinalIgnoreCase) >= 0;
+                    string vendor = Hardware.VendorOf(gpuName);
+                    bool rtx = vendor == "nvidia" && gpuName.IndexOf("RTX", StringComparison.OrdinalIgnoreCase) >= 0;
                     if (rtx) env["LARP_DLSS_PATH"] = Path.Combine(exeDir, "dlss");
                     env["LARP_UPSCALER"] = rtx ? "dlss" : "fsr";
                     env["LARP_FRAME_GENERATOR"] = rtx ? "xess" : "fsr";
                     env["LARP_FRAME_GENERATION"] = "2x";
-                    env["LARP_KEPT_MIPS_MB"] = vramMb >= 12000 ? "2560" : vramMb >= 8000 ? "1024" : "256";
-                    env["LARP_VRS"] = "1";
+                    env["LARP_KEPT_MIPS_MB"] = vramMb >= 16000 ? "2560" : vramMb >= 11500 ? "1536" : vramMb >= 9500 ? "1024" : vramMb >= 7500 ? "512" : "256";
+                    env["LARP_VRS"] = (vendor == "amd" || Builds.IsWhiskeyHybridBuild(buildId, exe)) ? "0" : "1";
                     env["LARP_PRELOAD_NO_DEPTH"] = "auto";
                 }
             }
@@ -149,13 +152,15 @@ namespace HaruLauncher
             foreach(var item in env) block.Append(item.Key).Append('=').Append(item.Value).Append((char)0);
             Directory.CreateDirectory(Paths.Logs);
             p.LogFile=Path.Combine(Paths.Logs,"pipelines-"+Path.GetFileName(root)+".log");
-            string cfgConsole = Json.Str(Config.Get("graphics.consoleTarget", "auto"), "auto");
+            string cfgConsole = Graphics.ConsoleTargetFor(buildId);
             string consoleArg = (cfgConsole == "series-s" || cfgConsole == "series-x")
                 ? cfgConsole
-                : (Builds.IsVodkaBuild(buildId) ? "series-s" : "series-x");
-            string cwd = Directory.Exists(Path.Combine(exeDir, "shader-replace")) ? exeDir : root;
+                : ((Builds.IsVodkaBuild(buildId) || Builds.IsWhiskeyHybridBuild(buildId, exe)) ? "series-s" : "series-x");
+            string cwd = (Directory.Exists(Path.Combine(exeDir, "shader-replace")) || Directory.Exists(Path.Combine(exeDir, "whiskey-shader-replace"))) ? exeDir : root;
+            string createdShaders = Path.Combine(root, "cache", "pipelines", "created-shaders.bin");
+            string prepareTarget = File.Exists(createdShaders) ? createdShaders : game;
             var command = usePrepareCli
-                ? new StringBuilder("\""+exe+"\" prepare-shaders \""+game+"\" --pipelines")
+                ? new StringBuilder("\""+exe+"\" prepare-shaders --prepare-mode balanced \""+prepareTarget+"\"")
                 : new StringBuilder("\""+exe+"\" run \""+Path.Combine(game,"game_scarlett_master.exe")+"\" --execute --console "+consoleArg);
             IntPtr ptr=Marshal.StringToHGlobalUni(block.ToString());
             try {

@@ -589,7 +589,7 @@ namespace HaruLauncher
         };
 
         private static readonly string[] GameRunnerNames = {
-            "vodka", "vodka-custom", "clancy", "larp", "larp-amd", "larp-xmem", "minixs",
+            "vodka", "vodka-custom", "whiskey-hybrid", "whiskey-hybrid-compat", "clancy", "larp", "larp-amd", "larp-xmem", "minixs",
             "victory", "revictory", "victory-xmem", "victory-bogdy", "jaxe", "miranda",
             "vesper", "justcity", "darner", "mandy", "oceandrive", "cnf", "sherex",
             "donnie", "gta6", "gta6-win64", "game_scarlett_master"
@@ -1190,15 +1190,19 @@ namespace HaruLauncher
                     cardBudgetMb = Math.Max(3200, vramMb - 850);
                     streamBudgetMb = 1350;
                 }
-                else if (mode == "aggressive" && vramMb <= 8700)
+                else if (vramMb <= 8700)
                 {
-                    cardBudgetMb = vramMb - 1152;
-                    streamBudgetMb = 1900;
+                    cardBudgetMb = mode == "aggressive"
+                        ? Math.Max(5400, vramMb - 2142)
+                        : Math.Max(5600, vramMb - 1892);
+                    streamBudgetMb = mode == "aggressive" ? 2350 : 2750;
                 }
-                else if (mode == "aggressive" && vramMb <= 12800)
+                else if (vramMb <= 12800)
                 {
-                    cardBudgetMb = vramMb - 1100;
-                    streamBudgetMb = 2500;
+                    cardBudgetMb = mode == "aggressive"
+                        ? Math.Max(7800, vramMb - 1788)
+                        : Math.Max(8000, vramMb - 1488);
+                    streamBudgetMb = mode == "aggressive" ? 3800 : 4400;
                 }
             }
 
@@ -1632,6 +1636,7 @@ namespace HaruLauncher
         private static readonly Regex Remaining = new Regex(@"\((\d+) being made\)");
         private static readonly Regex MadePipelines = new Regex(@"\bpipelines=(\d+)");
         private static readonly Regex ShaderScan = new Regex(@"unique shaders:\s*(\d+),\s*processed:\s*(\d+)");
+        private static readonly Regex ShaderProgress = new Regex(@"\bPROGRESS\s+(\d+)/(\d+)");
         private static readonly Regex ShaderPrepared = new Regex(@"prepared\s+(\d+)/(\d+)\s+shaders");
 
         internal static void PipelineLine(string rawLine)
@@ -1674,6 +1679,15 @@ namespace HaruLauncher
                 planned = uniq;
                 pending = Math.Max(0, uniq - proc);
                 warmStatus = "compilando";
+            }
+            Match prog = ShaderProgress.Match(line);
+            int progDone, progTotal;
+            if (prog.Success && int.TryParse(prog.Groups[1].Value, out progDone) && int.TryParse(prog.Groups[2].Value, out progTotal) && progTotal > 0)
+            {
+                planned = progTotal;
+                pending = Math.Max(0, progTotal - progDone);
+                warmStatus = pending > 0 ? "compilando" : "finalizando";
+                if (pending == 0) flushed = true;
             }
             Match prep = ShaderPrepared.Match(line);
             int prepDone, prepTotal;
@@ -1874,7 +1888,8 @@ namespace HaruLauncher
             }
 
             string[] preferred = {
-                "clancy.exe", "vodka.exe", "larp.exe", "larp-amd.exe", "larp-xmem.exe",
+                "clancy.exe", "vodka.exe", "whiskey-hybrid.exe", "whiskey-hybrid-compat.exe",
+                "larp.exe", "larp-amd.exe", "larp-xmem.exe",
                 "minixs.exe", "victory.exe", "revictory.exe", "victory-xmem.exe", "victory-bogdy.exe",
                 "jaxe.exe", "miranda.exe", "vesper.exe", "justcity.exe", "darner.exe",
                 "mandy.exe", "oceandrive.exe", "cnf.exe", "gta6.exe", "gta6-win64.exe", "game.exe"
@@ -1971,8 +1986,8 @@ namespace HaruLauncher
                 AddTip(tips, "medium", "DLSS em modo Quality",
                     "Com " + (vram / 1024) + " GB de VRAM, o preset Balanced 1440p + DLSS costuma ser o melhor equilibrio entre nitidez e FPS.");
             else if (vendor == "amd")
-                AddTip(tips, "medium", "FSR 3.1 e o caminho natural",
-                    "Em placas AMD use FSR no lugar de DLSS: o launcher mantem o preset Performance 1080p com FSR Balanced como padrao.");
+                AddTip(tips, "medium", "FSR 3.1 Quality + Teto WDDM Anti-Spill",
+                    "Em placas AMD de 8 GB (PCIe x8), o launcher limita o card-budget em 6.3 GB e corta reflexos de água/BVH pesados para manter texturas no máximo sem estourar a VRAM para a RAM.");
 
             if (!avx2)
                 AddTip(tips, "critical", "CPU sem AVX2",
