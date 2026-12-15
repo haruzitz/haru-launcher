@@ -257,13 +257,13 @@ public static class Essentials {
             string iniPath=Path.Combine(bin,"vise.ini");
             string pDir=VisePluginDir(bin);
             bool hasGtm=File.Exists(Path.Combine(bin,"mods","GTM_Host.dll"));
-            bool needViceHookOverlay=!hasGtm&&
+            bool hasViceMon=File.Exists(Path.Combine(pDir,"ViceMon.asi"));
+            bool hasMenyoo=File.Exists(Path.Combine(bin,"mods","MenyooDX12.dll"));
+            bool needViceHookOverlay=!hasGtm&&!hasViceMon&&!hasMenyoo&&
                 (File.Exists(Path.Combine(pDir,"LeonidaVoices.asi"))||
                  File.Exists(Path.Combine(pDir,"VicePhone.asi")));
             bool disableOverlay=!needViceHookOverlay&&
-                (hasGtm||
-                 File.Exists(Path.Combine(pDir,"ViceMon.asi"))||
-                 !File.Exists(Path.Combine(pDir,"vise-menu.asi")));
+                (hasGtm||hasViceMon||hasMenyoo||!File.Exists(Path.Combine(pDir,"vise-menu.asi")));
             var lines=File.Exists(iniPath)
                 ?new List<string>(File.ReadAllLines(iniPath,Encoding.UTF8))
                 :new List<string>{"[vise]","tick_hz = 60","log_level = info","enable_luau_watch = false"};

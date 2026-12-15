@@ -760,8 +760,12 @@ class ProfileTests
 
         File.Delete(Path.Combine(clBin, "mods", "GTM_Host.dll"));
         Essentials.EnsureViseRuntime(clBin);
+        Check(File.ReadAllText(Path.Combine(clBin, "vise.ini")).Contains("enable_overlay = false"),
+              "EnsureViseRuntime keeps DX12 overlay off when MenyooDX12/ViceMon is present (0x887A002B shield)");
+        File.Delete(Path.Combine(clBin, "mods", "MenyooDX12.dll"));
+        Essentials.EnsureViseRuntime(clBin);
         Check(File.ReadAllText(Path.Combine(clBin, "vise.ini")).Contains("enable_overlay = true"),
-              "EnsureViseRuntime enables DX12 overlay when VicePhone/LeonidaVoices is installed without GTM");
+              "EnsureViseRuntime enables DX12 overlay when VicePhone/LeonidaVoices runs without conflicting DX12 overlays");
 
         Console.WriteLine("All HaruLauncher regression tests including external mod updates & VISE deployments passed");
     }
