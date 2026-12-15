@@ -1304,7 +1304,7 @@ namespace HaruLauncher
             else if (kind == "graphics") file = Path.Combine(root, "data", "7952987A", "settings.ini");
             else return new Dictionary<string, object> { { "ok", false }, { "error", "Perfil desconhecido." } };
             string[] keys = kind == "controls"
-                ? new[] { "move_up", "move_down", "move_left", "move_right", "sprint", "crouch", "reload", "enter_vehicle", "cover", "weapon_wheel", "view", "menu", "pause", "shoot_key", "aim_key" }
+                ? new[] { "move_up", "move_down", "move_left", "move_right", "sprint", "crouch", "reload", "enter_vehicle", "cover", "weapon_wheel", "focus", "left_stick_drag", "right_stick_drag", "view", "menu", "pause", "shoot_key", "aim_key" }
                 : Graphics.SharedKeys;
             List<string> lines = File.Exists(file) ? new List<string>(File.ReadAllLines(file)) : new List<string>();
             Dictionary<string, object> values = new Dictionary<string, object>();

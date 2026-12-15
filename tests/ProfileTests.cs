@@ -758,6 +758,11 @@ class ProfileTests
               File.ReadAllText(pmDeployedIni).Contains("PHONEMOD_VISE=1"),
               "PandaMart deploys to bin/mods/ with PHONEMOD_VISE=1 coexistence flag");
 
+        File.Delete(Path.Combine(clBin, "mods", "GTM_Host.dll"));
+        Essentials.EnsureViseRuntime(clBin);
+        Check(File.ReadAllText(Path.Combine(clBin, "vise.ini")).Contains("enable_overlay = true"),
+              "EnsureViseRuntime enables DX12 overlay when VicePhone/LeonidaVoices is installed without GTM");
+
         Console.WriteLine("All HaruLauncher regression tests including external mod updates & VISE deployments passed");
     }
 }

@@ -255,9 +255,15 @@ public static class Essentials {
         try{
             if(string.IsNullOrEmpty(bin)||!Directory.Exists(bin))return;
             string iniPath=Path.Combine(bin,"vise.ini");
-            bool disableOverlay=File.Exists(Path.Combine(bin,"mods","GTM_Host.dll"))||
-                File.Exists(Path.Combine(VisePluginDir(bin),"ViceMon.asi"))||
-                !File.Exists(Path.Combine(VisePluginDir(bin),"vise-menu.asi"));
+            string pDir=VisePluginDir(bin);
+            bool hasGtm=File.Exists(Path.Combine(bin,"mods","GTM_Host.dll"));
+            bool needViceHookOverlay=!hasGtm&&
+                (File.Exists(Path.Combine(pDir,"LeonidaVoices.asi"))||
+                 File.Exists(Path.Combine(pDir,"VicePhone.asi")));
+            bool disableOverlay=!needViceHookOverlay&&
+                (hasGtm||
+                 File.Exists(Path.Combine(pDir,"ViceMon.asi"))||
+                 !File.Exists(Path.Combine(pDir,"vise-menu.asi")));
             var lines=File.Exists(iniPath)
                 ?new List<string>(File.ReadAllLines(iniPath,Encoding.UTF8))
                 :new List<string>{"[vise]","tick_hz = 60","log_level = info","enable_luau_watch = false"};
@@ -285,7 +291,17 @@ public static class Essentials {
                 nextSec++;
                 changed=true;
             }
-            if(disableOverlay){
+            if(needViceHookOverlay){
+                if(ovIdx>=0){
+                    if(!Regex.IsMatch(lines[ovIdx].Trim(),@"^enable_overlay\s*=\s*true$",RegexOptions.IgnoreCase)){
+                        lines[ovIdx]="enable_overlay = true";
+                        changed=true;
+                    }
+                }else{
+                    lines.Insert(nextSec,"enable_overlay = true");
+                    changed=true;
+                }
+            }else if(disableOverlay){
                 if(ovIdx>=0){
                     if(!Regex.IsMatch(lines[ovIdx].Trim(),@"^enable_overlay\s*=\s*false$",RegexOptions.IgnoreCase)){
                         lines[ovIdx]="enable_overlay = false";
