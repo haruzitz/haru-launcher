@@ -199,7 +199,7 @@ namespace HaruLauncher
             {
                 string id=Path.GetFileName(dir);
                 if(id.StartsWith("_") || id==Builds.VodkaId || (File.GetAttributes(dir)&FileAttributes.ReparsePoint)!=0)continue;
-                if(id!="clancy" && id!="kaique" && id!="larpcity" && !Builds.IsVodkaBuild(id) && !Builds.IsWhiskeyHybridBuild(id, null) && !File.Exists(Path.Combine(dir,"bin","larp.exe")))continue;
+                if(id!="clancy" && id!="kaique" && id!="larpcity" && !Builds.IsVodkaSchemaBuild(id, null) && !File.Exists(Path.Combine(dir,"bin","larp.exe")))continue;
                 string file = NativeProfile(id);
                 if (!File.Exists(file) || File.GetLastWriteTimeUtc(file) <= modified) continue;
                 latest = file;
@@ -221,7 +221,7 @@ namespace HaruLauncher
         internal static void SyncForLaunch(string id)
         {
             if (!LiveSync.GlobalSettingsSync) return;
-            if (id != "clancy" && id != "kaique" && id != "larpcity" && !Builds.IsVodkaBuild(id) && !Builds.IsWhiskeyHybridBuild(id, null) && !File.Exists(Path.Combine(Workspace.BuildFolder(id),"bin","larp.exe"))) return;
+            if (id != "clancy" && id != "kaique" && id != "larpcity" && !Builds.IsVodkaSchemaBuild(id, null) && !File.Exists(Path.Combine(Workspace.BuildFolder(id),"bin","larp.exe"))) return;
             Dictionary<string, object> values = ReadShared();
             if (values.Count == 0) return;
             string file = NativeProfile(id);
@@ -701,7 +701,7 @@ namespace HaruLauncher
             if (string.IsNullOrEmpty(buildId)) return;
             string iniPath = NativeProfile(buildId);
             if (!File.Exists(iniPath)) return;
-            bool isVodka = Builds.IsVodkaBuild(buildId) || Builds.IsWhiskeyHybridBuild(buildId, null);
+            bool isVodka = Builds.IsVodkaSchemaBuild(buildId, null);
             HashSet<string> removeExact = isVodka
                 ? new HashSet<string>(new[]
                 {
@@ -764,7 +764,7 @@ namespace HaruLauncher
                 string vendor = Json.Str(Json.PathGetRaw(hw, "gpu.vendor"), "amd").ToLowerInvariant();
                 int vramMb = Json.Int(Json.PathGetRaw(hw, "gpu.vramMb"), 8192);
                 bool isRtx = vendor == "nvidia" && gpuName.IndexOf("RTX", StringComparison.OrdinalIgnoreCase) >= 0;
-                bool isVodka = Builds.IsVodkaBuild(buildId) || Builds.IsWhiskeyHybridBuild(buildId, null);
+                bool isVodka = Builds.IsVodkaSchemaBuild(buildId, null);
                 string up = isRtx ? "dlss" : "fsr";
 
                 Dictionary<string, string> changes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);

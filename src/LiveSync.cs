@@ -386,7 +386,7 @@ namespace HaruLauncher
             if (includeLocalAppData)
             {
                 string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-                foreach (string runner in new[] { "clancy", "larp", "victory", "sixmoon", "donnie" })
+                foreach (string runner in new[] { "clancy", "larp", "vodka", "kovak", "tequila", "victory", "sixmoon", "donnie" })
                 {
                     AddIfExists(list, Path.Combine(local, runner, "data", "7952987A"));
                     AddIfExists(list, Path.Combine(local, runner, "data", "00000000"));
@@ -410,7 +410,7 @@ namespace HaruLauncher
 
         private static bool AnyRunnerProcessOpen()
         {
-            foreach (string name in new[] { "clancy", "larp", "vodka", "vodka-custom", "victory", "sherex", "donnie" })
+            foreach (string name in new[] { "clancy", "larp", "vodka", "vodka-custom", "kovak", "tequila", "whiskey-hybrid", "whiskey-hybrid-compat", "minixs", "victory", "sherex", "donnie" })
             {
                 try
                 {
@@ -807,6 +807,7 @@ namespace HaruLauncher
                     // Only update keys that exist in target OR core shared keys if target doesn't exist yet
                     bool createIfMissing = File.Exists(Path.Combine(dir, "bin", "clancy.exe")) ||
                                            File.Exists(Path.Combine(dir, "bin", "larp.exe")) ||
+                                           Builds.IsVodkaSchemaBuild(bid, null) ||
                                            bid == Builds.VodkaId;
                     if (!File.Exists(targetFile) && !createIfMissing) continue;
 
@@ -1280,11 +1281,21 @@ namespace HaruLauncher
         {
             string modsDest = Paths.Ensure(Path.Combine(binDir, "mods"));
             string scriptsDest = Paths.Ensure(Path.Combine(binDir, "scripts"));
+            string pluginsDest = Paths.Ensure(Path.Combine(binDir, "plugins"));
+            string rootModsDest = Paths.Ensure(Path.Combine(buildDir, "mods"));
+            bool sameModsRoot = string.Equals(Path.GetFullPath(rootModsDest).TrimEnd('\\'), Path.GetFullPath(modsDest).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
+
             string managedIndexFile = Path.Combine(modsDest, "haru-managed.txt");
             string managedScriptsFile = Path.Combine(scriptsDest, "haru-managed-scripts.txt");
+            string managedPluginsFile = Path.Combine(pluginsDest, "haru-managed-plugins.txt");
+            string managedRootModsFile = Path.Combine(rootModsDest, "haru-managed-root-mods.txt");
+            string managedBuildFiles = Path.Combine(rootModsDest, "haru-managed-buildfiles.txt");
 
             HashSet<string> previousManaged = ReadManagedIndex(managedIndexFile);
             HashSet<string> previousScripts = ReadManagedIndex(managedScriptsFile);
+            HashSet<string> previousPlugins = ReadManagedIndex(managedPluginsFile);
+            HashSet<string> previousRootMods = ReadManagedIndex(managedRootModsFile);
+            HashSet<string> previousBuildFiles = ReadManagedIndex(managedBuildFiles);
 
             bool isClancyFamily = buildId == "clancy" || buildId == "kaique" || File.Exists(Path.Combine(binDir, "clancy.exe"));
             bool hasEssentialIcons = File.Exists(Path.Combine(binDir, "haru-essentials.json")) && File.Exists(Path.Combine(binDir, "dxgi.dll"));
@@ -1330,6 +1341,11 @@ namespace HaruLauncher
 
             Dictionary<string, string> desired = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             Dictionary<string, string> desiredScripts = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            Dictionary<string, string> desiredPlugins = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            Dictionary<string, string> desiredRootMods = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            Dictionary<string, string> desiredBuildFiles = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            Dictionary<string, string> additiveFiles = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            List<string> translationRoots = new List<string>();
 
             foreach (Dictionary<string, object> mod in allMods)
             {
@@ -1353,19 +1369,206 @@ namespace HaruLauncher
                      string.Equals(modId, "clancy-ViceHook.dll", StringComparison.OrdinalIgnoreCase)))
                     continue;
 
-                CollectPayloadFilesForBuild(modId, payload, desired, desiredScripts, hasEssentialIcons, hasGtmHost || hasLuauScripts);
+                CollectPayloadFilesForBuild(
+                    modId,
+                    payload,
+                    buildDir,
+                    rootModsDest,
+                    pluginsDest,
+                    modsDest,
+                    desired,
+                    desiredScripts,
+                    desiredPlugins,
+                    desiredRootMods,
+                    desiredBuildFiles,
+                    additiveFiles,
+                    translationRoots,
+                    hasEssentialIcons,
+                    hasGtmHost || hasLuauScripts);
+            }
+
+            List<string> extendedShopsTextFiles = new List<string>();
+            foreach (string tRoot in translationRoots)
+            {
+                string gtmLang = Path.Combine(tRoot, "packs", "gtm", "pt-BR.lang");
+                if (hasGtmHost && File.Exists(gtmLang))
+                {
+                    desired["GTM/languages/pt-BR.lang"] = gtmLang;
+                }
+
+                string lvAsi = Path.Combine(tRoot, "packs", "leonida-voices", "LeonidaVoices.asi");
+                if (File.Exists(lvAsi))
+                {
+                    if (desiredPlugins.ContainsKey("LeonidaVoices.asi")) desiredPlugins["LeonidaVoices.asi"] = lvAsi;
+                    if (desired.ContainsKey("LeonidaVoices.asi")) desired["LeonidaVoices.asi"] = lvAsi;
+                }
+
+                string tradDll = Path.Combine(tRoot, "runtime", "zzz_haru_tradutor.dll");
+                if (File.Exists(tradDll))
+                {
+                    desiredRootMods["zzz_haru_tradutor.dll"] = tradDll;
+                }
+
+                string bbcTsv = Path.Combine(tRoot, "packs", "bbc-mods", "translations.tsv");
+                if (File.Exists(bbcTsv))
+                {
+                    desiredRootMods["haru-tradutor/translations.tsv"] = bbcTsv;
+                }
+
+                string tradIni = Path.Combine(tRoot, "packs", "bbc-mods", "haru-tradutor.ini");
+                if (File.Exists(tradIni))
+                {
+                    additiveFiles[Path.Combine(rootModsDest, "haru-tradutor", "haru-tradutor.ini")] = tradIni;
+                }
+
+                string extIni = Path.Combine(tRoot, "packs", "extendedshops", "ExtendedShops.texts.ini");
+                if (desiredPlugins.ContainsKey("ExtendedShops.asi") && File.Exists(extIni))
+                {
+                    extendedShopsTextFiles.Add(extIni);
+                }
+            }
+
+            if (sameModsRoot)
+            {
+                foreach (KeyValuePair<string, string> kv in desiredRootMods)
+                {
+                    desired[kv.Key] = kv.Value;
+                }
+                desiredRootMods.Clear();
             }
 
             SyncManagedTree(modsDest, managedIndexFile, previousManaged, desired);
             SyncManagedTree(scriptsDest, managedScriptsFile, previousScripts, desiredScripts);
+            SyncManagedTree(pluginsDest, managedPluginsFile, previousPlugins, desiredPlugins);
+            if (!sameModsRoot)
+            {
+                SyncManagedTree(rootModsDest, managedRootModsFile, previousRootMods, desiredRootMods);
+            }
+            SyncManagedTree(buildDir, managedBuildFiles, previousBuildFiles, desiredBuildFiles, false);
 
-            if (!string.Equals(Path.GetFullPath(buildDir).TrimEnd('\\'), Path.GetFullPath(binDir).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+            foreach (KeyValuePair<string, string> kv in additiveFiles)
+            {
+                if (!File.Exists(kv.Key))
+                {
+                    Paths.Ensure(Path.GetDirectoryName(kv.Key));
+                    File.Copy(kv.Value, kv.Key, false);
+                }
+            }
+
+            foreach (string extTextsPath in extendedShopsTextFiles)
+            {
+                ApplyIniSectionNonDestructive(
+                    Path.Combine(pluginsDest, "ExtendedShops", "ExtendedShops.ini"),
+                    "Texts",
+                    extTextsPath);
+            }
+
+            if (!sameModsRoot)
             {
                 string staleRootGtmDir = Path.Combine(buildDir, "mods", "GTM");
                 if (Directory.Exists(staleRootGtmDir))
                 {
                     try { Directory.Delete(staleRootGtmDir, true); } catch { }
                 }
+            }
+        }
+
+        private static void ApplyIniSectionNonDestructive(string targetIniPath, string sectionName, string sourceIniPath)
+        {
+            try
+            {
+                if (!File.Exists(sourceIniPath)) return;
+                Paths.Ensure(Path.GetDirectoryName(targetIniPath));
+
+                Dictionary<string, string> sectionPairs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                bool inSourceSec = false;
+                foreach (string raw in File.ReadAllLines(sourceIniPath, Encoding.UTF8))
+                {
+                    string t = raw.Trim();
+                    if (t.Length == 0 || t.StartsWith(";") || t.StartsWith("#")) continue;
+                    if (t.StartsWith("[") && t.EndsWith("]"))
+                    {
+                        inSourceSec = string.Equals(t.Substring(1, t.Length - 2).Trim(), sectionName, StringComparison.OrdinalIgnoreCase);
+                        continue;
+                    }
+                    if (!inSourceSec) continue;
+                    int eq = t.IndexOf('=');
+                    if (eq <= 0) continue;
+                    string k = t.Substring(0, eq).Trim();
+                    string v = t.Substring(eq + 1).Trim();
+                    if (k.Length > 0) sectionPairs[k] = v;
+                }
+                if (sectionPairs.Count == 0) return;
+
+                List<string> lines = File.Exists(targetIniPath)
+                    ? new List<string>(File.ReadAllLines(targetIniPath, Encoding.UTF8))
+                    : new List<string>
+                    {
+                        "; ExtendedShops - configuracoes em plugins\\ExtendedShops\\ExtendedShops.ini",
+                        "[ExtendedShops]",
+                        "enabled=1",
+                        "groups=Hair,FacialHair,Brows,Makeup,Nails,Tattoos,Grills,Piercings"
+                    };
+
+                int secStart = -1;
+                int secEnd = lines.Count;
+                for (int i = 0; i < lines.Count; i++)
+                {
+                    string t = lines[i].Trim();
+                    if (t.StartsWith("[") && t.EndsWith("]"))
+                    {
+                        if (string.Equals(t.Substring(1, t.Length - 2).Trim(), sectionName, StringComparison.OrdinalIgnoreCase))
+                        {
+                            secStart = i;
+                        }
+                        else if (secStart >= 0)
+                        {
+                            secEnd = i;
+                            break;
+                        }
+                    }
+                }
+
+                if (secStart < 0)
+                {
+                    if (lines.Count > 0 && lines[lines.Count - 1].Trim().Length > 0) lines.Add("");
+                    lines.Add("[" + sectionName + "]");
+                    foreach (KeyValuePair<string, string> kv in sectionPairs)
+                    {
+                        lines.Add(kv.Key + "=" + kv.Value);
+                    }
+                }
+                else
+                {
+                    HashSet<string> updated = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    for (int i = secStart + 1; i < secEnd; i++)
+                    {
+                        string t = lines[i].Trim();
+                        if (t.Length == 0 || t.StartsWith(";") || t.StartsWith("#")) continue;
+                        int eq = t.IndexOf('=');
+                        if (eq <= 0) continue;
+                        string k = t.Substring(0, eq).Trim();
+                        string v;
+                        if (sectionPairs.TryGetValue(k, out v))
+                        {
+                            lines[i] = k + "=" + v;
+                            updated.Add(k);
+                        }
+                    }
+                    int insertAt = secEnd;
+                    foreach (KeyValuePair<string, string> kv in sectionPairs)
+                    {
+                        if (updated.Contains(kv.Key)) continue;
+                        lines.Insert(insertAt, kv.Key + "=" + kv.Value);
+                        insertAt++;
+                    }
+                }
+
+                File.WriteAllLines(targetIniPath, lines.ToArray(), new UTF8Encoding(false));
+            }
+            catch (Exception ex)
+            {
+                Log.Write("livesync.ini", targetIniPath + " -> " + ex.Message);
             }
         }
 
@@ -1383,7 +1586,7 @@ namespace HaruLauncher
             return set;
         }
 
-        private static void SyncManagedTree(string destRoot, string indexFile, HashSet<string> previousManaged, Dictionary<string, string> desired)
+        private static void SyncManagedTree(string destRoot, string indexFile, HashSet<string> previousManaged, Dictionary<string, string> desired, bool cleanEmptyDirs = true)
         {
             foreach (KeyValuePair<string, string> kv in desired)
             {
@@ -1405,7 +1608,7 @@ namespace HaruLauncher
                 }
             }
 
-            CleanEmptySubdirs(destRoot);
+            if (cleanEmptyDirs) CleanEmptySubdirs(destRoot);
 
             List<string> finalManaged = new List<string>(desired.Keys);
             finalManaged.Sort(StringComparer.OrdinalIgnoreCase);
@@ -1418,10 +1621,17 @@ namespace HaruLauncher
             for (int depth = 0; depth < 3; depth++)
             {
                 if (!Directory.Exists(current)) break;
+                if (File.Exists(Path.Combine(current, "GTM_Host.dll")) ||
+                    Directory.Exists(Path.Combine(current, "bin")) ||
+                    Directory.Exists(Path.Combine(current, "mods")) ||
+                    Directory.Exists(Path.Combine(current, "packs")) ||
+                    Directory.Exists(Path.Combine(current, "scripts")))
+                    break;
+
                 string[] dirs = Directory.GetDirectories(current);
                 if (dirs.Length == 0) break;
 
-                // GitHub zipballs wrap content in <repo>-main/ or payload/ next to top-level helper docs
+                // GitHub zipballs & release archives wrap content in <mod>-<ver>/ or payload/ next to top-level helper docs
                 string candidate = "";
                 if (dirs.Length == 1 && Directory.GetFiles(current).Length == 0)
                 {
@@ -1434,6 +1644,14 @@ namespace HaruLauncher
                         string name = Path.GetFileName(d);
                         if (string.Equals(name, "payload", StringComparison.OrdinalIgnoreCase) &&
                             (File.Exists(Path.Combine(d, "GTM_Host.dll")) || Directory.Exists(Path.Combine(d, "GTM"))))
+                        {
+                            candidate = d;
+                            break;
+                        }
+                        if (Directory.Exists(Path.Combine(d, "bin", "plugins")) ||
+                            Directory.Exists(Path.Combine(d, "bin", "scripts")) ||
+                            File.Exists(Path.Combine(d, "mods", "LeonidaVoices.asi")) ||
+                            File.Exists(Path.Combine(d, "GTM_Host.dll")))
                         {
                             candidate = d;
                             break;
@@ -1458,6 +1676,9 @@ namespace HaruLauncher
             string scriptsSub = Path.Combine(root, "scripts");
             if (Directory.Exists(scriptsSub) && Directory.GetFiles(scriptsSub, "*.luau", SearchOption.AllDirectories).Length > 0)
                 return true;
+            string binScriptsSub = Path.Combine(root, "bin", "scripts");
+            if (Directory.Exists(binScriptsSub) && Directory.GetFiles(binScriptsSub, "*.luau", SearchOption.AllDirectories).Length > 0)
+                return true;
             foreach (string f in Directory.GetFiles(root, "*.luau", SearchOption.TopDirectoryOnly))
                 if (f.Length > 0) return true;
             return false;
@@ -1466,13 +1687,137 @@ namespace HaruLauncher
         private static void CollectPayloadFilesForBuild(
             string modId,
             string payloadDir,
+            string buildDir,
+            string rootModsDest,
+            string pluginsDest,
+            string modsDest,
             Dictionary<string, string> desired,
             Dictionary<string, string> desiredScripts,
+            Dictionary<string, string> desiredPlugins,
+            Dictionary<string, string> desiredRootMods,
+            Dictionary<string, string> desiredBuildFiles,
+            Dictionary<string, string> additiveFiles,
+            List<string> translationRoots,
             bool skipButtonIconsDll,
             bool suppressLegacyHooks)
         {
             string root = UnwrapPayloadRoot(payloadDir);
             string[] files = Directory.GetFiles(root, "*", SearchOption.AllDirectories);
+
+            if (Directory.Exists(Path.Combine(root, "packs")) ||
+                File.Exists(Path.Combine(root, "runtime", "zzz_haru_tradutor.dll")))
+            {
+                translationRoots.Add(root);
+                return;
+            }
+
+            bool isBbcPackage = File.Exists(Path.Combine(root, "bin", "bbc_mods.dll"));
+            bool isBinLayoutPackage = !isBbcPackage &&
+                                      (Directory.Exists(Path.Combine(root, "bin", "plugins")) ||
+                                       Directory.Exists(Path.Combine(root, "bin", "scripts")));
+            bool isModsFolderPackage = !isBbcPackage && !isBinLayoutPackage &&
+                                       Directory.Exists(Path.Combine(root, "mods")) &&
+                                       !File.Exists(Path.Combine(root, "GTM_Host.dll"));
+
+            if (isBbcPackage)
+            {
+                foreach (string f in files)
+                {
+                    string rel = f.Substring(root.Length).TrimStart('\\', '/').Replace('\\', '/');
+                    string lowerRel = rel.ToLowerInvariant();
+                    string name = Path.GetFileName(f);
+                    if (lowerRel == "bin/xinput1_4.dll") continue; // Preserve VISE's xinput1_4.dll
+                    if (lowerRel == "bin/bbc_mods.dll")
+                    {
+                        desired["bbc_mods.dll"] = f;
+                    }
+                    else if (lowerRel.StartsWith("bin/mods/") && name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
+                    {
+                        desiredRootMods[rel.Substring("bin/mods/".Length)] = f;
+                    }
+                    else if (lowerRel.StartsWith("mods/body_studio/presets/"))
+                    {
+                        string subRel = rel.Substring("mods/".Length).Replace('/', '\\');
+                        additiveFiles[Path.Combine(rootModsDest, subRel)] = f;
+                    }
+                    else if (lowerRel.StartsWith("mods/"))
+                    {
+                        desiredRootMods[rel.Substring("mods/".Length)] = f;
+                    }
+                    else if (lowerRel.StartsWith("custom-radios/"))
+                    {
+                        if (string.Equals(name, "stations.ini", StringComparison.OrdinalIgnoreCase))
+                            additiveFiles[Path.Combine(buildDir, rel.Replace('/', '\\'))] = f;
+                        else
+                            desiredBuildFiles[rel] = f;
+                    }
+                    else if (string.Equals(name, "VI-Body-Preset-Installer.exe", StringComparison.OrdinalIgnoreCase))
+                    {
+                        desiredBuildFiles[name] = f;
+                    }
+                }
+                return;
+            }
+
+            if (isBinLayoutPackage)
+            {
+                foreach (string f in files)
+                {
+                    string rel = f.Substring(root.Length).TrimStart('\\', '/').Replace('\\', '/');
+                    string lowerRel = rel.ToLowerInvariant();
+                    string name = Path.GetFileName(f);
+                    if (lowerRel.StartsWith("bin/plugins/"))
+                    {
+                        string subRel = rel.Substring("bin/plugins/".Length);
+                        if (name.EndsWith(".ini", StringComparison.OrdinalIgnoreCase))
+                            additiveFiles[Path.Combine(pluginsDest, subRel.Replace('/', '\\'))] = f;
+                        else
+                            desiredPlugins[subRel] = f;
+                    }
+                    else if (lowerRel.StartsWith("bin/scripts/"))
+                    {
+                        desiredScripts[rel.Substring("bin/scripts/".Length)] = f;
+                    }
+                }
+                return;
+            }
+
+            if (isModsFolderPackage)
+            {
+                bool routeToPlugins = suppressLegacyHooks &&
+                                      File.Exists(Path.Combine(root, "mods", "LeonidaVoices.asi"));
+                foreach (string f in files)
+                {
+                    string rel = f.Substring(root.Length).TrimStart('\\', '/').Replace('\\', '/');
+                    string lowerRel = rel.ToLowerInvariant();
+                    string name = Path.GetFileName(f);
+                    if (!lowerRel.StartsWith("mods/")) continue;
+                    string subRel = rel.Substring("mods/".Length);
+                    string lowerSub = subRel.ToLowerInvariant();
+                    if (lowerSub.Contains("/service/") || lowerSub.StartsWith("service/")) continue;
+                    if (string.Equals(name, "SOURCE.txt", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (suppressLegacyHooks &&
+                        (string.Equals(name, "ViceHook.dll", StringComparison.OrdinalIgnoreCase) ||
+                         string.Equals(name, "ScriptHookVI.dll", StringComparison.OrdinalIgnoreCase) ||
+                         string.Equals(name, "shvi_core.dll", StringComparison.OrdinalIgnoreCase)))
+                        continue;
+                    if (routeToPlugins)
+                    {
+                        if (name.EndsWith(".ini", StringComparison.OrdinalIgnoreCase))
+                            additiveFiles[Path.Combine(pluginsDest, subRel.Replace('/', '\\'))] = f;
+                        else
+                            desiredPlugins[subRel] = f;
+                    }
+                    else
+                    {
+                        if (name.EndsWith(".ini", StringComparison.OrdinalIgnoreCase))
+                            additiveFiles[Path.Combine(modsDest, subRel.Replace('/', '\\'))] = f;
+                        else
+                            desired[subRel] = f;
+                    }
+                }
+                return;
+            }
 
             bool hasPlugin = false;
             bool isGtmPackage = File.Exists(Path.Combine(root, "GTM_Host.dll")) &&

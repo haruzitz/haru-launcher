@@ -49,15 +49,27 @@ namespace HaruLauncher
             selfExits = false;
             hasPrepareShaders = false;
             if (!File.Exists(exe)) return "";
-            bool clancy=false, larp=false, preloadExit=false, vodkaDone=false, prepare=false;
+            bool preloadExit = false, vodkaDone = false, prepare = false;
+            var prefixes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             using (var stream=File.OpenRead(exe)) {
                 byte[] bytes=new byte[131072];
                 int n;
                 string tail="";
                 while ((n=stream.Read(bytes,0,bytes.Length))>0) {
                     string data=tail+Encoding.ASCII.GetString(bytes,0,n);
-                    clancy |= data.Contains("CLANCY_PRELOAD");
-                    larp |= data.Contains("LARP_PRELOAD");
+                    if (data.Contains("CLANCY_PRELOAD")) prefixes.Add("CLANCY_");
+                    if (data.Contains("LARP_PRELOAD")) prefixes.Add("LARP_");
+                    if (data.Contains("KOVAK_PRELOAD")) prefixes.Add("KOVAK_");
+                    if (data.Contains("TEQUILA_PRELOAD")) prefixes.Add("TEQUILA_");
+                    else if (data.Contains("_PRELOAD"))
+                    {
+                        foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(data, @"\b([A-Z][A-Z0-9]{2,15}_)PRELOAD\b"))
+                        {
+                            string candidate = m.Groups[1].Value;
+                            if (candidate != "ENABLE_" && candidate != "NO_" && candidate != "USE_" && candidate != "SKIP_")
+                                prefixes.Add(candidate);
+                        }
+                    }
                     preloadExit |= data.Contains("preload done, leaving");
                     vodkaDone |= data.Contains("every queued pipeline was made") || data.Contains("host pipelines: all made");
                     prepare |= data.Contains("prepare-shaders");
@@ -65,9 +77,9 @@ namespace HaruLauncher
                 }
             }
             hasPrepareShaders = prepare;
-            if (clancy != larp && (preloadExit || vodkaDone)) {
+            if (prefixes.Count == 1 && (preloadExit || vodkaDone)) {
                 selfExits = preloadExit;
-                return clancy ? "CLANCY_" : "LARP_";
+                foreach (string pfx in prefixes) return pfx;
             }
             if (prepare) {
                 selfExits = true;
@@ -110,7 +122,10 @@ namespace HaruLauncher
         {
             var p = new PipelineProcess();
             p.SelfExits = usePrepareCli ? true : selfExits;
-            string envPrefix = prefix == "CLANCY_" ? "CLANCY_" : "LARP_";
+            string detected = Builds.DetectRunnerEnvPrefix(buildId, exe);
+            string envPrefix = (!string.IsNullOrEmpty(prefix) && prefix != "PREPARE_")
+                ? prefix
+                : (detected.Length > 0 ? detected : "LARP_");
             string exeDir = Path.GetDirectoryName(exe);
             string name="HaruPipelines_"+Guid.NewGuid().ToString("N");
             var env = new SortedDictionary<string,string>(StringComparer.OrdinalIgnoreCase);
@@ -126,26 +141,28 @@ namespace HaruLauncher
                 env[envPrefix+"FSR_PATH"]=Path.Combine(exeDir,"fsr");
             if (Directory.Exists(Path.Combine(exeDir, "xess")))
                 env[envPrefix+"XESS_PATH"]=Path.Combine(exeDir,"xess");
+            if (Directory.Exists(Path.Combine(exeDir, "shader-replace")))
+                env[envPrefix+"SHADER_REPLACE"]=Path.Combine(exeDir,"shader-replace");
             if (Directory.Exists(Path.Combine(exeDir, "whiskey-shader-replace")))
-                env["LARP_SHADER_REPLACE"]=Path.Combine(exeDir,"whiskey-shader-replace");
+                env[envPrefix+"SHADER_REPLACE"]=Path.Combine(exeDir,"whiskey-shader-replace");
             if (!usePrepareCli)
             {
                 env[envPrefix+"PRELOAD"]="1";
                 env[envPrefix+"PIPELINE_HOLD"]="all";
-                if (Builds.IsVodkaBuild(buildId) || Builds.IsWhiskeyHybridBuild(buildId, exe))
+                if (Builds.IsVodkaSchemaBuild(buildId, exe))
                 {
                     Dictionary<string, object> hw = Hardware.Report();
                     string gpuName = Json.Str(Json.PathGetRaw(hw, "gpu.name"), "");
                     int vramMb = Json.Int(Json.PathGetRaw(hw, "gpu.vramMb"), 0);
                     string vendor = Hardware.VendorOf(gpuName);
                     bool rtx = vendor == "nvidia" && gpuName.IndexOf("RTX", StringComparison.OrdinalIgnoreCase) >= 0;
-                    if (rtx) env["LARP_DLSS_PATH"] = Path.Combine(exeDir, "dlss");
-                    env["LARP_UPSCALER"] = rtx ? "dlss" : "fsr";
-                    env["LARP_FRAME_GENERATOR"] = rtx ? "xess" : "fsr";
-                    env["LARP_FRAME_GENERATION"] = "2x";
-                    env["LARP_KEPT_MIPS_MB"] = vramMb >= 16000 ? "2560" : vramMb >= 11500 ? "1536" : vramMb >= 9500 ? "1024" : vramMb >= 7500 ? "512" : "256";
-                    env["LARP_VRS"] = (vendor == "amd" || Builds.IsWhiskeyHybridBuild(buildId, exe)) ? "0" : "1";
-                    env["LARP_PRELOAD_NO_DEPTH"] = "auto";
+                    if (rtx) env[envPrefix + "DLSS_PATH"] = Path.Combine(exeDir, "dlss");
+                    env[envPrefix + "UPSCALER"] = rtx ? "dlss" : "fsr";
+                    env[envPrefix + "FRAME_GENERATOR"] = rtx ? "xess" : "fsr";
+                    env[envPrefix + "FRAME_GENERATION"] = "2x";
+                    env[envPrefix + "KEPT_MIPS_MB"] = vramMb >= 16000 ? "2560" : vramMb >= 11500 ? "1536" : vramMb >= 9500 ? "1024" : vramMb >= 7500 ? "192" : "128";
+                    env[envPrefix + "VRS"] = (vendor == "amd" || Builds.IsWhiskeyHybridBuild(buildId, exe) || Builds.IsMiniXsBuild(buildId, exe)) ? "0" : "1";
+                    env[envPrefix + "PRELOAD_NO_DEPTH"] = "auto";
                 }
             }
             var block=new StringBuilder();
@@ -155,7 +172,7 @@ namespace HaruLauncher
             string cfgConsole = Graphics.ConsoleTargetFor(buildId);
             string consoleArg = (cfgConsole == "series-s" || cfgConsole == "series-x")
                 ? cfgConsole
-                : ((Builds.IsVodkaBuild(buildId) || Builds.IsWhiskeyHybridBuild(buildId, exe)) ? "series-s" : "series-x");
+                : (Builds.IsVodkaSchemaBuild(buildId, exe) ? "series-s" : "series-x");
             string cwd = (Directory.Exists(Path.Combine(exeDir, "shader-replace")) || Directory.Exists(Path.Combine(exeDir, "whiskey-shader-replace"))) ? exeDir : root;
             string createdShaders = Path.Combine(root, "cache", "pipelines", "created-shaders.bin");
             string prepareTarget = File.Exists(createdShaders) ? createdShaders : game;

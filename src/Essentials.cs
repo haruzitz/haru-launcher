@@ -145,7 +145,7 @@ public static class Essentials {
         return game!=""&&(File.Exists(Path.Combine(game,"vise_core.dll"))||File.Exists(Path.Combine(game,"VISE.dll")));
     }
     internal static bool IsF10Runner(string build,string bin){
-        if(build==Builds.VodkaId||Builds.IsVodkaBuild(build)||Builds.IsWhiskeyHybridBuild(build,bin))return true;
+        if(build==Builds.VodkaId||Builds.IsVodkaSchemaBuild(build,bin))return true;
         if(string.Equals(build,"clancy",StringComparison.OrdinalIgnoreCase))return true;
         return bin!=""&&File.Exists(Path.Combine(bin,"clancy.exe"));
     }
@@ -423,7 +423,7 @@ public static class Essentials {
         Map cfg=File.Exists(cfgPath)?Json.Obj(Json.Parse(File.ReadAllText(cfgPath,Encoding.UTF8))):new Map();
         if(Field(cfg,"application_id")=="")cfg["application_id"]="1581823566062686361";
         if(!cfg.ContainsKey("poll_interval_sec"))cfg["poll_interval_sec"]=2.5;
-        cfg["process_names"]=new[]{"clancy.exe","larp.exe","vodka.exe","whiskey-hybrid.exe","whiskey-hybrid-compat.exe","MiniXS.exe","victory.exe","victory-amd.exe","game_scarlett_master.exe","cnf-larp.exe","xmem","vesper"};
+        cfg["process_names"]=new[]{"clancy.exe","larp.exe","vodka.exe","kovak.exe","tequila.exe","whiskey-hybrid.exe","whiskey-hybrid-compat.exe","MiniXS.exe","victory.exe","victory-amd.exe","game_scarlett_master.exe","cnf-larp.exe","xmem","vesper"};
         Map pathsObj=Json.Obj(Json.Opt(cfg,"paths"));
         pathsObj["vise_json"]=Path.Combine(bin,"scripts",".data","discord_rpc.json");
         pathsObj["larp_data_dir"]=string.IsNullOrEmpty(buildId)?"auto":Path.Combine(Paths.Builds,buildId,"data");

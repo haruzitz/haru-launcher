@@ -445,23 +445,45 @@ class ProfileTests
               whAmdPsi.EnvironmentVariables["LARP_VRS"] == "0" &&
               whAmdPsi.EnvironmentVariables["LARP_WC_NT_STORES"] == "1" &&
               whAmdPsi.EnvironmentVariables["LARP_UPSCALER"] == "fsr" &&
-              whAmdPsi.EnvironmentVariables["LARP_KEPT_MIPS_MB"] == "512" &&
+              whAmdPsi.EnvironmentVariables["LARP_KEPT_MIPS_MB"] == "192" &&
               whAmdPsi.EnvironmentVariables["LARP_TEX_BLOCK_MB"] == "16" &&
-              whAmdPsi.EnvironmentVariables["LARP_RT_POSITIONS_MB"] == "256" &&
+              whAmdPsi.EnvironmentVariables["LARP_RT_POSITIONS_MB"] == "128" &&
               whAmdPsi.EnvironmentVariables["LARP_DSTORAGE_CACHE_GB"] == "12" &&
+              whAmdPsi.EnvironmentVariables["LARP_DSTORAGE_STAGING_MB"] == "32" &&
               whAmdPsi.EnvironmentVariables["LARP_KEEP_DRAWN_PIPELINES"] == "1" &&
               whAmdPsi.EnvironmentVariables["LARP_LAZY_COMPUTE"] == "1" &&
               whAmdPsi.EnvironmentVariables["LARP_PIPELINE_BANNER"] == "startup" &&
               whAmdPsi.EnvironmentVariables["LARP_HIDE_PIPELINE_BANNER"] == null &&
               whAmdPsi.EnvironmentVariables["LARP_DRIVER_CACHE_TRIM"] == "0" &&
-              whAmdPsi.EnvironmentVariables["LARP_SUBRENDER_WORKERS"] == "5",
-              "ConfigureWhiskeyHybrid AMD 8GB keeps LARP_LAZY_COMPUTE=1, startup banner, 5 subrender workers (Async Compute ON) & 512MB kept mips");
+              whAmdPsi.EnvironmentVariables["LARP_SUBRENDER_WORKERS"] == "5" &&
+              whAmdPsi.EnvironmentVariables["LARP_ALIAS_SHARE"] == "1" &&
+              whAmdPsi.EnvironmentVariables["LARP_RESIDENCY_ALIAS_POOL"] == "1" &&
+              whAmdPsi.EnvironmentVariables["LARP_ARENA_KEEP"] == "0" &&
+              whAmdPsi.EnvironmentVariables["LARP_UPLOAD_HEAP_RETAIN"] == "1" &&
+              whAmdPsi.EnvironmentVariables["LARP_SHADOW_SLABS"] == "1" &&
+              whAmdPsi.EnvironmentVariables["LARP_COMPACT_TEXTURES"] == "1" &&
+              whAmdPsi.EnvironmentVariables["LARP_OPT_VIEW_MIRROR"] == "1" &&
+              whAmdPsi.EnvironmentVariables["LARP_SUBMIT_SPIN"] == "0" &&
+              whAmdPsi.EnvironmentVariables["LARP_RT"] == null &&
+              whAmdPsi.EnvironmentVariables["LARP_DROP_UNBUILT_RT"] == null &&
+              whAmdPsi.EnvironmentVariables["LARP_THIN_PRIORITY"] == "normal" &&
+              whAmdPsi.EnvironmentVariables["LARP_THIN_EARLY_PRIORITY"] == "0" &&
+              whAmdPsi.EnvironmentVariables["LARP_DSTORAGE_WORKERS"] == "2" &&
+              whAmdPsi.EnvironmentVariables["LARP_TITLE_PRIORITY_MAX"] == "0" &&
+              whAmdPsi.EnvironmentVariables["LARP_THIN_THREADS"] == "3" &&
+              whAmdPsi.EnvironmentVariables["LARP_CLASSIFIER_UINT"] == "1" &&
+              whAmdPsi.EnvironmentVariables["LARP_SHADOW_SPLIT_MATH"] == "1" &&
+              whAmdPsi.EnvironmentVariables["LARP_SHADER_OPT"] == "15615",
+              "ConfigureWhiskeyHybrid AMD 8GB keeps HW RT enabled, fixes AMD tiled shadows, applies VRAM savers & avoids 6-core CPU starvation");
         var whRtxPsi = new ProcessStartInfo(Path.Combine(whProbe, "whiskey-hybrid.exe")) { UseShellExecute = false };
         cfgWhiskey.Invoke(null, new object[] { whRtxPsi, new Map { { "gpu", new Map { { "name", "NVIDIA GeForce RTX 4070" }, { "vramMb", 12288 } } } }, whProfile });
         Check(whRtxPsi.EnvironmentVariables["LARP_THROTTLE_NV_COMPILER"] == "1" &&
               whRtxPsi.EnvironmentVariables["LARP_UPSCALER"] == "dlss" &&
-              whRtxPsi.EnvironmentVariables["LARP_KEPT_MIPS_MB"] == "4096",
-              "ConfigureWhiskeyHybrid RTX 12GB applies NV throttle, DLSS & 4096MB kept mips");
+              whRtxPsi.EnvironmentVariables["LARP_KEPT_MIPS_MB"] == "4096" &&
+              whRtxPsi.EnvironmentVariables["LARP_CLASSIFIER_UINT"] == null &&
+              whRtxPsi.EnvironmentVariables["LARP_SHADOW_SPLIT_MATH"] == null &&
+              whRtxPsi.EnvironmentVariables["LARP_SHADER_OPT"] == null,
+              "ConfigureWhiskeyHybrid RTX 12GB applies NV throttle, DLSS & 4096MB kept mips without AMD shadow workarounds");
 
         // Regression test 7: TrueKeys vs LARP_MNK conflict guard + Texture-First Surgical Equilibrio preset
         string fakeGameDir = Path.Combine(Paths.Cache, "fake-tk-game");
@@ -509,6 +531,117 @@ class ProfileTests
               !vodkaEqText.Contains("antilag2"),
               "VODKA equilibrio keeps Ultra peds, decal/hair surgical keys & zero Clancy-only keys");
 
-        Console.WriteLine("Native toggle, future LARP profile, duplicate protection, universal port install, VODKA warmup, LiveSync, 3% save, Smart Optimizer, GTM layout, VISE 0.5.2, Discord RPC, PortWatch Power Pack, Whiskey Hybrid v4, TrueKeys conflict guard & Surgical Texture-First presets passed");
+        // Regression test 8: MiniXS v2.2.1 detection, memory/6-core env vars & clean settings
+        string mxProbe = Path.Combine(Paths.Cache, "minixs-probe");
+        Touch(Path.Combine(mxProbe, "MiniXS.exe"));
+        var isMiniXs = typeof(Builds).GetMethod("IsMiniXsBuild", flags);
+        Check((bool)isMiniXs.Invoke(null, new object[] { "pw-minixs", Path.Combine(mxProbe, "MiniXS.exe") }) &&
+              (bool)isMiniXs.Invoke(null, new object[] { "", Path.Combine(mxProbe, "MiniXS.exe") }),
+              "IsMiniXsBuild recognizes pw-minixs and MiniXS.exe");
+        var cfgMiniXs = typeof(Builds).GetMethod("ConfigureMiniXS", flags);
+        var mxProfile = Path.Combine(Paths.Builds, "pw-minixs");
+        var mxAmdPsi = new ProcessStartInfo(Path.Combine(mxProbe, "MiniXS.exe")) { UseShellExecute = false };
+        cfgMiniXs.Invoke(null, new object[] { mxAmdPsi, new Map { { "gpu", new Map { { "name", "AMD Radeon RX 7600" }, { "vramMb", 8192 } } }, { "ram", new Map { { "totalMb", 32768 } } } }, mxProfile });
+        Check(mxAmdPsi.EnvironmentVariables["LARP_SWEEP_STALE_KEPT"] == "1" &&
+              mxAmdPsi.EnvironmentVariables["LARP_DYNAMIC_VRAM"] == "1" &&
+              mxAmdPsi.EnvironmentVariables["LARP_TIGHT_ALIGNMENT"] == "1" &&
+              mxAmdPsi.EnvironmentVariables["LARP_RESIDENCY_PRIORITY"] == "1" &&
+              mxAmdPsi.EnvironmentVariables["LARP_RESIDENCY_ALIAS_POOL"] == "1" &&
+              mxAmdPsi.EnvironmentVariables["LARP_ALIAS_SHARE"] == "1" &&
+              mxAmdPsi.EnvironmentVariables["LARP_DSTORAGE_PRIORITY"] == "below" &&
+              mxAmdPsi.EnvironmentVariables["LARP_DSTORAGE_STAGING_MB"] == "32" &&
+              mxAmdPsi.EnvironmentVariables["LARP_KEPT_MIPS_MB"] == "192" &&
+              mxAmdPsi.EnvironmentVariables["LARP_OPT_VIEW_MIRROR"] == "1" &&
+              mxAmdPsi.EnvironmentVariables["LARP_OPT_RELEASE_HELD"] == "1" &&
+              mxAmdPsi.EnvironmentVariables["LARP_HW_RT"] == "0" &&
+              mxAmdPsi.EnvironmentVariables["LARP_RT_POSITIONS_MB"] == "128" &&
+              mxAmdPsi.EnvironmentVariables["LARP_VRS"] == "0" &&
+              mxAmdPsi.EnvironmentVariables["LARP_AMD_GLASS_PREPASS"] == null &&
+              mxAmdPsi.EnvironmentVariables["LARP_DSTORAGE_WORKERS"] == "2" &&
+              mxAmdPsi.EnvironmentVariables["LARP_TITLE_PRIORITY_MAX"] == "0",
+              "ConfigureMiniXS AMD 8GB applies native memory, 6-core dstorage, RT-off & RDNA3 glass prepass intact");
+
+        // Regression test 9: pw-vodka-rdna detection, shader-replace & 6-core pacing
+        string rdnaProfile = Path.Combine(Paths.Builds, "pw-vodka-rdna");
+        string rdnaProbe = Path.Combine(rdnaProfile, "bin");
+        Touch(Path.Combine(rdnaProbe, "vodka.exe"));
+        Touch(Path.Combine(rdnaProbe, "shader-replace", "test.dxil"));
+        var isVodkaMethod = typeof(Builds).GetMethod("IsVodkaBuild", flags);
+        Check((bool)isVodkaMethod.Invoke(null, new object[] { "pw-vodka-rdna" }), "IsVodkaBuild recognizes pw-vodka-rdna");
+        var rdnaPsi = new ProcessStartInfo(Path.Combine(rdnaProbe, "vodka.exe")) { UseShellExecute = false };
+        cfgVodka.Invoke(null, new object[] { rdnaPsi, new Map { { "gpu", new Map { { "name", "AMD Radeon RX 7600" }, { "vramMb", 8192 } } }, { "ram", new Map { { "totalMb", 32768 } } } }, rdnaProfile });
+        Check(rdnaPsi.EnvironmentVariables["LARP_SHADER_REPLACE"] == Path.Combine(rdnaProbe, "shader-replace") &&
+              rdnaPsi.EnvironmentVariables["LARP_VRS"] == "0" &&
+              rdnaPsi.EnvironmentVariables["LARP_THIN_PRIORITY"] == "normal" &&
+              rdnaPsi.EnvironmentVariables["LARP_THIN_EARLY_PRIORITY"] == "0" &&
+              rdnaPsi.EnvironmentVariables["LARP_DSTORAGE_WORKERS"] == "2" &&
+              rdnaPsi.EnvironmentVariables["LARP_TITLE_PRIORITY_MAX"] == "0" &&
+              rdnaPsi.EnvironmentVariables["LARP_EVEN_PACING"] == "1" &&
+              rdnaPsi.EnvironmentVariables["LARP_LAZY_PIPELINES"] == "1" &&
+              rdnaPsi.EnvironmentVariables["LARP_RESIDENCY_ALIAS_POOL"] == "1" &&
+              rdnaPsi.EnvironmentVariables["LARP_COMPACT_TEXTURES"] == "1" &&
+              rdnaPsi.EnvironmentVariables["LARP_OPT_VIEW_MIRROR"] == "1" &&
+              rdnaPsi.EnvironmentVariables["LARP_UPLOAD_HEAP_RETAIN"] == "1",
+              "ConfigureVodkaForProfile applies RDNA shader-replace, VRS=0, lazy pipelines, 8GB VRAM savers & 6-core pacing");
+
+        // Regression test 10: Project Kovak (pw-project-kovak / kovak.exe) & universal <PREFIX>_GAME_DIR clap v4 runner support
+        string kovakProfile = Path.Combine(Paths.Builds, "pw-project-kovak");
+        string kovakBin = Path.Combine(kovakProfile, "bin");
+        string kovakExe = Path.Combine(kovakBin, "kovak.exe");
+        Touch(kovakExe);
+        // Intentional clap v4 binary signature: no "--console", only "--execute", "--card-budget", "--stream-budget", "prepare-shaders", and "KOVAK_GAME_DIR"
+        File.WriteAllText(kovakExe, "KOVAK_GAME_DIR KOVAK_PRELOAD every queued pipeline was made --execute --card-budget --stream-budget prepare-shaders");
+        Touch(Path.Combine(kovakBin, "kovak-launcher.exe"));
+        File.WriteAllBytes(Path.Combine(kovakBin, "kovak-launcher.exe"), new byte[8192]);
+        Touch(Path.Combine(kovakBin, "VI-Body-Preset-Installer.exe"));
+        File.WriteAllBytes(Path.Combine(kovakBin, "VI-Body-Preset-Installer.exe"), new byte[8192]);
+        Touch(Path.Combine(kovakBin, "shader-replace", "test.dxil"));
+        Touch(Path.Combine(kovakBin, "bindings.ini"));
+        File.WriteAllText(Path.Combine(kovakBin, "bindings.ini"), "# kovak bindings\r\nSensitivity = 0.135\r\n");
+        Touch(Path.Combine(kovakProfile, "mods", "zzz_haru_tradutor.dll"));
+        Check(string.Equals(Path.GetFileName(Optimizer.FindExecutableInDirectory(kovakBin)), "kovak.exe", StringComparison.OrdinalIgnoreCase),
+              "FindExecutableInDirectory picks kovak.exe over launcher/installer helpers");
+        var detectPrefix = typeof(Builds).GetMethod("DetectRunnerEnvPrefix", flags);
+        var usesLarpCli = typeof(Builds).GetMethod("UsesLarpCliProtocol", flags);
+        var isVodkaSchema = typeof(Builds).GetMethod("IsVodkaSchemaBuild", flags);
+        string unknownForkExe = Path.Combine(Paths.Cache, "custom-fork-runner.exe");
+        Touch(unknownForkExe);
+        File.WriteAllText(unknownForkExe, "OMEGA_GAME_DIR --execute --card-budget --stream-budget prepare-shaders");
+        Check((string)detectPrefix.Invoke(null, new object[] { "", kovakExe }) == "KOVAK_" &&
+              (string)detectPrefix.Invoke(null, new object[] { "", unknownForkExe }) == "OMEGA_" &&
+              (bool)usesLarpCli.Invoke(null, new object[] { "pw-project-kovak", kovakExe }) &&
+              (bool)usesLarpCli.Invoke(null, new object[] { "pw-custom-fork", unknownForkExe }) &&
+              (bool)isVodkaSchema.Invoke(null, new object[] { "pw-project-kovak", kovakExe }) &&
+              (bool)isVodkaSchema.Invoke(null, new object[] { "pw-project-kovak", kovakBin }),
+              "DetectRunnerEnvPrefix, UsesLarpCliProtocol & IsVodkaSchemaBuild recognize Kovak & clap v4 <PREFIX>_GAME_DIR forks");
+        var isF10Method = typeof(Builds).Assembly.GetType("HaruLauncher.Essentials").GetMethod("IsF10Runner", flags);
+        Check((bool)isF10Method.Invoke(null, new object[] { "pw-project-kovak", kovakBin }),
+              "Essentials.IsF10Runner recognizes pw-project-kovak via bin directory");
+        object[] kovakProtoArgs = new object[] { kovakExe, false, false };
+        string kovakProto = (string)protoMethod.Invoke(null, kovakProtoArgs);
+        Check(kovakProto == "KOVAK_" && !(bool)kovakProtoArgs[1] && (bool)kovakProtoArgs[2],
+              "PipelineProcess.Protocol detects KOVAK_ preload + prepare-shaders");
+        var kovakPsi = new ProcessStartInfo(kovakExe) { UseShellExecute = false };
+        cfgVodka.Invoke(null, new object[] { kovakPsi, new Map { { "gpu", new Map { { "name", "AMD Radeon RX 7600" }, { "vramMb", 8192 } } }, { "ram", new Map { { "totalMb", 32768 } } } }, kovakProfile });
+        Check(kovakPsi.EnvironmentVariables["KOVAK_GAME_DIR"] != null &&
+              kovakPsi.EnvironmentVariables["KOVAK_DATA_DIR"] == Path.Combine(kovakProfile, "data") &&
+              kovakPsi.EnvironmentVariables["KOVAK_CACHE_DIR"] == Path.Combine(kovakProfile, "cache") &&
+              kovakPsi.EnvironmentVariables["KOVAK_SHADER_REPLACE"] == Path.Combine(kovakBin, "shader-replace") &&
+              kovakPsi.EnvironmentVariables["KOVAK_MODS_DIR"] == Path.Combine(kovakProfile, "mods") &&
+              kovakPsi.EnvironmentVariables["KOVAK_UPSCALER"] == "fsr" &&
+              kovakPsi.EnvironmentVariables["KOVAK_UPSCALER_SCALE"] == null &&
+              kovakPsi.EnvironmentVariables["KOVAK_VRS"] == "0" &&
+              kovakPsi.EnvironmentVariables["KOVAK_PIPELINE_BANNER"] == "startup" &&
+              kovakPsi.EnvironmentVariables["LARP_GAME_DIR"] == null,
+              "ConfigureVodkaForProfile emits KOVAK_* env vars (no LARP_* leak, no invalid KOVAK_UPSCALER_SCALE)");
+        var eqKovak = Graphics.ApplyPresetUniversal("equilibrio", "pw-project-kovak", false);
+        string kovakEqText = File.ReadAllText(Path.Combine(kovakProfile, "data", "7952987A", "settings.ini"));
+        Check(Json.Bool(Json.Opt(eqKovak, "ok"), false) &&
+              kovakEqText.Contains("ped_max_texture_quality = ultra") &&
+              !kovakEqText.Contains("people_texture_limit") &&
+              !kovakEqText.Contains("vsync ="),
+              "ApplyPresetUniversal writes clean VODKA-schema settings.ini for pw-project-kovak");
+
+        Console.WriteLine("Native toggle, future LARP profile, duplicate protection, universal port install, VODKA warmup, LiveSync, 3% save, Smart Optimizer, GTM layout, VISE 0.5.2, Discord RPC, PortWatch Power Pack, Whiskey Hybrid v4, MiniXS v2.2.1, Project Kovak, TrueKeys conflict guard & Surgical Texture-First presets passed");
     }
 }

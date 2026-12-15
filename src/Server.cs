@@ -281,7 +281,7 @@ namespace HaruLauncher
                 case "POST /api/sync/options":
                     {
                         if (ctx.Body.ContainsKey("globalSettingsSync"))
-                            LiveSync.GlobalSettingsSync = Json.Bool(Json.Opt(ctx.Body, "globalSettingsSync"), true);
+                            LiveSync.GlobalSettingsSync = Json.Bool(Json.Opt(ctx.Body, "globalSettingsSync"), false);
                         if (ctx.Body.ContainsKey("autoSaveBackup"))
                             Saves.AutoBackupOnPlay = Json.Bool(Json.Opt(ctx.Body, "autoSaveBackup"), true);
                         return LiveSync.Status();
@@ -369,7 +369,7 @@ namespace HaruLauncher
                     return Graphics.ApplyPresetUniversal(
                         Json.Str(Json.Opt(ctx.Body, "preset"), "equilibrio"),
                         Json.Str(Json.Opt(ctx.Body, "build"), ""),
-                        Json.Bool(Json.Opt(ctx.Body, "syncAll"), true));
+                        Json.Bool(Json.Opt(ctx.Body, "syncAll"), LiveSync.GlobalSettingsSync));
                 case "POST /api/graphics/quick":
                     return Graphics.SaveQuickOption(
                         Json.Str(Json.Opt(ctx.Body, "build"), ""),
