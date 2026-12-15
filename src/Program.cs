@@ -12,7 +12,10 @@ namespace HaruLauncher
         private static LauncherForm _instance;
         private WebView2 _web;
         private PictureBox _loading;
+        private Panel _gameModePanel;
         private Label _gameModeNotice;
+        private Button _btnExitGameMode;
+        private CheckBox _chkDisableAutoGameMode;
 
         public LauncherForm(int port)
         {
@@ -47,17 +50,76 @@ namespace HaruLauncher
             Controls.Add(_loading);
             _loading.BringToFront();
 
-            _gameModeNotice = new Label
+            _gameModePanel = new Panel
             {
                 Dock = DockStyle.Fill,
                 BackColor = Color.FromArgb(14, 14, 18),
+                Visible = false
+            };
+            Panel gameModeBox = new Panel
+            {
+                Size = new Size(560, 170),
+                BackColor = Color.Transparent
+            };
+            _gameModeNotice = new Label
+            {
+                Location = new Point(0, 0),
+                Size = new Size(560, 56),
                 ForeColor = Color.FromArgb(228, 228, 236),
                 Font = new Font("Segoe UI", 12f, FontStyle.Regular),
                 TextAlign = ContentAlignment.MiddleCenter,
-                Text = "Jogo em execução · Six Apples em modo de baixo consumo (VRAM e CPU liberados).",
-                Visible = false
+                Text = "Jogo em execução · Six Apples em modo de baixo consumo (VRAM e CPU liberados)."
             };
-            Controls.Add(_gameModeNotice);
+            _btnExitGameMode = new Button
+            {
+                Location = new Point(175, 70),
+                Size = new Size(210, 40),
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Color.FromArgb(236, 72, 118),
+                ForeColor = Color.White,
+                Font = new Font("Segoe UI", 10.5f, FontStyle.Bold),
+                Cursor = Cursors.Hand,
+                Text = "Voltar ao launcher"
+            };
+            _btnExitGameMode.FlatAppearance.BorderSize = 0;
+            _btnExitGameMode.Click += delegate { ApplyGameMode(false); };
+            _chkDisableAutoGameMode = new CheckBox
+            {
+                Location = new Point(90, 124),
+                Size = new Size(380, 28),
+                ForeColor = Color.FromArgb(176, 178, 194),
+                Font = new Font("Segoe UI", 9.5f, FontStyle.Regular),
+                CheckAlign = ContentAlignment.MiddleLeft,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Cursor = Cursors.Hand,
+                Text = "Não ativar modo econômico automaticamente"
+            };
+            _chkDisableAutoGameMode.CheckedChanged += delegate
+            {
+                if (_updatingGameModeUi) return;
+                bool autoMode = !_chkDisableAutoGameMode.Checked;
+                try
+                {
+                    var prefs = Json.Obj(Config.Get("ui.preferences", new System.Collections.Generic.Dictionary<string, object>()));
+                    prefs["gameMode"] = autoMode;
+                    Config.Set("ui.preferences", prefs);
+                }
+                catch { }
+                if (!autoMode) ApplyGameMode(false);
+            };
+            gameModeBox.Controls.Add(_gameModeNotice);
+            gameModeBox.Controls.Add(_btnExitGameMode);
+            gameModeBox.Controls.Add(_chkDisableAutoGameMode);
+            _gameModePanel.Controls.Add(gameModeBox);
+            Action centerGameMode = delegate
+            {
+                gameModeBox.Location = new Point(
+                    Math.Max(0, (_gameModePanel.ClientSize.Width - gameModeBox.Width) / 2),
+                    Math.Max(0, (_gameModePanel.ClientSize.Height - gameModeBox.Height) / 2));
+            };
+            _gameModePanel.Resize += delegate { centerGameMode(); };
+            centerGameMode();
+            Controls.Add(_gameModePanel);
 
             Shown += delegate { InitializeWebView(port); AppUpdate.Watch(this); Optimizer.StartMonitor(); };
 
@@ -76,6 +138,13 @@ namespace HaruLauncher
         }
 
         private bool _navigated;
+        private bool _updatingGameModeUi;
+
+        internal static bool IsAutoGameModeEnabled()
+        {
+            var prefs = Json.Obj(Config.Get("ui.preferences", new System.Collections.Generic.Dictionary<string, object>()));
+            return Json.Bool(Json.Opt(prefs, "gameMode"), true);
+        }
 
         private void ShowUi(int port)
         {
@@ -176,10 +245,30 @@ namespace HaruLauncher
             {
                 if (playing)
                 {
-                    if (_gameModeNotice != null)
+                    if (!IsAutoGameModeEnabled()) return;
+                    bool english = string.Equals(Convert.ToString(Config.Get("ui.language", "pt-BR")), "en", StringComparison.OrdinalIgnoreCase);
+                    _updatingGameModeUi = true;
+                    try
                     {
-                        _gameModeNotice.Visible = true;
-                        _gameModeNotice.BringToFront();
+                        if (_gameModeNotice != null)
+                            _gameModeNotice.Text = english
+                                ? "Game running · Six Apples in low-power mode (VRAM and CPU freed)."
+                                : "Jogo em execução · Six Apples em modo de baixo consumo (VRAM e CPU liberados).";
+                        if (_btnExitGameMode != null)
+                            _btnExitGameMode.Text = english ? "Return to launcher" : "Voltar ao launcher";
+                        if (_chkDisableAutoGameMode != null)
+                        {
+                            _chkDisableAutoGameMode.Text = english
+                                ? "Don't enable low-power mode automatically"
+                                : "Não ativar modo econômico automaticamente";
+                            _chkDisableAutoGameMode.Checked = false;
+                        }
+                    }
+                    finally { _updatingGameModeUi = false; }
+                    if (_gameModePanel != null)
+                    {
+                        _gameModePanel.Visible = true;
+                        _gameModePanel.BringToFront();
                     }
                     if (_web != null)
                     {
@@ -202,7 +291,7 @@ namespace HaruLauncher
                         _web.Visible = true;
                         _web.BringToFront();
                     }
-                    if (_gameModeNotice != null) _gameModeNotice.Visible = false;
+                    if (_gameModePanel != null) _gameModePanel.Visible = false;
                 }
             }
             catch (Exception ex)

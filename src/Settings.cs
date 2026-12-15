@@ -864,13 +864,14 @@ namespace HaruLauncher
                     presetId = "equilibrio";
                     consoleTarget = vramMb >= 11500 ? "series-x" : "series-s";
                     ApplySurgicalVramCuts(changes);
+                    bool tier8Plus = vramMb == 0 || vramMb >= 7500;
                     changes["resolution"] = "1920x1080";
                     if (!isVodka) changes["vsync"] = "off";
                     changes["hdr"] = "off";
                     changes["frame_rate"] = "60";
                     changes["upscaler"] = up;
                     changes["upscaler_mode"] = (vramMb > 0 && vramMb < 7500) ? "balanced" : "quality";
-                    changes["upscaler_sharpening"] = "0.8";
+                    changes["upscaler_sharpening"] = "0.6";
                     changes["frame_generation"] = (vramMb > 0 && vramMb < 7500) ? "off" : "2x";
                     changes["frame_generator"] = up;
                     changes["texture_detail"] = (vramMb > 0 && vramMb < 7500) ? "1 level down" : "full";
@@ -881,12 +882,21 @@ namespace HaruLauncher
                     changes["vrs_enabled"] = "off";
                     changes["async_compute_enabled"] = "on";
                     changes["lighting_quality"] = "high";
-                    changes["subsurface_scatter_quality"] = "high";
-                    changes["decal_quality"] = "high";
-                    changes["texture_quality"] = "high";
+                    changes["subsurface_scatter_quality"] = "ultra";
+                    changes["decal_quality"] = "ultra";
+                    changes["texture_quality"] = tier8Plus ? "ultra" : "high";
                     changes["timecycle_quality"] = "high";
+                    changes["alpha_transmission"] = "high";
+                    changes["shadow_soft_shadows"] = "high";
                     changes["global_illumination_quality"] = "medium";
-                    changes["pom_quality"] = vramMb >= 11500 ? "medium" : "low";
+                    changes["reflection_quality"] = tier8Plus ? "medium" : "low";
+                    changes["ssro_sample_count"] = tier8Plus ? "2" : "1";
+                    changes["rt_directional_shadows"] = tier8Plus ? "medium" : "low";
+                    changes["rt_dynamic_shadows"] = tier8Plus ? "on" : "off";
+                    changes["pom_quality"] = tier8Plus ? "medium" : "low";
+                    changes["hair_gpu_memory_budget"] = tier8Plus ? "high" : "low";
+                    changes["hair_simulation_quality"] = tier8Plus ? "high" : "low";
+                    changes["fur_display_quality"] = tier8Plus ? "high" : "medium";
                     changes["grass_lod"] = "0.5";
                     if (isVodka)
                     {
@@ -909,13 +919,15 @@ namespace HaruLauncher
                         changes["borderless"] = "on";
                         changes["film_grain"] = "off";
                         changes["weather_fix"] = "on";
+                        changes["dlss_rr"] = "off";
                         changes["people_texture_limit"] = "ultra";
                         changes["people_props_texture_limit"] = "ultra";
                         changes["vehicle_texture_limit"] = "high";
                         changes["weapon_texture_limit"] = "high";
+                        changes["mirror_quality"] = tier8Plus ? "medium" : "low";
                         changes["decoration_texture_shift"] = "0";
                         changes["texture_upgrades_a_frame"] = "20";
-                        changes["texture_level_bias"] = "default";
+                        changes["texture_level_bias"] = "-0.5";
                         changes["object_detail_distance"] = "0.75";
                         if (vendor == "amd") changes["antilag2"] = "on";
                     }

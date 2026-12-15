@@ -1194,8 +1194,8 @@ namespace HaruLauncher
                 {
                     cardBudgetMb = mode == "aggressive"
                         ? Math.Max(5400, vramMb - 2142)
-                        : Math.Max(5600, vramMb - 1892);
-                    streamBudgetMb = mode == "aggressive" ? 2350 : 2750;
+                        : Math.Max(5800, vramMb - 1626);
+                    streamBudgetMb = mode == "aggressive" ? 2350 : 3050;
                 }
                 else if (vramMb <= 12800)
                 {

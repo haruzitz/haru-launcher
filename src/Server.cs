@@ -155,13 +155,19 @@ namespace HaruLauncher
                 case "POST /api/ui/preferences":
                     {
                         string theme = Json.Str(Json.Opt(ctx.Body, "theme"), "");
-                        var prefs = new Dictionary<string, object> {
-                            { "theme", theme == "ocean" || theme == "night" ? theme : "vice" },
-                            { "apple", Json.Bool(Json.Opt(ctx.Body,"apple"),false) },
-                            { "sound", Json.Bool(Json.Opt(ctx.Body, "sound"), true) },
-                            { "motion", Json.Bool(Json.Opt(ctx.Body, "motion"), true) }
-                        };
+                        var prefs = Json.Obj(Config.Get("ui.preferences", new Dictionary<string, object>()));
+                        prefs["theme"] = theme == "ocean" || theme == "night" ? theme : "vice";
+                        prefs["apple"] = Json.Bool(Json.Opt(ctx.Body, "apple"), false);
+                        prefs["sound"] = Json.Bool(Json.Opt(ctx.Body, "sound"), true);
+                        prefs["motion"] = Json.Bool(Json.Opt(ctx.Body, "motion"), true);
+                        bool gameMode = Json.Bool(Json.Opt(ctx.Body, "gameMode"), true);
+                        prefs["gameMode"] = gameMode;
                         Config.Set("ui.preferences", prefs);
+                        if (ctx.Body.ContainsKey("gameMode"))
+                        {
+                            if (!gameMode) LauncherForm.SetGameMode(false);
+                            else if (Builds.GamePid != 0) LauncherForm.SetGameMode(true);
+                        }
                         return prefs;
                     }
                 case "GET /api/native-settings": return Essentials.Native(ctx.Query.ContainsKey("build")?ctx.Query["build"]:"",null);

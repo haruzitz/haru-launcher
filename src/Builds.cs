@@ -2188,7 +2188,8 @@ namespace HaruLauncher
                     int vramMb = Json.Int(Json.PathGetRaw(hwReport, "gpu.vramMb"), 0);
                     int ramMb = Json.Int(Json.PathGetRaw(hwReport, "ram.totalMb"), 16384);
                     int cores = Math.Max(4, Environment.ProcessorCount);
-                    int subrender = cores >= 12 ? 8 : cores >= 8 ? 6 : 4;
+                    // Keep 1 + subrender*2 <= 12 title context slots so hardware Async Compute stays ON (8 disables async compute)
+                    int subrender = cores >= 10 ? 5 : 4;
                     psi.EnvironmentVariables["CLANCY_SPARE_TRIM"] = "1";
                     psi.EnvironmentVariables["CLANCY_ALLOCATOR"] = "mimalloc";
                     psi.EnvironmentVariables["CLANCY_MIMALLOC_PURGE_DELAY"] = "100";
@@ -2196,6 +2197,8 @@ namespace HaruLauncher
                     psi.EnvironmentVariables["CLANCY_DSTORAGE_WORKERS"] = cores <= 12 ? "2" : "4";
                     psi.EnvironmentVariables["CLANCY_DSTORAGE_STAGING_MB"] = "128";
                     psi.EnvironmentVariables["CLANCY_SUBRENDER_WORKERS"] = subrender.ToString(CultureInfo.InvariantCulture);
+                    if (string.IsNullOrEmpty(psi.EnvironmentVariables["CLANCY_D3D12_DRED"]))
+                        psi.EnvironmentVariables["CLANCY_D3D12_DRED"] = "0";
                     psi.EnvironmentVariables["CLANCY_PIPELINE_WAIT_MS"] = "8";
                     psi.EnvironmentVariables["CLANCY_TILE_HEAPS"] = "1";
                     psi.EnvironmentVariables["CLANCY_STREAM_LOAN"] = "1";

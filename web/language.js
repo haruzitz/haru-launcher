@@ -51,7 +51,7 @@
   "Cache de pipelines": "Pipeline cache"
 }),
     ['Entrar no Discord','Join our Discord'],['Acompanhe as notícias e atualizações do Six Apples.','Stay up to date with Six Apples news and updates.'],
-    ['⚙ Preferências','⚙ Preferences'],['Preferências','Preferences'],['Tema','Theme'],['Limpar RAM','Clean RAM'],['Mordidas de maçã','Apple bite clicks'],['Sons dos botões','Button sounds'],['Animações','Animations'],['Idioma','Language'],['Oceano','Ocean'],['Meia-noite','Midnight'],['Pré-compilar pipelines','Precompile pipelines'],['Compilando…','Compiling…'],
+    ['⚙ Preferências','⚙ Preferences'],['Preferências','Preferences'],['Tema','Theme'],['Limpar RAM','Clean RAM'],['Mordidas de maçã','Apple bite clicks'],['Sons dos botões','Button sounds'],['Animações','Animations'],['Modo econômico durante o jogo','Low-power mode while playing'],['Idioma','Language'],['Oceano','Ocean'],['Meia-noite','Midnight'],['Pré-compilar pipelines','Precompile pipelines'],['Compilando…','Compiling…'],
     ['Início', 'Home'], ['Meus mods', 'My mods'], ['Migração', 'Migration'],
     ['Controles', 'Controls'], ['Gráficos', 'Graphics'], ['Otimizar', 'Optimize'],
     ['Recarregar catálogo','Refresh catalog'], ['Atualizar', 'Refresh'], ['Pasta', 'Folder'], ['Jogar', 'Play'], ['Jogar online', 'Play online'],

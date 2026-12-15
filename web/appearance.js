@@ -1,6 +1,6 @@
 (() => {
   const byId = id => document.getElementById(id);
-  const theme = byId('palette'), sound = byId('sounds'), motion = byId('motion');
+  const theme = byId('palette'), sound = byId('sounds'), motion = byId('motion'), gameMode = byId('gameModePref');
   const apple=byId('appleSound');
   let bites=[],lastBite=-1,playing,playId=0;
   function loadBites(){
@@ -23,12 +23,13 @@
     apple.checked=!!data.apple;
     sound.checked = data.sound !== false;
     motion.checked = data.motion ?? motion.checked;
+    if (gameMode) gameMode.checked = data.gameMode !== false;
     apply();
   }).catch(console.error);
-  for (const control of [theme,sound,apple,motion]) control.onchange = () => {
+  for (const control of [theme,sound,apple,motion,gameMode].filter(Boolean)) control.onchange = () => {
     changed = true;
     apply();
-    const body = JSON.stringify({theme:theme.value,apple:apple.checked,sound:sound.checked,motion:motion.checked});
+    const body = JSON.stringify({theme:theme.value,apple:apple.checked,sound:sound.checked,motion:motion.checked,gameMode:gameMode?gameMode.checked:true});
     saving = saving.then(async () => {
       const res = await fetch('/api/ui/preferences',{method:'POST',headers:{'Content-Type':'application/json'},body});
       if (!res.ok) throw Error(res.status);

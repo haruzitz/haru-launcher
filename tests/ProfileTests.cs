@@ -295,8 +295,8 @@ class ProfileTests
         Touch(fakeBudgetExe);
         File.WriteAllText(fakeBudgetExe, "usage: --card-budget <MB> --stream-budget <MB>");
         string smart8GbArgs = Optimizer.BuildLaunchBudgetArgs(fakeBudgetExe, "--console series-s", new Map { { "gpu", new Map { { "vramMb", 8192 } } } });
-        Check(smart8GbArgs.Contains("--card-budget 6300") && smart8GbArgs.Contains("--stream-budget 2750"),
-              "Smart mode protects 8GB GPUs from WDDM PCIe VRAM spill (--card-budget 6300 --stream-budget 2750)");
+        Check(smart8GbArgs.Contains("--card-budget 6566") && smart8GbArgs.Contains("--stream-budget 3050"),
+              "Smart mode protects 8GB GPUs from WDDM PCIe VRAM spill (--card-budget 6566 --stream-budget 3050)");
         string smart16GbArgs = Optimizer.BuildLaunchBudgetArgs(fakeBudgetExe, "--console series-x", new Map { { "gpu", new Map { { "vramMb", 16384 } } } });
         Check(smart16GbArgs == "", "Smart mode leaves 16GB+ GPUs uncapped");
         string budget6GbArgs = Optimizer.BuildLaunchBudgetArgs(fakeBudgetExe, "--console series-s", new Map { { "gpu", new Map { { "vramMb", 6144 } } } });
@@ -514,22 +514,27 @@ class ProfileTests
         string clancyEqText = File.ReadAllText(Path.Combine(Paths.Builds, "clancy", "data", "7952987A", "settings.ini"));
         string vodkaEqText = File.ReadAllText(Path.Combine(Paths.Builds, "vodka-0-6-3", "data", "7952987A", "settings.ini"));
         Check(clancyEqText.Contains("people_texture_limit = ultra") &&
-              clancyEqText.Contains("decal_quality = high") &&
-              clancyEqText.Contains("hair_gpu_memory_budget = low") &&
+              clancyEqText.Contains("decal_quality = ultra") &&
+              clancyEqText.Contains("subsurface_scatter_quality = ultra") &&
+              clancyEqText.Contains("hair_gpu_memory_budget = high") &&
+              clancyEqText.Contains("rt_dynamic_shadows = on") &&
+              clancyEqText.Contains("dlss_rr = off") &&
               clancyEqText.Contains("water_reflection_res_x = 256") &&
               clancyEqText.Contains("water_reflection_ssr = off") &&
               clancyEqText.Contains("vrs_enabled = off") &&
               !clancyEqText.Contains("ped_max_texture_quality") &&
               !clancyEqText.Contains("draw_scale"),
-              "Clancy equilibrio keeps Ultra characters, decal/hair surgical keys & zero VODKA-only keys");
+              "Clancy equilibrio keeps Ultra characters, high hair, optimized RT & zero VODKA-only keys");
         Check(vodkaEqText.Contains("ped_max_texture_quality = ultra") &&
-              vodkaEqText.Contains("decal_quality = high") &&
-              vodkaEqText.Contains("hair_gpu_memory_budget = low") &&
+              vodkaEqText.Contains("decal_quality = ultra") &&
+              vodkaEqText.Contains("subsurface_scatter_quality = ultra") &&
+              vodkaEqText.Contains("hair_gpu_memory_budget = high") &&
+              vodkaEqText.Contains("rt_dynamic_shadows = on") &&
               vodkaEqText.Contains("water_reflection_res_x = 256") &&
               vodkaEqText.Contains("vrs_enabled = off") &&
               !vodkaEqText.Contains("people_texture_limit") &&
               !vodkaEqText.Contains("antilag2"),
-              "VODKA equilibrio keeps Ultra peds, decal/hair surgical keys & zero Clancy-only keys");
+              "VODKA equilibrio keeps Ultra peds, high hair, optimized RT & zero Clancy-only keys");
 
         // Regression test 8: MiniXS v2.2.1 detection, memory/6-core env vars & clean settings
         string mxProbe = Path.Combine(Paths.Cache, "minixs-probe");
