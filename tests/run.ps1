@@ -7,6 +7,7 @@ $exe = Join-Path $work "Haru Launcher.exe"
 Copy-Item -LiteralPath (Join-Path $root "Haru Launcher.exe") -Destination $exe
 New-Item -ItemType Directory -Force (Join-Path $work "saves\presets"),(Join-Path $work "cache") | Out-Null
 Copy-Item -LiteralPath (Join-Path $root "saves\presets\prologo.zip") -Destination (Join-Path $work "saves\presets\prologo.zip")
+Copy-Item -LiteralPath (Join-Path $root "saves\presets\prologo-reforma-casa.zip") -Destination (Join-Path $work "saves\presets\prologo-reforma-casa.zip")
 foreach ($zip in 'truekeys-0.4.4-windows.zip','GTA-VI-Controller-Icons-v0.8.11-Windows-x64.zip','NativeSettings-vise-v0.2.1.zip','NativeSettings-scripthookvi-v0.2.1.zip','gta6-discord-rpc-windows-x64.zip','VISE-Runner-Bundle-0.5.2-windows-x64.zip','ViceCrash-v1.2.0-win64.zip','ViceMon-v1.2.0-win64.zip') {
   $srcZip = Join-Path $root ("cache\" + $zip)
   if (Test-Path -LiteralPath $srcZip) { Copy-Item -LiteralPath $srcZip -Destination (Join-Path $work ("cache\" + $zip)) -Force }

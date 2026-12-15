@@ -346,6 +346,17 @@ namespace HaruLauncher
                 "Tá nervoso? Vai pescar"));
 
             list.Add(BuildPresetEntry(
+                "prologo-reforma-casa",
+                "Prólogo Concluído + Reforma da Casa",
+                "Prologue Completed + House Renovation",
+                "Prólogo concluído e reforma da casa nas Keys finalizada (Tá nervoso? Vai pescar · 3%), pronto para seguir direto na história.",
+                "Prologue and the Keys house renovation completed (3%), ready to continue straight into the story.",
+                "prologo-reforma-casa.zip",
+                "",
+                3,
+                "Tá nervoso? Vai pescar"));
+
+            list.Add(BuildPresetEntry(
                 "historia-70",
                 "70% da História Concluída",
                 "70% Story Completed",

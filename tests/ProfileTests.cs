@@ -277,6 +277,20 @@ class ProfileTests
             Check(File.Exists(Path.Combine(bSaves, "SARC0015~f3ad35e1a05a7da0", "v3", "0")), bid + " has auto post-prologue slot SARC0015");
         }
 
+        var prologoReforma = presets.Find(p => Json.Str(Json.Opt(p, "id"), "") == "prologo-reforma-casa");
+        Check(prologoReforma != null && Json.Bool(Json.Opt(prologoReforma, "availableLocal"), false), "prologo-reforma-casa preset available locally");
+        Check(Json.Int(Json.Opt(prologoReforma, "percent"), -1) == 3, "prologo-reforma-casa preset parses 3%");
+        var applyReformaRes = Saves.ApplyPreset("prologo-reforma-casa");
+        Check(Json.Bool(Json.Opt(applyReformaRes, "ok"), false), "prologo-reforma-casa preset applies cleanly");
+        var reformaSummary = Saves.LatestSaveSummary();
+        Check(Json.Bool(Json.Opt(reformaSummary, "hasSave"), false) && Json.Int(Json.Opt(reformaSummary, "percent"), -1) == 3, "LatestSaveSummary detects prologo-reforma-casa");
+        foreach (string bid in new[] { "vodka-0-6-3", "clancy" })
+        {
+            string bSaves = Path.Combine(Paths.Builds, bid, "data", "7952987A", "saves", "0009000000000001", "00000000-0000-0000-0000-00007952987a");
+            Check(File.Exists(Path.Combine(bSaves, "SARC0000~f3a9b4e1a0576c96", "v2", "0")), bid + " has prologo-reforma-casa manual slot SARC0000 v2");
+            Check(File.Exists(Path.Combine(bSaves, "SARC0015~f3ad35e1a05a7da0", "v41", "0")), bid + " has prologo-reforma-casa auto slot SARC0015 v41");
+        }
+
         // Regression tests for Smart Session Optimizer, Per-Port Isolation & Native DXGI Budget
         Check(!LiveSync.GlobalSettingsSync, "Per-port graphics isolation enabled by default");
         Check(Optimizer.IsAutoEnabled && Optimizer.Mode == "smart", "Optimizer auto anti-lag enabled with smart default");
