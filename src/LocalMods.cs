@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
 
 namespace HaruLauncher
 {
@@ -12,6 +14,10 @@ namespace HaruLauncher
     /// </summary>
     public static class LocalMods
     {
+        private static readonly object UpdateLock = new object();
+        private static Dictionary<string, Dictionary<string, object>> _updateCache = new Dictionary<string, Dictionary<string, object>>(StringComparer.OrdinalIgnoreCase);
+        private static DateTime _lastUpdateCheck = DateTime.MinValue;
+        private static volatile bool _checkingUpdates = false;
         public static List<Dictionary<string, object>> List()
         {
             LiveSync.HealInstalledModsPaths();
@@ -62,6 +68,23 @@ namespace HaruLauncher
                 bool aiNeedsStudio = false;
                 ReadAiKeysStatus(aiPy, out aiConfigured, out aiNeedsStudio);
 
+                string repoVal = Json.Str(Json.Opt(manifest, "repo"), Json.Str(Json.Opt(stateRec, "repo"), ""));
+                string repoUrlVal = Json.Str(Json.Opt(manifest, "repoUrl"), "");
+                if (string.IsNullOrEmpty(repoUrlVal) && !string.IsNullOrEmpty(repoVal))
+                {
+                    if (repoVal.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                        repoVal.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                        repoUrlVal = repoVal;
+                    else if (repoVal.IndexOf('/') > 0 && !repoVal.Contains("."))
+                        repoUrlVal = "https://github.com/" + repoVal;
+                }
+
+                Dictionary<string, object> updInfo = null;
+                lock (UpdateLock)
+                {
+                    _updateCache.TryGetValue(cleanId, out updInfo);
+                }
+
                 Dictionary<string, object> entry = new Dictionary<string, object>();
                 entry["id"] = cleanId;
                 entry["name"] = Json.Str(Json.Opt(manifest, "name"), Json.Str(Json.Opt(stateRec, "name"), CleanName(cleanId)));
@@ -72,7 +95,8 @@ namespace HaruLauncher
                 entry["description"] = Json.Str(Json.Opt(manifest, "description"), "");
                 entry["category"] = Json.Str(Json.Opt(manifest, "category"), Json.Str(Json.Opt(stateRec, "category"), origin == "local" ? "local" : "other"));
                 entry["source"] = Json.Str(Json.Opt(manifest, "source"), origin == "catalogo" ? "PortWatch VI" : "Local");
-                entry["repo"] = Json.Str(Json.Opt(manifest, "repo"), Json.Str(Json.Opt(stateRec, "repo"), ""));
+                entry["repo"] = repoVal;
+                entry["repoUrl"] = repoUrlVal;
                 entry["version"] = Json.Str(Json.Opt(manifest, "version"), Json.Str(Json.Opt(stateRec, "version"), ""));
                 entry["banner"] = Json.Str(Json.Opt(manifest, "banner"), "");
                 entry["icon"] = Json.Str(Json.Opt(manifest, "icon"), "");
@@ -86,6 +110,11 @@ namespace HaruLauncher
                 entry["hasAiHelper"] = aiPy.Length > 0;
                 entry["aiKeyConfigured"] = aiConfigured;
                 entry["aiKeyNeedsStudio"] = aiNeedsStudio;
+                entry["canCheckUpdates"] = !string.IsNullOrEmpty(repoVal) || !string.IsNullOrEmpty(repoUrlVal);
+                entry["latestVersion"] = updInfo != null ? Json.Str(Json.Opt(updInfo, "latestVersion"), "") : "";
+                entry["updateAvailable"] = updInfo != null && Json.Bool(Json.Opt(updInfo, "updateAvailable"), false);
+                entry["updateMessage"] = updInfo != null ? Json.Str(Json.Opt(updInfo, "updateMessage"), "") : "";
+                entry["updateState"] = updInfo != null ? Json.Str(Json.Opt(updInfo, "updateState"), "") : "";
                 list.Add(entry);
             }
             return list;
@@ -299,18 +328,30 @@ namespace HaruLauncher
 
         public static Dictionary<string, object> Import(string sourcePath, string name, string description)
         {
+            return Import(sourcePath, name, description, "");
+        }
+
+        public static Dictionary<string, object> Import(string sourcePath, string name, string description, string repoUrl)
+        {
+            string trimmedSource = (sourcePath ?? "").Trim();
+            if (trimmedSource.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                trimmedSource.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            {
+                return InstallFromUrl(trimmedSource, name, description);
+            }
+
             lock (Updates.FilesLock)
             {
                 Dictionary<string, object> result = new Dictionary<string, object>();
                 result["ok"] = false;
 
-                if (string.IsNullOrEmpty(sourcePath) || (!File.Exists(sourcePath) && !Directory.Exists(sourcePath)))
+                if (string.IsNullOrEmpty(trimmedSource) || (!File.Exists(trimmedSource) && !Directory.Exists(trimmedSource)))
                 {
-                    result["error"] = "Informe um arquivo (.zip, .asi, .dll) ou uma pasta válida.";
+                    result["error"] = "Informe um arquivo (.zip, .asi, .dll), pasta válida ou URL de mod.";
                     return result;
                 }
 
-                string id = Catalog.Slug(string.IsNullOrEmpty(name) ? Path.GetFileNameWithoutExtension(sourcePath) : name);
+                string id = Catalog.Slug(string.IsNullOrEmpty(name) ? Path.GetFileNameWithoutExtension(trimmedSource) : name);
                 if (id.Length == 0) id = "mod-local";
                 string target = Path.Combine(Workspace.ModsLocal, id);
                 string payload = Path.Combine(target, "payload");
@@ -321,33 +362,41 @@ namespace HaruLauncher
                     if (Directory.Exists(target + ".disabled")) Directory.Delete(target + ".disabled", true);
                     Paths.Ensure(payload);
 
-                    if (Directory.Exists(sourcePath))
+                    if (Directory.Exists(trimmedSource))
                     {
-                        Net.CopyDirectory(sourcePath, payload);
+                        Net.CopyDirectory(trimmedSource, payload);
                     }
-                    else if (sourcePath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+                    else if (trimmedSource.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
                     {
-                        Net.ExtractZip(sourcePath, payload, null);
+                        Net.ExtractZip(trimmedSource, payload, null);
                     }
-                    else if (sourcePath.EndsWith(".asi", StringComparison.OrdinalIgnoreCase) ||
-                             sourcePath.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
+                    else if (trimmedSource.EndsWith(".asi", StringComparison.OrdinalIgnoreCase) ||
+                             trimmedSource.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
                     {
-                        File.Copy(sourcePath, Path.Combine(payload, Path.GetFileName(sourcePath)), true);
+                        File.Copy(trimmedSource, Path.Combine(payload, Path.GetFileName(trimmedSource)), true);
                     }
                     else
                     {
-                        result["error"] = "Formato não suportado. Use uma pasta, .zip, .asi ou .dll.";
+                        result["error"] = "Formato não suportado. Use uma pasta, .zip, .asi, .dll ou URL.";
                         return result;
                     }
 
                     Dictionary<string, object> manifest = new Dictionary<string, object>();
                     manifest["name"] = string.IsNullOrEmpty(name) ? CleanName(id) : name;
                     manifest["description"] = description ?? "";
-                    manifest["source"] = sourcePath;
+                    manifest["source"] = trimmedSource;
                     manifest["origin"] = "local";
                     manifest["category"] = "local";
+                    if (!string.IsNullOrWhiteSpace(repoUrl))
+                    {
+                        string cleanUrl = repoUrl.Trim();
+                        string ghR, gH, gOR;
+                        NormalizeRepoSpec("", cleanUrl, out ghR, out gH, out gOR);
+                        manifest["repoUrl"] = cleanUrl;
+                        manifest["repo"] = ghR.Length > 0 ? ghR : (gOR.Length > 0 ? gOR : "");
+                    }
                     manifest["installedAt"] = DateTime.Now.ToString("o", CultureInfo.InvariantCulture);
-                    File.WriteAllText(Path.Combine(target, "mod.json"), Json.Serialize(manifest));
+                    File.WriteAllText(Path.Combine(target, "mod.json"), Json.Serialize(manifest), new UTF8Encoding(false));
 
                     LiveSync.SyncModsToAllBuilds("import");
 
@@ -355,7 +404,7 @@ namespace HaruLauncher
                     result["id"] = id;
                     result["path"] = target;
                     result["message"] = "Mod '" + manifest["name"] + "' importado e ativado em todos os ports!";
-                    Log.Write("localmods.import", id + " <- " + sourcePath);
+                    Log.Write("localmods.import", id + " <- " + trimmedSource);
                 }
                 catch (Exception ex)
                 {
@@ -363,6 +412,456 @@ namespace HaruLauncher
                 }
                 return result;
             }
+        }
+
+        // ------------------------------------------------------------------ Universal External Mod Updates & URL Install
+
+        public static void NormalizeRepoSpec(string repo, string repoUrl, out string ghRepo, out string giteaHost, out string giteaOwnerRepo)
+        {
+            ghRepo = "";
+            giteaHost = "";
+            giteaOwnerRepo = "";
+
+            string r = (repo ?? "").Trim().TrimEnd('/');
+            string u = (repoUrl ?? "").Trim();
+
+            if (r.Length > 0)
+            {
+                if (r.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                    r.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (u.Length == 0) u = r;
+                }
+                else
+                {
+                    string[] segs = r.Split(new[] { '/' }, StringSplitOptions.RemoveEmptyEntries);
+                    if (segs.Length == 2 && !segs[0].Contains("."))
+                    {
+                        ghRepo = StripDotGit(segs[0]) + "/" + StripDotGit(segs[1]);
+                        return;
+                    }
+                    if (segs.Length >= 3 && segs[0].Contains("."))
+                    {
+                        giteaHost = segs[0].ToLowerInvariant();
+                        giteaOwnerRepo = StripDotGit(segs[1]) + "/" + StripDotGit(segs[2]);
+                        return;
+                    }
+                }
+            }
+
+            if (u.Length == 0) return;
+
+            try
+            {
+                Uri uri;
+                if (!Uri.TryCreate(u, UriKind.Absolute, out uri)) return;
+                string host = uri.Host.ToLowerInvariant();
+                string[] parts = uri.AbsolutePath.Split(new[] { '/' }, StringSplitOptions.RemoveEmptyEntries);
+
+                if (host == "github.com" || host == "www.github.com")
+                {
+                    if (parts.Length >= 2)
+                        ghRepo = StripDotGit(parts[0]) + "/" + StripDotGit(parts[1]);
+                    return;
+                }
+
+                if (host.EndsWith(".github.io", StringComparison.OrdinalIgnoreCase))
+                {
+                    string owner = host.Substring(0, host.Length - ".github.io".Length);
+                    if (owner.Length > 0 && parts.Length >= 1)
+                        ghRepo = owner + "/" + StripDotGit(parts[0]);
+                    return;
+                }
+
+                if (parts.Length >= 2)
+                {
+                    giteaHost = host;
+                    giteaOwnerRepo = StripDotGit(parts[0]) + "/" + StripDotGit(parts[1]);
+                }
+            }
+            catch { }
+        }
+
+        private static string StripDotGit(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return "";
+            return s.EndsWith(".git", StringComparison.OrdinalIgnoreCase) ? s.Substring(0, s.Length - 4) : s;
+        }
+
+        private static void SetUpdateCache(string id, Dictionary<string, object> info)
+        {
+            lock (UpdateLock)
+            {
+                _updateCache[id] = info;
+            }
+        }
+
+        public static void StartUpdateCheck(bool force)
+        {
+            lock (UpdateLock)
+            {
+                if (!force && (DateTime.Now - _lastUpdateCheck).TotalMinutes < 20) return;
+                if (_checkingUpdates) return;
+                _checkingUpdates = true;
+            }
+            Thread t = new Thread(new ThreadStart(delegate
+            {
+                try { CheckUpdates(force); }
+                catch (Exception ex) { Log.Write("localmods.updates", ex.Message); }
+                finally { _checkingUpdates = false; }
+            }));
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        public static Dictionary<string, object> CheckUpdates(bool force)
+        {
+            int checkedCount = 0;
+            int updatesAvailable = 0;
+
+            foreach (Dictionary<string, object> mod in List())
+            {
+                string id = Json.Str(Json.Opt(mod, "id"), "");
+                string repo = Json.Str(Json.Opt(mod, "repo"), "");
+                string repoUrl = Json.Str(Json.Opt(mod, "repoUrl"), "");
+                string currentVer = Json.Str(Json.Opt(mod, "version"), "");
+                if (string.IsNullOrEmpty(id)) continue;
+                if (string.IsNullOrEmpty(repo) && string.IsNullOrEmpty(repoUrl)) continue;
+
+                checkedCount++;
+                Dictionary<string, object> cacheEntry = new Dictionary<string, object>();
+                try
+                {
+                    Dictionary<string, object> release = Mods.LatestReleaseAny(repo, repoUrl, force);
+                    if (release == null)
+                    {
+                        cacheEntry["latestVersion"] = "";
+                        cacheEntry["updateAvailable"] = false;
+                        cacheEntry["updateState"] = "error";
+                        cacheEntry["updateMessage"] = "Não foi possível consultar atualizações.";
+                        SetUpdateCache(id, cacheEntry);
+                        continue;
+                    }
+
+                    string tag = Json.Str(Json.Opt(release, "tag_name"), "");
+                    Dictionary<string, object> best = Mods.SelectBestModAsset(release);
+                    bool available = tag.Length > 0 && best != null &&
+                                     (string.IsNullOrEmpty(currentVer) || Updates.CompareTags(tag, currentVer) > 0);
+                    if (available) updatesAvailable++;
+
+                    cacheEntry["latestVersion"] = tag;
+                    cacheEntry["updateAvailable"] = available;
+                    cacheEntry["updateState"] = available ? "update" : "ok";
+                    cacheEntry["updateAssetUrl"] = best != null ? Json.Str(Json.Opt(best, "browser_download_url"), "") : "";
+                    cacheEntry["updateAssetName"] = best != null ? Json.Str(Json.Opt(best, "name"), "") : "";
+                    cacheEntry["resolvedRepo"] = Json.Str(Json.Opt(release, "resolvedRepo"), repo);
+                    cacheEntry["updateMessage"] = available
+                        ? ("Nova versão: " + tag + (currentVer.Length > 0 ? " (instalada: " + currentVer + ")" : ""))
+                        : ("Atualizado (" + tag + ")");
+                    SetUpdateCache(id, cacheEntry);
+                }
+                catch (Exception ex)
+                {
+                    cacheEntry["latestVersion"] = "";
+                    cacheEntry["updateAvailable"] = false;
+                    cacheEntry["updateState"] = "error";
+                    cacheEntry["updateMessage"] = ex.Message;
+                    SetUpdateCache(id, cacheEntry);
+                }
+            }
+
+            lock (UpdateLock)
+            {
+                _lastUpdateCheck = DateTime.Now;
+            }
+
+            return new Dictionary<string, object>
+            {
+                { "ok", true },
+                { "checkedCount", checkedCount },
+                { "updatesAvailable", updatesAvailable },
+                { "mods", List() }
+            };
+        }
+
+        public static Dictionary<string, object> UpdateMod(string id)
+        {
+            Dictionary<string, object> res = new Dictionary<string, object>();
+            res["ok"] = false;
+            if (!string.IsNullOrEmpty(id))
+            {
+                int colon = id.IndexOf(':');
+                if (colon >= 0) id = id.Substring(colon + 1);
+            }
+            if (string.IsNullOrEmpty(id))
+            {
+                res["error"] = "ID do mod inválido.";
+                return res;
+            }
+
+            try { Builds.RequireGameClosed(); }
+            catch (IOException ex) { res["error"] = ex.Message; return res; }
+
+            Dictionary<string, object> entry = null;
+            foreach (Dictionary<string, object> m in List())
+            {
+                if (string.Equals(Json.Str(Json.Opt(m, "id"), ""), id, StringComparison.OrdinalIgnoreCase))
+                {
+                    entry = m;
+                    break;
+                }
+            }
+            if (entry == null)
+            {
+                res["error"] = "Mod não encontrado.";
+                return res;
+            }
+
+            string repo = Json.Str(Json.Opt(entry, "repo"), "");
+            string repoUrl = Json.Str(Json.Opt(entry, "repoUrl"), "");
+            if (string.IsNullOrEmpty(repo) && string.IsNullOrEmpty(repoUrl))
+            {
+                res["error"] = "Este mod local não possui repositório vinculado para atualização.";
+                return res;
+            }
+
+            Dictionary<string, object> release = Mods.LatestReleaseAny(repo, repoUrl, true);
+            Dictionary<string, object> best = Mods.SelectBestModAsset(release);
+            if (release == null || best == null)
+            {
+                res["error"] = "Nenhum pacote compatível encontrado na release mais recente.";
+                return res;
+            }
+
+            string tag = Json.Str(Json.Opt(release, "tag_name"), "");
+            string assetUrl = Json.Str(Json.Opt(best, "browser_download_url"), "");
+            string assetName = Json.Str(Json.Opt(best, "name"), id + ".zip");
+            string modDir = Json.Str(Json.Opt(entry, "path"), "");
+            string modName = Json.Str(Json.Opt(entry, "name"), id);
+            string resolvedRepo = Json.Str(Json.Opt(release, "resolvedRepo"), repo);
+            string origin = Json.Str(Json.Opt(entry, "origin"), "local");
+
+            string archive = Path.Combine(Paths.Ensure(Paths.Cache), "upd-" + id + "-" + assetName);
+            DownloadJob job = Downloads.Start("Atualizar " + modName + " (" + tag + ")", assetUrl, archive, "mod");
+
+            SetUpdateCache(id, new Dictionary<string, object>
+            {
+                { "latestVersion", tag },
+                { "updateAvailable", true },
+                { "updateState", "downloading" },
+                { "updateMessage", "Baixando " + tag + "…" }
+            });
+
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                while (job.Status == "queued" || job.Status == "downloading") Thread.Sleep(350);
+                if (job.Status != "done")
+                {
+                    SetUpdateCache(id, new Dictionary<string, object>
+                    {
+                        { "latestVersion", tag },
+                        { "updateAvailable", true },
+                        { "updateState", "error" },
+                        { "updateMessage", "Falha no download: " + job.Error }
+                    });
+                    return;
+                }
+
+                try
+                {
+                    lock (Updates.FilesLock)
+                    {
+                        string payload = Path.Combine(modDir, "payload");
+                        if (Directory.Exists(payload))
+                        {
+                            string backupDir = Path.Combine(
+                                Paths.Ensure(Path.Combine(Paths.Backups, "mods-updated")),
+                                id + "-" + DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture));
+                            Paths.Ensure(backupDir);
+                            Net.CopyDirectory(payload, backupDir);
+                            Directory.Delete(payload, true);
+                        }
+                        Paths.Ensure(payload);
+
+                        if (assetName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+                            Net.ExtractZip(archive, payload, null);
+                        else
+                            File.Copy(archive, Path.Combine(payload, assetName), true);
+
+                        string manifestPath = Path.Combine(modDir, "mod.json");
+                        Dictionary<string, object> manifest = ReadManifest(manifestPath);
+                        manifest["name"] = modName;
+                        manifest["description"] = Json.Str(Json.Opt(manifest, "description"), Json.Str(Json.Opt(entry, "description"), ""));
+                        manifest["source"] = Json.Str(Json.Opt(manifest, "source"), Json.Str(Json.Opt(entry, "source"), "GitHub"));
+                        manifest["repo"] = resolvedRepo;
+                        if (repoUrl.Length > 0) manifest["repoUrl"] = repoUrl;
+                        manifest["version"] = tag;
+                        manifest["category"] = Json.Str(Json.Opt(manifest, "category"), Json.Str(Json.Opt(entry, "category"), "local"));
+                        manifest["origin"] = origin;
+                        manifest["installedAt"] = DateTime.Now.ToString("o", CultureInfo.InvariantCulture);
+                        File.WriteAllText(manifestPath, Json.Serialize(manifest), new UTF8Encoding(false));
+
+                        if (string.Equals(origin, "catalogo", StringComparison.OrdinalIgnoreCase))
+                        {
+                            List<Dictionary<string, object>> installed = Mods.Installed();
+                            foreach (Dictionary<string, object> item in installed)
+                            {
+                                if (string.Equals(Json.Str(Json.Opt(item, "id"), ""), id, StringComparison.OrdinalIgnoreCase))
+                                {
+                                    item["version"] = tag;
+                                    item["installedAt"] = DateTime.Now.ToString("o", CultureInfo.InvariantCulture);
+                                    break;
+                                }
+                            }
+                            Paths.Ensure(Paths.State);
+                            File.WriteAllText(Paths.InstalledModsFile, Json.Serialize(installed), new UTF8Encoding(false));
+                        }
+
+                        SetUpdateCache(id, new Dictionary<string, object>
+                        {
+                            { "latestVersion", tag },
+                            { "updateAvailable", false },
+                            { "updateState", "ok" },
+                            { "updateMessage", "Atualizado (" + tag + ")" }
+                        });
+
+                        LiveSync.SyncModsToAllBuilds("update");
+                        LiveSync.Bump("mods", "Mod '" + modName + "' atualizado para " + tag);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    SetUpdateCache(id, new Dictionary<string, object>
+                    {
+                        { "latestVersion", tag },
+                        { "updateAvailable", true },
+                        { "updateState", "error" },
+                        { "updateMessage", ex.Message }
+                    });
+                    Log.Write("localmods.update", id + " -> " + ex.Message);
+                }
+            });
+
+            res["ok"] = true;
+            res["id"] = id;
+            res["version"] = tag;
+            res["jobId"] = job.Id;
+            res["message"] = "Atualizando '" + modName + "' para " + tag + "…";
+            return res;
+        }
+
+        public static Dictionary<string, object> InstallFromUrl(string url, string customName, string customDescription)
+        {
+            Dictionary<string, object> res = new Dictionary<string, object>();
+            res["ok"] = false;
+
+            string cleanUrl = (url ?? "").Trim();
+            if (!cleanUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+                !cleanUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            {
+                res["error"] = "Informe uma URL válida (http:// ou https://).";
+                return res;
+            }
+
+            string ghRepo, giteaHost, giteaOwnerRepo;
+            NormalizeRepoSpec("", cleanUrl, out ghRepo, out giteaHost, out giteaOwnerRepo);
+            if (string.IsNullOrEmpty(ghRepo) && string.IsNullOrEmpty(giteaOwnerRepo))
+            {
+                res["error"] = "URL de repositório não reconhecida. Use link do GitHub, github.io ou Gitea.";
+                return res;
+            }
+
+            Dictionary<string, object> release = Mods.LatestReleaseAny(ghRepo, cleanUrl, true);
+            Dictionary<string, object> best = Mods.SelectBestModAsset(release);
+            if (release == null || best == null)
+            {
+                res["error"] = "Nenhuma release com pacote (.zip/.asi/.dll) foi encontrada nessa URL.";
+                return res;
+            }
+
+            string tag = Json.Str(Json.Opt(release, "tag_name"), "latest");
+            string assetUrl = Json.Str(Json.Opt(best, "browser_download_url"), "");
+            string assetName = Json.Str(Json.Opt(best, "name"), "mod.zip");
+            string resolvedRepo = Json.Str(Json.Opt(release, "resolvedRepo"), ghRepo);
+
+            string repoLeaf = "";
+            if (!string.IsNullOrEmpty(ghRepo)) repoLeaf = ghRepo.Split('/')[1];
+            else if (!string.IsNullOrEmpty(giteaOwnerRepo)) repoLeaf = giteaOwnerRepo.Split('/')[1];
+
+            string cleanName = (customName ?? "").Trim();
+            string displayName = cleanName.Length > 0 ? cleanName : CleanName(repoLeaf);
+            string id = Catalog.Slug(cleanName.Length > 0 ? cleanName : repoLeaf);
+            if (string.IsNullOrEmpty(id)) id = "external-mod";
+
+            string modDir = Path.Combine(Workspace.ModsLocal, id);
+            string archive = Path.Combine(Paths.Ensure(Paths.Cache), "ext-" + id + "-" + assetName);
+            DownloadJob job = Downloads.Start(displayName + " (" + tag + ")", assetUrl, archive, "mod");
+
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                while (job.Status == "queued" || job.Status == "downloading") Thread.Sleep(350);
+                if (job.Status != "done")
+                {
+                    Log.Write("localmods.url", id + " download falhou: " + job.Error);
+                    return;
+                }
+
+                try
+                {
+                    lock (Updates.FilesLock)
+                    {
+                        string disabledDir = modDir + ".disabled";
+                        bool enabled = !Directory.Exists(disabledDir);
+                        string targetDir = enabled ? modDir : disabledDir;
+                        string payload = Path.Combine(targetDir, "payload");
+                        if (Directory.Exists(payload)) Directory.Delete(payload, true);
+                        Paths.Ensure(payload);
+
+                        if (assetName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+                            Net.ExtractZip(archive, payload, null);
+                        else
+                            File.Copy(archive, Path.Combine(payload, assetName), true);
+
+                        string srcLabel = !string.IsNullOrEmpty(giteaHost) ? giteaHost : "GitHub";
+                        Dictionary<string, object> manifest = new Dictionary<string, object>();
+                        manifest["name"] = displayName;
+                        manifest["description"] = (customDescription ?? "").Trim();
+                        manifest["source"] = srcLabel;
+                        manifest["repo"] = resolvedRepo;
+                        manifest["repoUrl"] = cleanUrl;
+                        manifest["version"] = tag;
+                        manifest["category"] = "external";
+                        manifest["origin"] = "local";
+                        manifest["installedAt"] = DateTime.Now.ToString("o", CultureInfo.InvariantCulture);
+                        File.WriteAllText(Path.Combine(targetDir, "mod.json"), Json.Serialize(manifest), new UTF8Encoding(false));
+
+                        SetUpdateCache(id, new Dictionary<string, object>
+                        {
+                            { "latestVersion", tag },
+                            { "updateAvailable", false },
+                            { "updateState", "ok" },
+                            { "updateMessage", "Atualizado (" + tag + ")" }
+                        });
+
+                        LiveSync.SyncModsToAllBuilds("install-url");
+                        LiveSync.Bump("mods", "Mod externo '" + displayName + "' (" + tag + ") instalado em todos os ports");
+                        Log.Write("localmods.url", id + " instalado (" + tag + ")");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Log.Write("localmods.url", id + " -> " + ex.Message);
+                }
+            });
+
+            res["ok"] = true;
+            res["id"] = id;
+            res["name"] = displayName;
+            res["version"] = tag;
+            res["downloadUrl"] = assetUrl;
+            res["jobId"] = job.Id;
+            res["message"] = "Baixando '" + displayName + "' (" + tag + ") e configurando atualização automática…";
+            return res;
         }
 
         public static void WriteManifest(string folder, string name, string description, string source, string repo, string version, string category = "other", string banner = "", string icon = "")

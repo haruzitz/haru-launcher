@@ -623,6 +623,115 @@ namespace HaruLauncher
             return assets;
         }
 
+        internal static Dictionary<string, object> LatestReleaseAny(string repo, string repoUrl, bool forceRefresh)
+        {
+            string ghRepo;
+            string giteaHost;
+            string giteaOwnerRepo;
+            LocalMods.NormalizeRepoSpec(repo, repoUrl, out ghRepo, out giteaHost, out giteaOwnerRepo);
+
+            if (!string.IsNullOrEmpty(ghRepo))
+            {
+                Dictionary<string, object> ghRel = LatestRelease(ghRepo, forceRefresh);
+                if (ghRel != null) ghRel["resolvedRepo"] = ghRepo;
+                return ghRel;
+            }
+
+            if (string.IsNullOrEmpty(giteaHost) || string.IsNullOrEmpty(giteaOwnerRepo))
+                return null;
+
+            try
+            {
+                string cachePath = Path.Combine(
+                    Paths.Ensure(Paths.Cache),
+                    "gitea-" + giteaHost.Replace('.', '_') + "-" + giteaOwnerRepo.Replace('/', '_') + ".json");
+
+                if (!forceRefresh && File.Exists(cachePath))
+                {
+                    FileInfo info = new FileInfo(cachePath);
+                    if (DateTime.Now - info.LastWriteTime < TimeSpan.FromHours(3))
+                    {
+                        Dictionary<string, object> cached = Json.Obj(Json.Parse(File.ReadAllText(cachePath)));
+                        if (cached != null && cached.Count > 0) return cached;
+                    }
+                }
+
+                string apiUrl = "https://" + giteaHost + "/api/v1/repos/" + giteaOwnerRepo + "/releases?limit=1";
+                string raw = Net.Get(apiUrl, 20000);
+                if (!string.IsNullOrEmpty(raw))
+                {
+                    List<Dictionary<string, object>> list = Json.List(Json.Parse(raw));
+                    if (list.Count > 0)
+                    {
+                        Dictionary<string, object> first = list[0];
+                        string tag = Json.Str(Json.Opt(first, "tag_name"), "");
+                        if (tag.Length > 0)
+                        {
+                            List<Dictionary<string, object>> assets = new List<Dictionary<string, object>>();
+                            foreach (Dictionary<string, object> a in Json.List(Json.Opt(first, "assets")))
+                            {
+                                string dl = Json.Str(Json.Opt(a, "browser_download_url"), "");
+                                if (dl.Length == 0) continue;
+                                assets.Add(new Dictionary<string, object>
+                                {
+                                    { "name", Json.Str(Json.Opt(a, "name"), Path.GetFileName(dl)) },
+                                    { "size", Json.Int(Json.Opt(a, "size"), 0) },
+                                    { "browser_download_url", dl },
+                                    { "download_count", Json.Int(Json.Opt(a, "download_count"), 0) }
+                                });
+                            }
+                            Dictionary<string, object> rel = new Dictionary<string, object>();
+                            rel["tag_name"] = tag;
+                            rel["assets"] = assets;
+                            rel["resolvedRepo"] = giteaHost + "/" + giteaOwnerRepo;
+                            try { File.WriteAllText(cachePath, Json.Serialize(rel)); } catch { }
+                            return rel;
+                        }
+                    }
+                }
+
+                // Fallback: Gitea/Forgejo README mirroring releases on GitHub (e.g. git.gtahub.st/Ethanfel/Vice-Phone)
+                foreach (string branch in new[] { "main", "master" })
+                {
+                    string readme = Net.Get("https://" + giteaHost + "/" + giteaOwnerRepo + "/raw/branch/" + branch + "/README.md", 20000);
+                    if (string.IsNullOrEmpty(readme)) continue;
+                    Match m = Regex.Match(readme, @"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/releases/", RegexOptions.IgnoreCase);
+                    if (!m.Success) continue;
+                    string mirrorRepo = m.Groups[1].Value;
+                    Dictionary<string, object> ghMirror = LatestRelease(mirrorRepo, forceRefresh);
+                    if (ghMirror != null)
+                    {
+                        ghMirror["resolvedRepo"] = mirrorRepo;
+                        try { File.WriteAllText(cachePath, Json.Serialize(ghMirror)); } catch { }
+                        return ghMirror;
+                    }
+                }
+            }
+            catch { }
+
+            return null;
+        }
+
+        internal static Dictionary<string, object> SelectBestModAsset(Dictionary<string, object> release)
+        {
+            if (release == null) return null;
+            List<Dictionary<string, object>> assets = Json.List(Json.Opt(release, "assets"));
+            Dictionary<string, object> best = null;
+            foreach (Dictionary<string, object> asset in assets)
+            {
+                string name = Json.Str(Json.Opt(asset, "name"), "").ToLowerInvariant();
+                if (name.Length == 0) continue;
+                if (name.Contains("source") || name.Contains("linux") || name.Contains("-sdk") ||
+                    name.EndsWith(".sha256") || name.EndsWith(".sig") || name.Contains("sha256sums") ||
+                    name.EndsWith(".apk") || name.EndsWith(".txt") || name.EndsWith(".md"))
+                    continue;
+                if (name.EndsWith(".zip")) { best = asset; break; }
+                if (best == null && (name.EndsWith(".asi") || name.EndsWith(".dll"))) best = asset;
+                if (best == null && name.EndsWith(".7z")) best = asset;
+            }
+            return best;
+        }
+
         private static void SaveOfflineCatalog(List<Dictionary<string, object>> mods)
         {
             try

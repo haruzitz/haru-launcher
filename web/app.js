@@ -1782,6 +1782,12 @@ function renderLocalMods() {
           : `<span class="badge warn">${esc(tr('Set Gemini key', 'Falta chave Gemini'))}</span>`))
       : '';
 
+    const updBadge = mod.updateAvailable && mod.latestVersion
+      ? `<span class="badge warn">⬆ ${esc(tr('Update', 'Atualização'))}: ${esc(mod.latestVersion)}</span>`
+      : (mod.canCheckUpdates && mod.latestVersion
+        ? `<span class="badge ok">✓ ${esc(tr('Up to date', 'Atualizado'))}</span>`
+        : '');
+
     return `
     <div class="inst-mod-card ${enabled ? 'is-on' : 'is-off'}">
       <div class="inst-mod-top">
@@ -1798,9 +1804,11 @@ function renderLocalMods() {
       <div class="chip-row">
         ${plugins.slice(0, 3).map(p => `<span class="badge pink">${esc(p)}</span>`).join('')}
         ${aiBadge}
+        ${updBadge}
         <span class="badge">${mod.files} ${esc(tr(mod.files === 1 ? 'file' : 'files', mod.files === 1 ? 'arquivo' : 'arquivos'))}</span>
       </div>
       <div class="inst-mod-foot">
+        ${mod.updateAvailable ? `<button type="button" class="primary-btn small js-local-update" data-id="${esc(mod.id)}">⬆ ${esc(tr('Update', 'Atualizar'))}</button>` : ''}
         ${mod.hasAiHelper ? `<button type="button" class="outline-btn small js-local-aikeys" data-id="${esc(mod.id)}">🔑 ${esc(tr('Configure AI', 'Configurar IA'))}</button>` : ''}
         <button type="button" class="ghost-btn small js-local-open" data-path="${esc(mod.path)}">${esc(tr('Folder', 'Abrir pasta'))}</button>
         <button type="button" class="ghost-btn small danger js-local-remove" data-id="${esc(mod.id)}">${esc(tr('Remove', 'Remover'))}</button>
@@ -1808,6 +1816,16 @@ function renderLocalMods() {
     </div>`;
   }).join('');
 
+  grid.querySelectorAll('.js-local-update').forEach(btn => {
+    btn.onclick = async () => {
+      btn.disabled = true;
+      const id = btn.getAttribute('data-id');
+      const res = await api('/api/local-mods/update', { method: 'POST', body: { id: id } });
+      toast(res.ok ? (res.message || 'Atualizando mod...') : (res.error || 'Falha ao atualizar.'), res.ok ? 'ok' : 'err');
+      if (res.ok) startPolling();
+      setTimeout(loadLocalMods, 1200);
+    };
+  });
   grid.querySelectorAll('.js-local-toggle').forEach(btn => {
     btn.onclick = async () => {
       btn.disabled = true;
@@ -1854,11 +1872,51 @@ function renderLocalMods() {
   });
 }
 
+const btnCheckModUpdates = document.getElementById('btnCheckModUpdates');
+if (btnCheckModUpdates) {
+  btnCheckModUpdates.onclick = async () => {
+    btnCheckModUpdates.disabled = true;
+    try {
+      const res = await api('/api/local-mods/check-updates', { method: 'POST', body: {} });
+      if (res && Array.isArray(res.mods)) {
+        state.localMods = res.mods;
+        renderLocalMods();
+      } else {
+        await loadLocalMods();
+      }
+      const n = Number(res?.updatesAvailable || 0);
+      toast(n > 0
+        ? (n === 1 ? tr('1 mod update found!', '1 atualização de mod encontrada!') : `${n} ${tr('mod updates found!', 'atualizações de mods encontradas!')}`)
+        : tr('All linked mods are up to date!', 'Todos os mods estão atualizados!'), n > 0 ? 'warn' : 'ok');
+    } catch (e) {
+      toast(tr('Failed to check mod updates.', 'Falha ao verificar atualizações dos mods.'), 'err');
+    } finally {
+      btnCheckModUpdates.disabled = false;
+    }
+  };
+}
+
 document.getElementById('btnImportMod').onclick = async () => {
-  const path = window.prompt(window.haruText ? haruText('Caminho do arquivo (.zip, .asi, .dll) ou pasta do mod:') : 'Caminho do arquivo (.zip, .asi, .dll) ou pasta do mod:');
-  if (!path) return;
-  const name = window.prompt(window.haruText ? haruText('Nome do mod (opcional):') : 'Nome do mod (opcional):') || '';
-  const res = await api('/api/local-mods/import', { method: 'POST', body: { path: path.trim().replace(/^"|"$/g, ''), name: name, description: '' } });
+  const raw = window.prompt(tr(
+    'Paste a mod URL (GitHub, GitHub Pages, Gitea) OR a local path (.zip, .asi, .dll, or folder):',
+    'Cole a URL do mod (GitHub, GitHub Pages, Gitea) OU o caminho local (.zip, .asi, .dll ou pasta):'
+  ));
+  if (!raw) return;
+  const clean = raw.trim().replace(/^"|"$/g, '');
+  const isUrl = /^https?:\/\//i.test(clean);
+  const name = window.prompt(tr('Mod name (optional):', 'Nome do mod (opcional):')) || '';
+  if (isUrl) {
+    const res = await api('/api/local-mods/install-url', { method: 'POST', body: { url: clean, name: name, description: '' } });
+    toast(res.ok ? (res.message || 'Baixando e instalando mod...') : (res.error || 'Falha ao instalar.'), res.ok ? 'ok' : 'err');
+    if (res.ok) startPolling();
+    setTimeout(loadLocalMods, 1500);
+    return;
+  }
+  const repoUrl = window.prompt(tr(
+    'Repository URL for update checking (optional, e.g. https://github.com/author/mod):',
+    'URL do repositório para verificar updates (opcional, ex: https://github.com/autor/mod):'
+  )) || '';
+  const res = await api('/api/local-mods/import', { method: 'POST', body: { path: clean, name: name, description: '', repoUrl: repoUrl.trim() } });
   toast(res.ok ? res.message : (res.error || 'Falha ao importar.'), res.ok ? 'ok' : 'err');
   loadLocalMods();
 };

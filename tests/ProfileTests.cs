@@ -711,6 +711,53 @@ class ProfileTests
               achItems.Exists(it => Json.Int(Json.Opt(it, "id"), 0) == 1 && Json.Bool(Json.Opt(it, "unlocked"), false)),
               "Achievements merges local_achievements.txt across ports, loads 55+ GTA VI catalog entries & syncs settings");
 
-        Console.WriteLine("Clean essentials, future LARP profile, Menyoo/VoiceNav deploy, Local Achievements 3.0, Project Kovak & Surgical Texture-First presets passed");
+        // Regression test 12: External mod repo normalization, CompareTags, and Vice Phone / PandaMart / RunAnywhere VISE deployment
+        string nGh, nHost, nGitea;
+        LocalMods.NormalizeRepoSpec("", "https://github.com/SkyJinXX/RunAnywhere", out nGh, out nHost, out nGitea);
+        Check(nGh == "SkyJinXX/RunAnywhere" && nHost == "", "NormalizeRepoSpec parses github.com repo");
+        LocalMods.NormalizeRepoSpec("", "https://leering.github.io/PandaMart/", out nGh, out nHost, out nGitea);
+        Check(nGh == "leering/PandaMart" && nHost == "", "NormalizeRepoSpec maps github.io project pages to owner/repo");
+        LocalMods.NormalizeRepoSpec("", "https://git.gtahub.st/Ethanfel/Vice-Phone", out nGh, out nHost, out nGitea);
+        Check(nGh == "" && nHost == "git.gtahub.st" && nGitea == "Ethanfel/Vice-Phone", "NormalizeRepoSpec parses Gitea repo");
+        Check(Updates.CompareTags("v4.2", "v4.1") > 0 && Updates.CompareTags("v1.0.0", "v1.0.0") == 0,
+              "Updates.CompareTags compares mod versions accurately");
+
+        string vpTest = Path.Combine(Workspace.ModsLocal, "vice-phone-test", "payload");
+        Touch(Path.Combine(vpTest, "mods", "VicePhone.asi"));
+        Touch(Path.Combine(vpTest, "mods", "VicePhone", "Bridge.exe"));
+        File.WriteAllText(Path.Combine(vpTest, "mods", "VicePhone", "VicePhone.ini"), "[Phone]\nAutoStart=1\nPort=17890\n");
+        Touch(Path.Combine(vpTest, "dependency", "ViceHook.dll"));
+        Touch(Path.Combine(vpTest, "android", "VicePhone.apk"));
+
+        string raTest = Path.Combine(Workspace.ModsLocal, "runanywhere-test", "payload");
+        Touch(Path.Combine(raTest, "RunAnywhere.asi"));
+        File.WriteAllText(Path.Combine(raTest, "RunAnywhere.ini"), "[RunAnywhere]\nkey = F6\nstart = on\n");
+
+        string pmTest = Path.Combine(Workspace.ModsLocal, "pandamart-test", "payload");
+        Touch(Path.Combine(pmTest, "mods", "phonemod-v4.1.dll"));
+        File.WriteAllText(Path.Combine(pmTest, "mods", "pandamart.ini"), "[vehicles]\nunsold_vehicle = 5400\n");
+        Touch(Path.Combine(pmTest, "mods", "catalog", "vehicles", "test.png"));
+
+        LiveSync.SyncModsToAllBuilds("test-external-mods");
+        string raDeployedIni = Path.Combine(clBin, "plugins", "RunAnywhere.ini");
+        string pmDeployedIni = Path.Combine(clBin, "mods", "phonemod.ini");
+        Check(File.Exists(Path.Combine(clBin, "plugins", "VicePhone.asi")) &&
+              File.Exists(Path.Combine(clBin, "plugins", "VicePhone", "Bridge.exe")) &&
+              File.Exists(Path.Combine(clBin, "plugins", "VicePhone", "VicePhone.ini")) &&
+              !File.Exists(Path.Combine(clBin, "VicePhone.apk")) &&
+              !File.Exists(Path.Combine(clBin, "mods", "VicePhone.asi")),
+              "VicePhone deploys cleanly to bin/plugins/ without overwriting ViceHook.dll or leaking APKs");
+        Check(File.Exists(Path.Combine(clBin, "plugins", "RunAnywhere.asi")) &&
+              File.Exists(raDeployedIni) &&
+              File.ReadAllText(raDeployedIni).Contains("key = F8"),
+              "RunAnywhere deploys to bin/plugins/ and de-conflicts F6 -> F8 when Menyoo is installed");
+        Check(File.Exists(Path.Combine(clBin, "mods", "phonemod-v4.1.dll")) &&
+              File.Exists(Path.Combine(clBin, "mods", "pandamart.ini")) &&
+              File.Exists(Path.Combine(clBin, "mods", "catalog", "vehicles", "test.png")) &&
+              File.Exists(pmDeployedIni) &&
+              File.ReadAllText(pmDeployedIni).Contains("PHONEMOD_VISE=1"),
+              "PandaMart deploys to bin/mods/ with PHONEMOD_VISE=1 coexistence flag");
+
+        Console.WriteLine("All HaruLauncher regression tests including external mod updates & VISE deployments passed");
     }
 }

@@ -1427,6 +1427,18 @@ namespace HaruLauncher
                     desiredRootMods["haru-tradutor/x3gps-ptbr.tsv"] = x3Tsv;
                 }
 
+                string pmTsv = Path.Combine(tRoot, "packs", "pandamart", "pandamart-ptbr.tsv");
+                if (File.Exists(pmTsv))
+                {
+                    desiredRootMods["haru-tradutor/pandamart-ptbr.tsv"] = pmTsv;
+                }
+
+                string vhTsv = Path.Combine(tRoot, "packs", "vicehook-notices", "vicehook-ptbr.tsv");
+                if (File.Exists(vhTsv))
+                {
+                    desiredRootMods["haru-tradutor/vicehook-ptbr.tsv"] = vhTsv;
+                }
+
                 string tradIni = Path.Combine(tRoot, "packs", "bbc-mods", "haru-tradutor.ini");
                 if (File.Exists(tradIni))
                 {
@@ -1507,6 +1519,38 @@ namespace HaruLauncher
                     Path.Combine(pluginsDest, "ExtendedShops", "ExtendedShops.ini"),
                     "Texts",
                     extTextsPath);
+            }
+
+            bool hasVise = hasLuauScripts || File.Exists(Path.Combine(binDir, "vise_core.dll"));
+            if (hasVise)
+            {
+                bool hasPandaMart = false;
+                foreach (string k in desired.Keys)
+                {
+                    string fn = Path.GetFileName(k);
+                    if (fn.StartsWith("phonemod", StringComparison.OrdinalIgnoreCase) &&
+                        fn.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
+                    {
+                        hasPandaMart = true;
+                        break;
+                    }
+                }
+                if (hasPandaMart)
+                {
+                    EnsurePandaMartViseMode(Path.Combine(modsDest, "phonemod.ini"));
+                }
+            }
+
+            if ((desiredPlugins.ContainsKey("RunAnywhere.asi") || desired.ContainsKey("RunAnywhere.asi")) &&
+                desired.ContainsKey("MenyooDX12.dll"))
+            {
+                string runIni = desiredPlugins.ContainsKey("RunAnywhere.asi")
+                    ? Path.Combine(pluginsDest, "RunAnywhere.ini")
+                    : Path.Combine(modsDest, "RunAnywhere.ini");
+                if (File.Exists(runIni))
+                {
+                    ApplyIniSectionIfDefaultOrMissing(runIni, "RunAnywhere", "key", "F8", "F6");
+                }
             }
 
             if (!sameModsRoot)
@@ -1662,6 +1706,29 @@ namespace HaruLauncher
                 }
                 lines.Insert(secEnd, keyName + " = " + desiredValue);
                 File.WriteAllLines(targetIniPath, lines.ToArray(), new UTF8Encoding(false));
+            }
+            catch { }
+        }
+
+        private static void EnsurePandaMartViseMode(string phonemodIniPath)
+        {
+            try
+            {
+                Paths.Ensure(Path.GetDirectoryName(phonemodIniPath));
+                if (!File.Exists(phonemodIniPath))
+                {
+                    File.WriteAllText(phonemodIniPath, "PHONEMOD_VISE=1\n", new UTF8Encoding(false));
+                    return;
+                }
+                List<string> lines = new List<string>(File.ReadAllLines(phonemodIniPath, Encoding.UTF8));
+                foreach (string raw in lines)
+                {
+                    string t = raw.Trim();
+                    if (t.StartsWith("#") || t.StartsWith(";")) continue;
+                    if (t.StartsWith("PHONEMOD_VISE=", StringComparison.OrdinalIgnoreCase)) return;
+                }
+                lines.Add("PHONEMOD_VISE=1");
+                File.WriteAllLines(phonemodIniPath, lines.ToArray(), new UTF8Encoding(false));
             }
             catch { }
         }
@@ -1921,8 +1988,11 @@ namespace HaruLauncher
 
             if (isModsFolderPackage)
             {
+                bool hasTopAsi = Directory.GetFiles(Path.Combine(root, "mods"), "*.asi", SearchOption.TopDirectoryOnly).Length > 0;
                 bool routeToPlugins = suppressLegacyHooks &&
-                                      File.Exists(Path.Combine(root, "mods", "LeonidaVoices.asi"));
+                                      (File.Exists(Path.Combine(root, "mods", "LeonidaVoices.asi")) ||
+                                       File.Exists(Path.Combine(root, "mods", "VicePhone.asi")) ||
+                                       hasTopAsi);
                 foreach (string f in files)
                 {
                     string rel = f.Substring(root.Length).TrimStart('\\', '/').Replace('\\', '/');
@@ -1960,6 +2030,9 @@ namespace HaruLauncher
             bool isGtmPackage = File.Exists(Path.Combine(root, "GTM_Host.dll")) &&
                                 File.Exists(Path.Combine(root, "GTM", "plugins", "GTM_PC.asi"));
             bool isLuauPackage = HasActiveLuauFiles(root);
+            bool isTopLevelAsiOnly = !isGtmPackage && !isLuauPackage &&
+                                     Directory.GetFiles(root, "*.asi", SearchOption.TopDirectoryOnly).Length > 0 &&
+                                     Directory.GetFiles(root, "*.dll", SearchOption.TopDirectoryOnly).Length == 0;
 
             foreach (string f in files)
             {
@@ -2033,10 +2106,18 @@ namespace HaruLauncher
                     {
                         desired[rel] = f;
                     }
+                    else if (ext == ".asi" && suppressLegacyHooks && isTopLevelAsiOnly && !lowerRel.Contains("/"))
+                    {
+                        desiredPlugins[name] = f;
+                    }
                     else if (!desired.ContainsKey(name))
                     {
                         desired[name] = f;
                     }
+                }
+                else if (ext == ".ini" && suppressLegacyHooks && isTopLevelAsiOnly && !lowerRel.Contains("/"))
+                {
+                    additiveFiles[Path.Combine(pluginsDest, name)] = f;
                 }
                 else if (!hasPlugin)
                 {

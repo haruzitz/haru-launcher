@@ -532,7 +532,16 @@ namespace HaruLauncher
                 case "POST /api/local-mods/import":
                     return LocalMods.Import(Json.Str(Json.Opt(ctx.Body, "path"), ""),
                                            Json.Str(Json.Opt(ctx.Body, "name"), ""),
-                                           Json.Str(Json.Opt(ctx.Body, "description"), ""));
+                                           Json.Str(Json.Opt(ctx.Body, "description"), ""),
+                                           Json.Str(Json.Opt(ctx.Body, "repoUrl"), ""));
+                case "POST /api/local-mods/check-updates":
+                    return LocalMods.CheckUpdates(true);
+                case "POST /api/local-mods/update":
+                    return LocalMods.UpdateMod(Json.Str(Json.Opt(ctx.Body, "id"), ""));
+                case "POST /api/local-mods/install-url":
+                    return LocalMods.InstallFromUrl(Json.Str(Json.Opt(ctx.Body, "url"), ""),
+                                                   Json.Str(Json.Opt(ctx.Body, "name"), ""),
+                                                   Json.Str(Json.Opt(ctx.Body, "description"), ""));
                 case "POST /api/local-mods/ai-keys":
                     return LocalMods.SaveAiKeys(Json.Str(Json.Opt(ctx.Body, "id"), ""),
                                                Json.Str(Json.Opt(ctx.Body, "geminiKey"), ""),

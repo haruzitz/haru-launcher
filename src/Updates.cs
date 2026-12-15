@@ -58,6 +58,7 @@ namespace HaruLauncher
         public static List<Dictionary<string, object>> Check(bool force)
         {
             try { Achievements.CheckUpdate(force); } catch { }
+            try { LocalMods.StartUpdateCheck(force); } catch { }
             List<Dictionary<string, object>> results = new List<Dictionary<string, object>>();
 
             foreach (Dictionary<string, object> build in Builds.Installed())
