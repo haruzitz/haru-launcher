@@ -26,6 +26,29 @@ namespace HaruLauncher {
         string v=Convert.ToString(Config.Get("truekeys."+hash,""));
         return Regex.IsMatch(v,@"^\d+\.\d+\.\d+$")?v:"";
     }
+    internal static bool UninstallIfManaged(){
+        lock(gate){
+            string dir=Builds.GameFolder();
+            if(string.IsNullOrEmpty(dir)||!File.Exists(Path.Combine(dir,"game_scarlett_master.exe")))return false;
+            string loader=Path.Combine(dir,"amd_fidelityfx_loader_xbox.dll");
+            string backup=Path.Combine(dir,"amd_fidelityfx_loader_xbox_original.dll");
+            string ini=Path.Combine(dir,"truekeys.ini");
+            string gfx=Path.Combine(dir,"input_icons_truekeys.gfx");
+            if(Hash(backup)!=originalHash)return false;
+            bool isManaged=Known(Hash(loader))!=""||(File.Exists(ini)&&File.Exists(gfx));
+            if(!isManaged)return false;
+            Builds.RequireGameClosed();
+            if(File.Exists(ini)){
+                string bkpDir=Paths.Ensure(Path.Combine(Paths.Backups,"essentials"));
+                File.Copy(ini,Path.Combine(bkpDir,"retired-truekeys-"+DateTime.UtcNow.ToString("yyyyMMddHHmmss")+".ini"),true);
+                File.Delete(ini);
+            }
+            if(File.Exists(gfx))File.Delete(gfx);
+            File.Copy(backup,loader,true);
+            File.Delete(backup);
+            return true;
+        }
+    }
     internal static string InstalledVersion(){
         string dir=Builds.GameFolder();
         if(!Path.IsPathRooted(dir)||!File.Exists(Path.Combine(dir,"truekeys.ini"))||
@@ -95,7 +118,7 @@ namespace HaruLauncher {
             string backup=Path.Combine(dir,"amd_fidelityfx_loader_xbox_original.dll");
             if(Arg(body,"action")=="install"){
                 if(Hash(loader)!=originalHash || File.Exists(backup)) throw new IOException("Unexpected loader or existing backup");
-                Install(dir,Essentials.baseline[0]);
+                Install(dir,Essentials.trueKeysPkg);
             }
             string hash=Hash(loader);
             if(Known(hash)==""||Hash(backup)!=originalHash||!File.Exists(ini)||!File.Exists(Path.Combine(dir,"input_icons_truekeys.gfx")))

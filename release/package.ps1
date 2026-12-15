@@ -22,13 +22,10 @@ Copy-Item '.pack/obfuscated/Haru Launcher.exe',Microsoft.Web.WebView2.Core.dll,M
 Copy-Item web/index.html,web/style.css "$stage/web"
 Copy-Item web/assets/apple-*.mp3,web/assets/haru-apple.png,web/assets/photo-*.jpg,web/assets/bite-*.png,web/assets/six-apples.png,web/assets/vice.png,web/assets/intro.mp4 "$stage/web/assets"
 if(Test-Path web/assets/fonts){Copy-Item web/assets/fonts "$stage/web/assets/fonts" -Recurse}
+if(Test-Path web/achievements){Copy-Item web/achievements "$stage/web/achievements" -Recurse}
 if(Test-Path saves/presets){New-Item -ItemType Directory -Force "$stage/saves" | Out-Null; Copy-Item saves/presets "$stage/saves/presets" -Recurse}
 New-Item -ItemType Directory -Force cache,"$stage/cache" | Out-Null
 $baselineAssets = @(
-  @{ Name='truekeys-0.4.4-windows.zip'; Url='https://github.com/FiveNine/truekeys/releases/download/v0.4.4/truekeys-0.4.4-windows.zip'; Hash='07ACA668F166BD896512E932180BB188855A1E194ADD10555A74284DA28CE8D5' },
-  @{ Name='GTA-VI-Controller-Icons-v0.8.11-Windows-x64.zip'; Url='https://github.com/thyaguster/gta-vi-controller-icons-mod/releases/download/v0.8.11/GTA-VI-Controller-Icons-v0.8.11-Windows-x64.zip'; Hash='1940C962394049ECB85EE4CD7A93441E8BB074BD4A9D94F40CF64127F6FD2598' },
-  @{ Name='NativeSettings-vise-v0.2.1.zip'; Url='https://git.gtahub.st/rdtg/native-settings/releases/download/release3/NativeSettings-vise-v0.2.1.zip'; Hash='A6630A414CAC2F0E3DC10C835FBEC04F441FB6A98F66C35F52A81AEE5C788952' },
-  @{ Name='NativeSettings-scripthookvi-v0.2.1.zip'; Url='https://git.gtahub.st/rdtg/native-settings/releases/download/release3/NativeSettings-scripthookvi-v0.2.1.zip'; Hash='AB5B996A1862FAB4D19498D18BFB8ECAC3A1DF312639488FC6C46150717353E1' },
   @{ Name='gta6-discord-rpc-windows-x64.zip'; Url='https://github.com/michaelpopi1/GTA-VI-Rich-Presence/releases/download/v1.0.3/gta6-discord-rpc-windows-x64.zip'; Hash='424FAE862FD7728A711862CBC1F115865AECCDED70ADE9C4EEDAB1DBDD9872A1' },
   @{ Name='VISE-Runner-Bundle-0.5.2-windows-x64.zip'; Url='https://github.com/letilav0/VISE/releases/download/v0.5.2/VISE-Runner-Bundle-0.5.2-windows-x64.zip'; Hash='715C8F97E31BFD4DB2AE50A44C9996AB4CDF128B8E2601503694243EA89FEF4E' },
   @{ Name='ViceCrash-v1.2.0-win64.zip'; Url='https://github.com/PEVsufferer/ViceCrash/releases/download/v1.2.0/ViceCrash-v1.2.0-win64.zip'; Hash='65CDF5E0C396DB177FBA241D058F922E73400C643BB80134884D17F1C7243826' },

@@ -1710,8 +1710,7 @@ namespace HaruLauncher
 
             bool hasTrueKeys = !string.IsNullOrEmpty(gameDir) &&
                 File.Exists(Path.Combine(gameDir, "truekeys.ini")) &&
-                File.Exists(Path.Combine(gameDir, "amd_fidelityfx_loader_xbox_original.dll")) &&
-                Essentials.IsModEnabled("keys");
+                File.Exists(Path.Combine(gameDir, "amd_fidelityfx_loader_xbox_original.dll"));
             if (hasTrueKeys)
             {
                 env["LARP_MOUSE_RAW_THREAD"] = "0";
@@ -1739,8 +1738,7 @@ namespace HaruLauncher
             string bindings = Path.Combine(bin, "bindings.ini");
             bool hasTrueKeys = !string.IsNullOrEmpty(gameDir) &&
                 File.Exists(Path.Combine(gameDir, "truekeys.ini")) &&
-                File.Exists(Path.Combine(gameDir, "amd_fidelityfx_loader_xbox_original.dll")) &&
-                Essentials.IsModEnabled("keys");
+                File.Exists(Path.Combine(gameDir, "amd_fidelityfx_loader_xbox_original.dll"));
 
             if (hasTrueKeys)
             {
@@ -1765,7 +1763,7 @@ namespace HaruLauncher
         {
             try
             {
-                if (string.IsNullOrEmpty(gameDir) || !Essentials.IsModEnabled("keys")) return;
+                if (string.IsNullOrEmpty(gameDir)) return;
                 string tkIni = Path.Combine(gameDir, "truekeys.ini");
                 if (!File.Exists(tkIni) || !File.Exists(Path.Combine(gameDir, "amd_fidelityfx_loader_xbox_original.dll"))) return;
                 string raw = File.ReadAllText(tkIni, new System.Text.UTF8Encoding(false));

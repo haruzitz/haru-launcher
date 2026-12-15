@@ -116,6 +116,7 @@ class ProfileTests
             var result=(Map)action.Invoke(null,new object[]{new Map{{"action","native"},{"build","clancy"},{"enabled",enabled}}});
             Check((bool)result["ok"] && File.Exists(plugin)==enabled && File.Exists(plugin+".disabled")!=enabled,"native toggle");
         }
+        Config.Set("essentials.enabled.retired.native", false);
         string future=Path.Combine(Paths.Builds,"future");
         Touch(Path.Combine(future,"bin","larp.exe"));
         string ini=Path.Combine(future,"data","7952987A","settings.ini");
@@ -371,7 +372,10 @@ class ProfileTests
               !Directory.Exists(Path.Combine(Paths.Builds, "clancy", "mods", "GTM")), "Structured GTM deployed & legacy/duplicate folders cleaned");
 
         // Regression test 3: VISE 0.5.2 runtime, unwanted hook cleanup, default toggles & Discord Rich Presence
-        Check(Essentials.IsModEnabled("rpc") && Essentials.IsModEnabled("native"), "rpc and native default enabled");
+        Check(Essentials.IsModEnabled("rpc") && Essentials.IsModEnabled("crash") &&
+              !Essentials.IsModEnabled("keys") && !Essentials.IsModEnabled("icons") &&
+              !Essentials.IsModEnabled("native") && !Essentials.IsModEnabled("hook"),
+              "rpc and crash default enabled while conflicting defaults (keys/icons/native/hook) are retired");
         Touch(Path.Combine(clBin, "clancy.exe"));
         Touch(Path.Combine(clBin, "vise_core.dll"));
         Touch(Path.Combine(clBin, "xinput1_4.dll"));
@@ -405,11 +409,14 @@ class ProfileTests
         Check(Optimizer.PcReadiness(hw).Count >= 5, "PcReadiness returns >= 5 hardware/system checks");
         var cleanConflicts = Optimizer.ScanModConflicts("clancy");
         Check(cleanConflicts.ContainsKey("ok") && cleanConflicts["issues"] is System.Collections.Generic.List<Map>, "ScanModConflicts returns structured payload");
-        string fakeDxgiMod = Path.Combine(Workspace.ModsLocal, "dxgi-conflict-test");
-        Touch(Path.Combine(fakeDxgiMod, "payload", "dxgi.dll"));
+        string fakeDxgiMod1 = Path.Combine(Workspace.ModsLocal, "dxgi-conflict-test-1");
+        string fakeDxgiMod2 = Path.Combine(Workspace.ModsLocal, "dxgi-conflict-test-2");
+        Touch(Path.Combine(fakeDxgiMod1, "payload", "dxgi.dll"));
+        Touch(Path.Combine(fakeDxgiMod2, "payload", "dxgi.dll"));
         var dxgiConflict = Optimizer.ScanModConflicts("clancy");
-        Directory.Delete(fakeDxgiMod, true);
-        Check(!Json.Bool(Json.Opt(dxgiConflict, "ok"), true), "ScanModConflicts detects dxgi.dll conflict with Controller Icons");
+        Directory.Delete(fakeDxgiMod1, true);
+        Directory.Delete(fakeDxgiMod2, true);
+        Check(!Json.Bool(Json.Opt(dxgiConflict, "ok"), true), "ScanModConflicts detects multiple dxgi.dll mods conflicting");
         Check(Optimizer.DiagnoseExitCode(-1073741819).Contains("0xC0000005"), "DiagnoseExitCode explains Access Violation");
 
         // Regression test 5: Atomic zero-trace build uninstall with async progress + read-only file cleanup
@@ -661,6 +668,49 @@ class ProfileTests
               !kovakEqText.Contains("vsync ="),
               "ApplyPresetUniversal writes clean VODKA-schema settings.ini for pw-project-kovak");
 
-        Console.WriteLine("Native toggle, future LARP profile, duplicate protection, universal port install, VODKA warmup, LiveSync, 3% save, Smart Optimizer, GTM layout, VISE 0.5.2, Discord RPC, PortWatch Power Pack, Whiskey Hybrid v4, MiniXS v2.2.1, Project Kovak, TrueKeys conflict guard & Surgical Texture-First presets passed");
+        // Regression test 11: Menyoo DX12, VODKA Voice Navigation, Translations & Local Achievements 3.0
+        string menyooMod = Path.Combine(Workspace.ModsCatalog, "menyoo-dx12-test");
+        string menyooRoot = Path.Combine(menyooMod, "payload", "Menyoo-DX12-v4.3.1-Windows-x64");
+        Touch(Path.Combine(menyooRoot, "dxgi.dll"));
+        Touch(Path.Combine(menyooRoot, "bins", "both", "MenyooDX12.dll"));
+        Touch(Path.Combine(menyooRoot, "bins", "both", "version.dll"));
+        Touch(Path.Combine(menyooRoot, "menyooStuff", "languages", "pt-BR.json"));
+        Paths.Ensure(Path.Combine(menyooRoot, "config"));
+        File.WriteAllText(Path.Combine(menyooRoot, "config", "menyooConfig.example.ini"), "[settings]\r\nopen_key = 118\r\n");
+        string voiceMod = Path.Combine(Workspace.ModsCatalog, "voice-nav-test");
+        string voiceRoot = Path.Combine(voiceMod, "payload", "vodka-voice-navigation-v1.1.0");
+        Touch(Path.Combine(voiceRoot, "scripts", "voice-nav.luau"));
+        File.WriteAllText(Path.Combine(voiceRoot, "scripts", "voice-nav.luau"), "local CFG = { language = \"auto\" }");
+        Touch(Path.Combine(voiceRoot, "scripts", "nav_voice", "pt-BR", "start.opus"));
+        LiveSync.SyncModsToAllBuilds("test-menyoo-voicenav");
+        Check(File.Exists(Path.Combine(clBin, "mods", "MenyooDX12.dll")) &&
+              File.Exists(Path.Combine(clBin, "mods", "menyooStuff", "languages", "pt-BR.json")) &&
+              File.Exists(Path.Combine(clBin, "mods", "menyooStuff", "menyooConfig.ini")) &&
+              !File.Exists(Path.Combine(clBin, "mods", "dxgi.dll")) &&
+              !File.Exists(Path.Combine(clBin, "mods", "version.dll")),
+              "Menyoo DX12 deploys cleanly as bin/mods/MenyooDX12.dll + menyooStuff without dxgi.dll or version.dll");
+        Check(File.Exists(Path.Combine(clBin, "scripts", "voice-nav.luau")) &&
+              File.Exists(Path.Combine(clBin, "scripts", "nav_voice", "pt-BR", "start.opus")),
+              "VODKA Voice Navigation deploys voice-nav.luau and nav_voice opus packs into bin/scripts");
+
+        // Local Achievements 3.0 store.rs merge, settings save, and catalog
+        Touch(Achievements.DllPath);
+        File.WriteAllBytes(Achievements.DllPath, new byte[4096]);
+        string clAchFile = Path.Combine(clBin, "mods", "Local-interactives", "local_achievements.txt");
+        Touch(clAchFile);
+        File.WriteAllText(clAchFile, "[[achievements.txt]]\n1\t100\t1796774400\n14\t50\t0\n\n[[achievements.ini]]\nlanguage = auto\npopup = on\n");
+        var achSave = Achievements.SaveSettings(new Map { { "sound_style", "ps5" }, { "language", "pt" }, { "popup_position", "top-right" } });
+        Check(Json.Bool(Json.Opt(achSave, "ok"), false), "Achievements.SaveSettings saves OK");
+        var achStatus = Achievements.Status(false);
+        var achSettings = (Map)achStatus["settings"];
+        var achItems = (System.Collections.Generic.List<Map>)achStatus["items"];
+        Check(Json.Int(Json.Opt(achStatus, "totalCount"), 0) >= 55 &&
+              Json.Int(Json.Opt(achStatus, "unlockedCount"), 0) >= 1 &&
+              Json.Str(Json.Opt(achSettings, "sound_style"), "") == "ps5" &&
+              Json.Str(Json.Opt(achSettings, "language"), "") == "pt" &&
+              achItems.Exists(it => Json.Int(Json.Opt(it, "id"), 0) == 1 && Json.Bool(Json.Opt(it, "unlocked"), false)),
+              "Achievements merges local_achievements.txt across ports, loads 55+ GTA VI catalog entries & syncs settings");
+
+        Console.WriteLine("Clean essentials, future LARP profile, Menyoo/VoiceNav deploy, Local Achievements 3.0, Project Kovak & Surgical Texture-First presets passed");
     }
 }

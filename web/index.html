@@ -107,6 +107,7 @@
     <button class="tab" data-view="builds"><span>Builds</span></button>
     <button class="tab" data-view="mods"><span>Mods</span> <b id="newModCount" aria-live="polite" hidden></b></button>
     <button class="tab" data-view="saves"><span>Saves</span></button>
+    <button class="tab" data-view="achievements"><span>Conquistas</span></button>
     <button class="tab" data-view="keys"><span>Teclas</span></button>
     <button class="tab" data-view="graphics"><span>Gráficos</span></button>
     <button class="tab" data-view="optimizer"><span>Otimizar</span></button>
@@ -482,6 +483,120 @@
         <button class="ghost-btn" type="button" data-transfer="export">Exportar perfil</button>
       </details>
       <details class="panel" open><summary>Hardware detectado</summary><div id="hardwareSummary" class="spec-list"></div></details>
+    </section>
+
+    <!-- ---------- CONQUISTAS (LOCAL ACHIEVEMENTS 3.0) ---------- -->
+    <section class="view" id="view-achievements">
+      <div class="view-head">
+        <div>
+          <h2>Conquistas locais · Steam Mode</h2>
+          <p class="muted">Conquistas, checklist 100% e mapa interativo no jogo (`F7` ou botão Xbox/PS), sincronizados automaticamente entre todos os ports sem sair do seu PC.</p>
+        </div>
+        <div class="view-actions">
+          <label class="switch-row"><input type="checkbox" id="achEnabledToggle" checked><span>Ativo nos ports</span></label>
+          <button class="primary-btn small" id="achInstallBtn">Instalar Local Achievements</button>
+        </div>
+      </div>
+
+      <div class="panel ach-hero" id="achHero">
+        <div class="ach-hero-left">
+          <div class="ach-trophy" id="achTrophyIcon">🏆</div>
+          <div>
+            <div class="ach-hero-title" id="achHeroTitle">0 / 56 Conquistas</div>
+            <div class="muted" id="achHeroSub">0 / 1.000 G · Verifique ou instale o mod para rastrear no jogo</div>
+          </div>
+        </div>
+        <div class="ach-hero-right">
+          <div class="ach-pct" id="achPctBadge">0%</div>
+          <div class="ach-bar"><i id="achBarFill" style="width:0%"></i></div>
+          <div class="ach-dl-status muted small-text" id="achDlStatus" hidden></div>
+        </div>
+      </div>
+
+      <details class="panel" id="achConfigPanel">
+        <summary>Notificações no jogo, estilo Steam/Console e idioma automático</summary>
+        <div class="ach-cfg-grid">
+          <label>Estilo visual
+            <select class="select" id="achCfgTheme">
+              <option value="own">Original</option>
+              <option value="xbox">Xbox Style</option>
+              <option value="playstation">PlayStation Style</option>
+              <option value="minimal">Minimal</option>
+              <option value="glass">Glass</option>
+              <option value="custom">Personalizado</option>
+            </select>
+          </label>
+          <label>Som de desbloqueio
+            <select class="select" id="achCfgSound">
+              <option value="steam">Steam Style</option>
+              <option value="steam2">Steam Style 2</option>
+              <option value="ps5">PlayStation 5 (+ Platina)</option>
+              <option value="ps4">PlayStation 4</option>
+              <option value="xbox">Xbox Style</option>
+              <option value="chime">Chime Padrão</option>
+            </select>
+          </label>
+          <label>Posição do aviso
+            <select class="select" id="achCfgPos">
+              <option value="bottom-right">Inferior direita (Steam)</option>
+              <option value="top-right">Superior direita</option>
+              <option value="bottom-left">Inferior esquerda</option>
+              <option value="top-left">Superior esquerda</option>
+              <option value="top">Topo centralizado</option>
+              <option value="bottom">Base centralizada</option>
+            </select>
+          </label>
+          <label>Idioma das conquistas
+            <select class="select" id="achCfgLang">
+              <option value="auto">Automático (idioma do jogo)</option>
+              <option value="pt">Português (BR)</option>
+              <option value="en">English</option>
+              <option value="es">Español</option>
+              <option value="fr">Français</option>
+              <option value="de">Deutsch</option>
+              <option value="it">Italiano</option>
+              <option value="pl">Polski</option>
+              <option value="ru">Русский</option>
+              <option value="windows">Idioma do Windows</option>
+            </select>
+          </label>
+          <label>Tecla do overlay (no jogo)
+            <select class="select" id="achCfgKey">
+              <option value="F7">F7 (Padrão)</option>
+              <option value="F8">F8</option>
+              <option value="F6">F6</option>
+              <option value="Insert">Insert</option>
+              <option value="End">End</option>
+            </select>
+          </label>
+          <label>Volume do som (<span id="achVolVal">100</span>%)
+            <input type="range" id="achCfgVolume" min="10" max="100" step="5" value="100">
+          </label>
+          <label class="switch-row"><input type="checkbox" id="achCfgPopup" checked><span>Mostrar popup na tela</span></label>
+          <label class="switch-row"><input type="checkbox" id="achCfgSoundOn" checked><span>Tocar som ao desbloquear</span></label>
+          <label class="switch-row"><input type="checkbox" id="achCfgSpoilers" checked><span>Ocultar spoilers de missões</span></label>
+          <label class="switch-row"><input type="checkbox" id="achCfgPause" checked><span>Pausar jogo ao abrir F7</span></label>
+        </div>
+        <div class="ach-cfg-actions">
+          <button class="primary-btn small" id="achSaveCfgBtn">Salvar e aplicar em todos os ports</button>
+        </div>
+      </details>
+
+      <div class="panel">
+        <div class="ach-toolbar">
+          <div class="ach-filters" id="achFilters">
+            <button class="filter-pill active" data-ach-filter="all">Todas</button>
+            <button class="filter-pill" data-ach-filter="unlocked">Desbloqueadas</button>
+            <button class="filter-pill" data-ach-filter="locked">Bloqueadas</button>
+            <button class="filter-pill" data-ach-filter="progress">Em progresso</button>
+          </div>
+          <div class="ach-search-wrap">
+            <label class="switch-row small-text"><input type="checkbox" id="achShowSecrets"><span>Revelar secretas</span></label>
+            <input type="search" class="text-input" id="achSearch" placeholder="Buscar conquista…">
+          </div>
+        </div>
+        <div id="achGrid" class="ach-grid"></div>
+      </div>
     </section>
 
     <!-- ---------- DOWNLOADS ---------- -->

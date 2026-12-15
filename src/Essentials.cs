@@ -32,6 +32,7 @@ public static class Essentials {
             } finally { if(File.Exists(temp))File.Delete(temp); }
         }
     }
+    internal static readonly Package trueKeysPkg=new Package("keys","FiveNine/truekeys","0.4.4","truekeys-0.4.4-windows.zip","07ACA668F166BD896512E932180BB188855A1E194ADD10555A74284DA28CE8D5");
     internal static readonly Package nativeHook=new Package("native","rdtg/native-settings","0.2.1","NativeSettings-scripthookvi-v0.2.1.zip","AB5B996A1862FAB4D19498D18BFB8ECAC3A1DF312639488FC6C46150717353E1");
     internal static readonly Package nativeVise=new Package("native","rdtg/native-settings","0.2.1","NativeSettings-vise-v0.2.1.zip","A6630A414CAC2F0E3DC10C835FBEC04F441FB6A98F66C35F52A81AEE5C788952");
     internal static readonly Package viseRunner=new Package("vise","letilav0/VISE","0.5.2","VISE-Runner-Bundle-0.5.2-windows-x64.zip","715C8F97E31BFD4DB2AE50A44C9996AB4CDF128B8E2601503694243EA89FEF4E");
@@ -39,16 +40,14 @@ public static class Essentials {
     internal static readonly Package viceCrash=new Package("crash","PEVsufferer/ViceCrash","1.2.0","ViceCrash-v1.2.0-win64.zip","65CDF5E0C396DB177FBA241D058F922E73400C643BB80134884D17F1C7243826");
     internal static readonly Package viceMon=new Package("vicemon","PEVsufferer/ViceMon","1.2.0","ViceMon-v1.2.0-win64.zip","FD612BE2DADC7F7FBE5216814D8E3E6FF9CB19A935BEF525A4D8B87A4CDFC055");
     internal static readonly Package[] baseline={
-        new Package("keys","FiveNine/truekeys","0.4.4","truekeys-0.4.4-windows.zip","07ACA668F166BD896512E932180BB188855A1E194ADD10555A74284DA28CE8D5"),
-        new Package("hook","modpapi/scripthook-vi","0.5.0","scripthook-vi-0.5.0-runner.zip","AA51036E2777E8A7872F68914FDCFED86E26086E07459AEE1349712C1C5E515C"),
-        nativeHook,
-        new Package("icons","thyaguster/gta-vi-controller-icons-mod","0.8.11","GTA-VI-Controller-Icons-v0.8.11-Windows-x64.zip","1940C962394049ECB85EE4CD7A93441E8BB074BD4A9D94F40CF64127F6FD2598"),
         discordRpc,
         viceCrash,
         viceMon
     };
     public static bool IsModEnabled(string id){
-        bool defVal=id!="vicemon";
+        if(id=="keys"||id=="icons"||id=="hook"||id=="native")
+            return Json.Bool(Config.Get("essentials.enabled.retired."+id,false),false);
+        bool defVal=id=="rpc"||id=="crash";
         return Json.Bool(Config.Get("essentials.enabled."+id,defVal),defVal);
     }
     internal static string RpcDir(){ return Path.Combine(Paths.Root,"tools","discord-rpc"); }
@@ -510,7 +509,7 @@ public static class Essentials {
             string path=Path.Combine(NativeDir(bin),"NativeSettings.asi");
             string off=path+".disabled";
             File.Move(enable?off:path,enable?path:off);
-            Config.Set("essentials.enabled.native",enable);
+            Config.Set("essentials.enabled.retired.native",enable);
         }
     }
     internal static void BeforeLaunch(string id,bool online){
@@ -523,6 +522,32 @@ public static class Essentials {
         bool useF10=IsF10Runner(id,bin);
         if(useF10||HasActiveHostOrLuauMods())RetireLegacyScriptHook(bin);
         if(id!=Builds.VodkaId && Json.Bool(Config.Get("essentials.auto",true),true))Apply(id,false,"");
+    }
+    static void RetireConflictingDefaults(string bin,Map m,ref bool manifestDirty){
+        try{if(!IsModEnabled("keys"))TrueKeys.UninstallIfManaged();}catch{}
+        if(bin=="")return;
+        if(!IsModEnabled("icons")){
+            foreach(string fn in Files("icons",bin)){
+                string fp=Path.Combine(bin,fn);
+                if(File.Exists(fp)&&m.ContainsKey(fn)&&TrueKeys.Hash(fp)==Field(m,fn)){
+                    try{File.Delete(fp);}catch{}
+                }
+                if(m.Remove(fn))manifestDirty=true;
+            }
+            if(m.Remove("icons"))manifestDirty=true;
+            if(m.Remove("style"))manifestDirty=true;
+        }
+        if(!IsModEnabled("native")||IsF10Runner("",bin)){
+            string vpDir=VisePluginDir(bin);
+            foreach(string fn in new[]{"NativeSettings.asi","NativeSettings.asi.disabled","NativeSettings.xml"}){
+                string fp=Path.Combine(vpDir,fn);
+                if(File.Exists(fp)&&m.ContainsKey(Rel(bin,fp))){
+                    try{File.Delete(fp);}catch{}
+                }
+                if(m.Remove(Rel(bin,fp)))manifestDirty=true;
+            }
+            if(m.Remove("native"))manifestDirty=true;
+        }
     }
     internal static void Apply(string id,bool update,string style){
         lock(Updates.FilesLock){
@@ -543,6 +568,7 @@ public static class Essentials {
                 bool skipLegacyHook=IsF10Runner(id,bin)||HasActiveHostOrLuauMods();
                 if(skipLegacyHook)RetireLegacyScriptHook(bin);
                 if(bin!=""){
+                    RetireConflictingDefaults(bin,m,ref manifestDirty);
                     string openAccess=Path.Combine(bin,"scripts","open_access.luau");
                     if(File.Exists(openAccess))File.Delete(openAccess);
                     string libDir=Path.Combine(bin,"scripts","lib");
@@ -804,7 +830,8 @@ public static class Essentials {
     }
     static void ToggleMod(string modId,string buildId,bool enabled,string style){
         if(modId!="keys"&&modId!="icons"&&modId!="native"&&modId!="rpc"&&modId!="crash"&&modId!="vicemon")throw new IOException("Unknown mod: "+modId);
-        Config.Set("essentials.enabled."+modId,enabled);
+        if(modId=="keys"||modId=="icons"||modId=="native")Config.Set("essentials.enabled.retired."+modId,enabled);
+        else Config.Set("essentials.enabled."+modId,enabled);
         var targets=new List<string>();
         foreach(var b in Builds.Installed()){
             string bid=Field(b,"id");
@@ -813,7 +840,7 @@ public static class Essentials {
         if(!string.IsNullOrEmpty(buildId)&&buildId!=Builds.VodkaId&&!targets.Contains(buildId)&&Directory.Exists(Path.Combine(Paths.Builds,buildId)))
             targets.Add(buildId);
         if(targets.Count==0){
-            if(modId=="keys"&&enabled)TrueKeys.ApplyPackage(baseline[0]);
+            if(modId=="keys"&&enabled)TrueKeys.ApplyPackage(trueKeysPkg);
             return;
         }
         foreach(string bid in targets)Apply(bid,false,style);

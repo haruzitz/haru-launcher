@@ -292,6 +292,14 @@ namespace HaruLauncher
                             Saves.AutoBackupOnPlay = Json.Bool(Json.Opt(ctx.Body, "autoSaveBackup"), true);
                         return LiveSync.Status();
                     }
+                case "GET /api/achievements":
+                    return Achievements.Status(ctx.Query.ContainsKey("check"));
+                case "POST /api/achievements/install":
+                    return Achievements.StartInstallOrUpdate();
+                case "POST /api/achievements/settings":
+                    return Achievements.SaveSettings(ctx.Body);
+                case "POST /api/achievements/toggle":
+                    return Achievements.SetEnabled(Json.Bool(Json.Opt(ctx.Body, "enabled"), true));
                 case "GET /api/community/live": return LiveSync.CommunityStatus(ctx.Query.ContainsKey("refresh"));
                 case "GET /api/mods/seen": return Mods.Seen(null);
                 case "POST /api/mods/seen": return Mods.Seen(ctx.Body);

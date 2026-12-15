@@ -71,6 +71,7 @@
     ['Executar migração', 'Run migration'], ['Origens detectadas', 'Detected sources'],
     ['Plano de migração', 'Migration plan'], ['Organização das pastas', 'Folder layout'], ['Resultado', 'Result'],
     ['Saves e backups', 'Saves and backups'], ['Criar backup', 'Create backup'], ['Arquivos de save', 'Save files'],
+    ['Conquistas', 'Achievements'], ['Conquistas locais · Steam Mode', 'Local Achievements · Steam Mode'], ['Ativo nos ports', 'Active on ports'], ['Instalar Local Achievements', 'Install Local Achievements'], ['Todas', 'All'], ['Desbloqueadas', 'Unlocked'], ['Bloqueadas', 'Locked'], ['Em progresso', 'In progress'], ['Revelar secretas', 'Reveal secrets'], ['Salvar e aplicar em todos os ports', 'Save and apply to all ports'],
     ['Teclas', 'Key bindings'],
     ['Perfil de controles do Clancy Larp', 'Clancy Larp controls profile'],
     ['Perfil gráfico do Clancy Larp', 'Clancy Larp graphics profile'],

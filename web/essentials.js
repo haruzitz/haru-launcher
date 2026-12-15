@@ -70,12 +70,11 @@
      panel.innerHTML=`<div class="essLine"><h2 class="panel-title">${t('Default mods','Mods padrão')} · ${esc(build||'GTA VI')}</h2><button class="ghost-btn small" id="essCheck" ${d.checking?'disabled':''}>${d.checking?t('Checking…','Verificando…'):t('Check for updates','Buscar atualizações')}</button></div>
      <div class="essItems">${d.items.map(x=>`<div><label class="essToggle"><input type="checkbox" data-mod-toggle="${x.id}" ${x.enabled!==false?'checked':''}><strong>${names[x.id]||esc(x.id)}</strong></label><small class="${x.update?'essNew':''}">${!x.supported?t('Install a build','Instale uma build'):x.enabled===false?t('Disabled','Desativado'):x.update?esc(x.version)+' → '+esc(x.latest):x.version?'✓ '+esc(x.version):t('Ready · ','Pronto · ')+esc(x.latest)}</small></div>`).join('')}</div>
      <div class="essLine" ${build==='vodka-custom'?'hidden':''}><label><input type="checkbox" ${d.auto?'checked':''}> ${t('Install missing mods on Play · Story mode only','Instalar mods ausentes ao jogar · Só modo história')}</label>
-     <label>${t('Icons','Ícones')} <select class="select" ${build?'':'disabled'}>${['Keyboard','Xbox','PlayStation'].map(s=>`<option value="${s}" ${s===style?'selected':''}>${s==='Keyboard'?t('Keyboard','Teclado'):s}</option>`).join('')}</select></label>
-     <button class="${needs||newer?'primary':'outline'}-btn small" id="essApply">${newer?update:needs?t('Install now','Instalar agora'):t('Apply icons','Aplicar ícones')}</button></div>
-     <output role="status" class="muted">${build==='vodka-custom'?t('External build. Default mods are disabled.', 'Build externa. Mods padrão desativados.'):d.failed?t('Some update checks failed.','Algumas consultas falharam.'):t('TrueKeys uses the shared game folder. Native Settings requires offline play.','TrueKeys usa a pasta compartilhada do jogo. Native Settings exige modo offline.')}</output>${alerts}`;
-     panel.querySelector('#essApply').onclick=()=>act('apply',{build,style:panel.querySelector('select').value});
+     <button class="${needs||newer?'primary':'outline'}-btn small" id="essApply">${newer?update:needs?t('Install now','Instalar agora'):t('Verify','Verificar')}</button></div>
+     <output role="status" class="muted">${build==='vodka-custom'?t('External build. Default mods are disabled.', 'Build externa. Mods padrão desativados.'):d.failed?t('Some update checks failed.','Algumas consultas falharam.'):t('Keeps only conflict-free essentials (VISE, Discord RPC and ViceCrash). Controls and icons stay native per port.','Mantém apenas utilitários essenciais sem conflito (VISE, Discord RPC e ViceCrash). Controles e ícones ficam nativos de cada port.')}</output>${alerts}`;
+     panel.querySelector('#essApply').onclick=()=>act('apply',{build,style:''});
      panel.querySelector('#essCheck').onclick=()=>act('check');
-     panel.querySelectorAll('[data-mod-toggle]').forEach(cb=>cb.onchange=e=>act('toggle',{id:cb.dataset.modToggle,build,enabled:e.target.checked,style:panel.querySelector('select').value}));
+     panel.querySelectorAll('[data-mod-toggle]').forEach(cb=>cb.onchange=e=>act('toggle',{id:cb.dataset.modToggle,build,enabled:e.target.checked,style:''}));
      panel.querySelector('.essLine input[type=checkbox]').onchange=e=>act('auto',{enabled:e.target.checked});
      panel.querySelectorAll('[data-do]').forEach(b=>b.onclick=actions[b.dataset.do]);
      const card=document.getElementById('nativeMod'), ns=d.native;
@@ -87,7 +86,7 @@
        card.querySelector('p').textContent=ns.reason?t(ns.reason,'O jogo recusou o plugin. Confira o registro de inicialização do port.'): (ns.disabled?t('Disabled','Desativado'):ns.active?t('Loaded in game','Carregado no jogo'):ns.installed?t('Enabled · waiting for game log','Ativado · aguardando log do jogo'):t('Install the default mod pack for story mode.','Instale o pacote de mods padrão para o modo história.'));
        const button=card.querySelector('button');
        button.textContent=toggle?(ns.disabled?t('Enable','Ativar'):t('Disable','Desativar')):t('Install default mods','Instalar mods padrão');
-       button.onclick=()=>{if(build===currentPlayableBuild())act(toggle?'native':'apply',{build,enabled:!!ns.disabled,style:panel.querySelector('select').value})};
+       button.onclick=()=>{if(build===currentPlayableBuild())act(toggle?'native':'apply',{build,enabled:!!ns.disabled,style:''})};
      }
      last=sig;
    }catch(e){if(!last)panel.textContent=t('Could not check updates.','Não foi possível verificar as atualizações.')}

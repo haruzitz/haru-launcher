@@ -57,6 +57,7 @@ namespace HaruLauncher
         /// <summary>Verifica todas as builds instaladas contra os repositorios de origem.</summary>
         public static List<Dictionary<string, object>> Check(bool force)
         {
+            try { Achievements.CheckUpdate(force); } catch { }
             List<Dictionary<string, object>> results = new List<Dictionary<string, object>>();
 
             foreach (Dictionary<string, object> build in Builds.Installed())

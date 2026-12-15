@@ -118,6 +118,7 @@ namespace HaruLauncher
                 if (pid != 0 && _lastTrackedPid == pid)
                 {
                     _gamePollSkip++;
+                    try { Achievements.ReconcileProgress(); } catch { }
                     if (_gamePollSkip % 6 != 0) return;
                 }
                 else
@@ -318,6 +319,9 @@ namespace HaruLauncher
 
                     // 5. Watch TrueKeys live changes in game folder
                     settingsSynced += ReconcileTrueKeys();
+
+                    // 6. Sync Local Achievements 3.0 progress & config across all ports
+                    Achievements.ReconcileProgress();
                 }
 
                 if (portsProvisioned > 0)
@@ -1266,6 +1270,8 @@ namespace HaruLauncher
             }
 
             if (!deferred) _pendingModSync = false;
+            try { Achievements.SyncAllBuilds(); Achievements.ReconcileProgress(); }
+            catch (Exception achEx) { Log.Write("livesync.achievements", achEx.Message); }
             summary["syncedPorts"] = syncedPorts;
             summary["deferred"] = deferred;
             if (trigger != "startup" && trigger != "poll")
@@ -1415,6 +1421,12 @@ namespace HaruLauncher
                     desiredRootMods["haru-tradutor/translations.tsv"] = bbcTsv;
                 }
 
+                string x3Tsv = Path.Combine(tRoot, "packs", "x3gps", "x3gps-ptbr.tsv");
+                if (File.Exists(x3Tsv))
+                {
+                    desiredRootMods["haru-tradutor/x3gps-ptbr.tsv"] = x3Tsv;
+                }
+
                 string tradIni = Path.Combine(tRoot, "packs", "bbc-mods", "haru-tradutor.ini");
                 if (File.Exists(tradIni))
                 {
@@ -1425,6 +1437,22 @@ namespace HaruLauncher
                 if (desiredPlugins.ContainsKey("ExtendedShops.asi") && File.Exists(extIni))
                 {
                     extendedShopsTextFiles.Add(extIni);
+                }
+
+                if (desired.ContainsKey("MenyooDX12.dll"))
+                {
+                    string mIni = Path.Combine(tRoot, "packs", "menyoo-dx12", "menyooConfig.ptbr.ini");
+                    if (File.Exists(mIni))
+                    {
+                        string targetMenyooIni = Path.Combine(modsDest, "menyooStuff", "menyooConfig.ini");
+                        if (!File.Exists(targetMenyooIni) && additiveFiles.ContainsKey(targetMenyooIni))
+                        {
+                            Paths.Ensure(Path.GetDirectoryName(targetMenyooIni));
+                            File.Copy(additiveFiles[targetMenyooIni], targetMenyooIni, false);
+                        }
+                        ApplyIniSectionNonDestructive(targetMenyooIni, "ui", mIni);
+                        ApplyIniSectionIfDefaultOrMissing(targetMenyooIni, "settings", "open_key", "F5", "118");
+                    }
                 }
             }
 
@@ -1452,6 +1480,24 @@ namespace HaruLauncher
                 {
                     Paths.Ensure(Path.GetDirectoryName(kv.Key));
                     File.Copy(kv.Value, kv.Key, false);
+                }
+            }
+
+            if (desiredScripts.ContainsKey("voice-nav.luau") && translationRoots.Count > 0)
+            {
+                string deployedVoiceNav = Path.Combine(scriptsDest, "voice-nav.luau");
+                if (File.Exists(deployedVoiceNav))
+                {
+                    try
+                    {
+                        string vTxt = File.ReadAllText(deployedVoiceNav, Encoding.UTF8);
+                        if (Regex.IsMatch(vTxt, @"language\s*=\s*""auto"""))
+                        {
+                            vTxt = Regex.Replace(vTxt, @"language\s*=\s*""auto""", "language = \"pt-BR\"");
+                            File.WriteAllText(deployedVoiceNav, vTxt, new UTF8Encoding(false));
+                        }
+                    }
+                    catch (Exception ex) { Log.Write("livesync.voicenav", deployedVoiceNav + " -> " + ex.Message); }
                 }
             }
 
@@ -1572,6 +1618,54 @@ namespace HaruLauncher
             }
         }
 
+        private static void ApplyIniSectionIfDefaultOrMissing(string targetIniPath, string sectionName, string keyName, string desiredValue, string defaultPlaceholder)
+        {
+            try
+            {
+                if (!File.Exists(targetIniPath)) return;
+                List<string> lines = new List<string>(File.ReadAllLines(targetIniPath, Encoding.UTF8));
+                int secStart = -1;
+                int secEnd = lines.Count;
+                for (int i = 0; i < lines.Count; i++)
+                {
+                    string t = lines[i].Trim();
+                    if (t.StartsWith("[") && t.EndsWith("]"))
+                    {
+                        if (string.Equals(t.Substring(1, t.Length - 2).Trim(), sectionName, StringComparison.OrdinalIgnoreCase))
+                            secStart = i;
+                        else if (secStart >= 0) { secEnd = i; break; }
+                    }
+                }
+                if (secStart < 0)
+                {
+                    if (lines.Count > 0 && lines[lines.Count - 1].Trim().Length > 0) lines.Add("");
+                    lines.Add("[" + sectionName + "]");
+                    lines.Add(keyName + " = " + desiredValue);
+                    File.WriteAllLines(targetIniPath, lines.ToArray(), new UTF8Encoding(false));
+                    return;
+                }
+                for (int i = secStart + 1; i < secEnd; i++)
+                {
+                    string t = lines[i].Trim();
+                    if (t.Length == 0 || t.StartsWith(";") || t.StartsWith("#")) continue;
+                    int eq = t.IndexOf('=');
+                    if (eq <= 0) continue;
+                    string k = t.Substring(0, eq).Trim();
+                    if (!string.Equals(k, keyName, StringComparison.OrdinalIgnoreCase)) continue;
+                    string v = t.Substring(eq + 1).Split(';', '#')[0].Trim();
+                    if (string.Equals(v, defaultPlaceholder, StringComparison.OrdinalIgnoreCase))
+                    {
+                        lines[i] = k + " = " + desiredValue;
+                        File.WriteAllLines(targetIniPath, lines.ToArray(), new UTF8Encoding(false));
+                    }
+                    return;
+                }
+                lines.Insert(secEnd, keyName + " = " + desiredValue);
+                File.WriteAllLines(targetIniPath, lines.ToArray(), new UTF8Encoding(false));
+            }
+            catch { }
+        }
+
         private static HashSet<string> ReadManagedIndex(string indexFile)
         {
             HashSet<string> set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -1622,6 +1716,7 @@ namespace HaruLauncher
             {
                 if (!Directory.Exists(current)) break;
                 if (File.Exists(Path.Combine(current, "GTM_Host.dll")) ||
+                    Directory.Exists(Path.Combine(current, "menyooStuff")) ||
                     Directory.Exists(Path.Combine(current, "bin")) ||
                     Directory.Exists(Path.Combine(current, "mods")) ||
                     Directory.Exists(Path.Combine(current, "packs")) ||
@@ -1648,7 +1743,9 @@ namespace HaruLauncher
                             candidate = d;
                             break;
                         }
-                        if (Directory.Exists(Path.Combine(d, "bin", "plugins")) ||
+                        if (Directory.Exists(Path.Combine(d, "menyooStuff")) ||
+                            (Directory.Exists(Path.Combine(d, "scripts")) && Directory.GetFiles(Path.Combine(d, "scripts"), "*.luau", SearchOption.AllDirectories).Length > 0) ||
+                            Directory.Exists(Path.Combine(d, "bin", "plugins")) ||
                             Directory.Exists(Path.Combine(d, "bin", "scripts")) ||
                             File.Exists(Path.Combine(d, "mods", "LeonidaVoices.asi")) ||
                             File.Exists(Path.Combine(d, "GTM_Host.dll")))
@@ -1712,12 +1809,52 @@ namespace HaruLauncher
             }
 
             bool isBbcPackage = File.Exists(Path.Combine(root, "bin", "bbc_mods.dll"));
-            bool isBinLayoutPackage = !isBbcPackage &&
+            bool isMenyooPackage = !isBbcPackage && Directory.Exists(Path.Combine(root, "menyooStuff")) &&
+                                   (File.Exists(Path.Combine(root, "dxgi.dll")) || Directory.Exists(Path.Combine(root, "bins")));
+            bool isBinLayoutPackage = !isBbcPackage && !isMenyooPackage &&
                                       (Directory.Exists(Path.Combine(root, "bin", "plugins")) ||
                                        Directory.Exists(Path.Combine(root, "bin", "scripts")));
-            bool isModsFolderPackage = !isBbcPackage && !isBinLayoutPackage &&
+            bool isModsFolderPackage = !isBbcPackage && !isMenyooPackage && !isBinLayoutPackage &&
                                        Directory.Exists(Path.Combine(root, "mods")) &&
                                        !File.Exists(Path.Combine(root, "GTM_Host.dll"));
+
+            if (isMenyooPackage)
+            {
+                string dllSrc = Path.Combine(root, "bins", "both", "MenyooDX12.dll");
+                if (!File.Exists(dllSrc)) dllSrc = Path.Combine(root, "dxgi.dll");
+                if (File.Exists(dllSrc)) desired["MenyooDX12.dll"] = dllSrc;
+
+                foreach (string f in files)
+                {
+                    string rel = f.Substring(root.Length).TrimStart('\\', '/').Replace('\\', '/');
+                    string lowerRel = rel.ToLowerInvariant();
+                    string name = Path.GetFileName(f);
+                    if (lowerRel.StartsWith("menyoostuff/"))
+                    {
+                        if (string.Equals(name, "menyooConfig.ini", StringComparison.OrdinalIgnoreCase)) continue;
+                        if (string.Equals(name, "menyooConfig.example.ini", StringComparison.OrdinalIgnoreCase))
+                        {
+                            additiveFiles[Path.Combine(modsDest, "menyooStuff", "menyooConfig.ini")] = f;
+                            continue;
+                        }
+                        desired[rel] = f;
+                    }
+                    else if (string.Equals(lowerRel, "config/names.json", StringComparison.OrdinalIgnoreCase) && !desired.ContainsKey("menyooStuff/names.json"))
+                    {
+                        desired["menyooStuff/names.json"] = f;
+                    }
+                    else if (string.Equals(lowerRel, "config/rvas.json", StringComparison.OrdinalIgnoreCase) && !desired.ContainsKey("menyooStuff/rvas.json"))
+                    {
+                        desired["menyooStuff/rvas.json"] = f;
+                    }
+                    else if (string.Equals(lowerRel, "config/menyooconfig.example.ini", StringComparison.OrdinalIgnoreCase))
+                    {
+                        string dstCfg = Path.Combine(modsDest, "menyooStuff", "menyooConfig.ini");
+                        if (!additiveFiles.ContainsKey(dstCfg)) additiveFiles[dstCfg] = f;
+                    }
+                }
+                return;
+            }
 
             if (isBbcPackage)
             {
@@ -1852,13 +1989,18 @@ namespace HaruLauncher
                     if (lowerRel.StartsWith("tests/") || lowerRel.StartsWith("helper/") ||
                         lowerRel.StartsWith("examples/") || lowerRel.StartsWith("sdk/"))
                         continue;
-                    if (lowerRel.StartsWith("scripts/") && (ext == ".luau" || ext == ".lua"))
+                    if (lowerRel.StartsWith("scripts/"))
                     {
                         string scriptRel = rel.Substring("scripts/".Length);
                         if (!scriptRel.StartsWith("examples/", StringComparison.OrdinalIgnoreCase) &&
                             !scriptRel.StartsWith("tests/", StringComparison.OrdinalIgnoreCase))
                         {
-                            desiredScripts[scriptRel] = f;
+                            bool isScriptCode = ext == ".luau" || ext == ".lua";
+                            bool isNestedAsset = scriptRel.Contains("/") &&
+                                                 !name.EndsWith("-README.txt", StringComparison.OrdinalIgnoreCase) &&
+                                                 !string.Equals(ext, ".md", StringComparison.OrdinalIgnoreCase);
+                            if (isScriptCode || isNestedAsset)
+                                desiredScripts[scriptRel] = f;
                         }
                         continue;
                     }
@@ -1995,6 +2137,7 @@ namespace HaruLauncher
                 {
                     HealInstalledModsPaths();
                     DeployModsToSingleBuild(buildId, buildDir, binDir, LocalMods.List());
+                    try { Achievements.SyncAllBuilds(); Achievements.ReconcileProgress(); } catch { }
 
                     // 4. Deploy Essential Mods in background if auto-essentials enabled & game closed
                     if (buildId != Builds.VodkaId && Json.Bool(Config.Get("essentials.auto", true), true) && Builds.GamePid == 0 && !AnyRunnerProcessOpen())
@@ -2117,6 +2260,8 @@ namespace HaruLauncher
             d["playingMinutes"] = (_playStartedUtc != DateTime.MinValue && pid != 0)
                 ? Math.Max(1, (int)(DateTime.UtcNow - _playStartedUtc).TotalMinutes) : 0;
             d["activeSave"] = activeSave;
+            try { d["achievementUnlocks"] = Achievements.ConsumeRecentUnlocks(); }
+            catch { d["achievementUnlocks"] = new List<Dictionary<string, object>>(); }
 
             lock (Events)
             {

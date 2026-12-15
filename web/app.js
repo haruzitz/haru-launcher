@@ -317,6 +317,7 @@ async function pollLiveSync() {
       if (prevRev > 0) {
         if (document.getElementById('view-saves').classList.contains('active')) loadSaves();
         if (document.getElementById('view-mods').classList.contains('active')) loadLocalMods();
+        if (document.getElementById('view-achievements')?.classList.contains('active')) loadAchievements(false);
         if (document.getElementById('view-graphics').classList.contains('active')) {
           const activeEl = document.activeElement;
           if (!activeEl || !activeEl.closest('#view-graphics select, #view-graphics input')) {
@@ -325,6 +326,10 @@ async function pollLiveSync() {
           }
         }
       }
+    }
+    if (Array.isArray(data.achievementUnlocks) && data.achievementUnlocks.length) {
+      data.achievementUnlocks.forEach(showAchievementUnlockToast);
+      if (document.getElementById('view-achievements')?.classList.contains('active')) loadAchievements(false);
     }
   } catch (_) {}
   finally { syncPollingBusy = false; }
@@ -420,6 +425,7 @@ function loadView(view) {
   if (view === 'builds' && (!state.builds.length || Date.now() - state.buildsLoadedAt > 5 * 60 * 1000)) loadBuilds();
   if (view === 'mods') { if (state.mods.length) renderMods(); else checkModNews(); loadLocalMods(); }
   if (view === 'saves') loadSaves();
+  if (view === 'achievements') loadAchievements(true);
   if (view === 'graphics') { loadGraphicsOverview(); refreshProfiles(); }
   if (view === 'optimizer') loadOptimizerPage();
   if (view === 'game') refreshProfiles();
@@ -2842,3 +2848,176 @@ function renderOptimizerPage() {
     loadHome();
   }, 20000);
 })();
+
+/* ------------------------------ achievements ------------------------------ */
+
+let achState = null;
+let achFilter = 'all';
+let achPollTimer = null;
+
+function showAchievementUnlockToast(item) {
+  const pt = isPt();
+  const title = (pt ? item.namePt : item.nameEn) || item.namePt || item.nameEn || ('#' + item.id);
+  const desc = (pt ? item.descPt : item.descEn) || item.descPt || item.descEn || '';
+  const el = document.createElement('div');
+  el.className = 'ach-steam-toast';
+  el.innerHTML = `<div class="ach-toast-icon">🏆</div><div><small>${esc(tr('Achievement unlocked', 'Conquista desbloqueada'))}${item.points ? ' · ' + item.points + ' G' : ''}</small><strong>${esc(title)}</strong><span>${esc(desc)}</span></div>`;
+  document.body.appendChild(el);
+  setTimeout(() => { el.style.opacity = '0'; el.style.transition = 'opacity .35s'; setTimeout(() => el.remove(), 380); }, 5500);
+}
+
+async function loadAchievements(checkRemote = false) {
+  try {
+    const data = await api('/api/achievements' + (checkRemote ? '?check=1' : ''));
+    achState = data;
+    renderAchievements(data);
+    if (Array.isArray(data.recentUnlocks) && data.recentUnlocks.length) {
+      data.recentUnlocks.forEach(showAchievementUnlockToast);
+    }
+    if (data.downloading && !achPollTimer) {
+      achPollTimer = setInterval(async () => {
+        const cur = await api('/api/achievements');
+        achState = cur;
+        renderAchievements(cur);
+        if (!cur.downloading) {
+          clearInterval(achPollTimer);
+          achPollTimer = null;
+          if (cur.downloadError) toast(cur.downloadError, 'err');
+          else if (cur.installed) toast(tr('Local Achievements ready!', 'Local Achievements instalado e sincronizado!'), 'ok');
+        }
+      }, 900);
+    }
+  } catch (e) {
+    const g = document.getElementById('achGrid');
+    if (g) g.innerHTML = `<div class="empty-state">${esc(e.message)}</div>`;
+  }
+}
+
+function renderAchievements(d) {
+  const pt = isPt();
+  const btn = document.getElementById('achInstallBtn');
+  const toggle = document.getElementById('achEnabledToggle');
+  const dl = document.getElementById('achDlStatus');
+  if (toggle) toggle.checked = d.enabled !== false;
+  if (btn) {
+    btn.disabled = !!d.downloading;
+    if (d.downloading) btn.textContent = (d.downloadPercent || 0) + '% · ' + tr('Downloading…', 'Baixando…');
+    else if (!d.installed) btn.textContent = tr('Install Local Achievements', 'Instalar Local Achievements') + (d.latestVersion ? ' (' + d.latestVersion + ')' : '');
+    else if (d.updateAvailable) btn.textContent = tr('Update to ', 'Atualizar para ') + d.latestVersion;
+    else btn.textContent = tr('Installed · Reverify', 'Instalado · Verificar') + (d.version ? ' (' + d.version + ')' : '');
+  }
+  if (dl) {
+    dl.hidden = !d.downloading && !d.downloadError;
+    dl.textContent = d.downloadError ? d.downloadError : (d.downloadMsg || '');
+  }
+
+  document.getElementById('achHeroTitle').textContent = `${d.unlockedCount || 0} / ${d.totalCount || 0} ${tr('Achievements', 'Conquistas')}`;
+  const statusTxt = d.installed
+    ? (d.enabled ? tr('Active across all ports · F7 or Xbox/PS button in-game', 'Ativo em todos os ports · F7 ou botão Xbox/PS no jogo') : tr('Installed (disabled)', 'Instalado (desativado)'))
+    : tr('Install the mod to unlock overlays, 100% checklist and interactive map', 'Instale o mod para liberar o overlay, checklist 100% e mapa interativo');
+  document.getElementById('achHeroSub').textContent = `${Number(d.earnedPoints || 0).toLocaleString()} / ${Number(d.totalPoints || 0).toLocaleString()} G · ${statusTxt}`;
+  document.getElementById('achPctBadge').textContent = (d.completionPercent || 0) + '%';
+  document.getElementById('achBarFill').style.width = (d.completionPercent || 0) + '%';
+  document.getElementById('achTrophyIcon').textContent = (d.completionPercent >= 100) ? '👑' : '🏆';
+
+  const s = d.settings || {};
+  const setVal = (id, v) => { const el = document.getElementById(id); if (el && v != null) el.value = String(v); };
+  const setChk = (id, on) => { const el = document.getElementById(id); if (el) el.checked = on; };
+  setVal('achCfgTheme', s.popup_theme || 'own');
+  setVal('achCfgSound', s.sound_style || 'steam');
+  setVal('achCfgPos', s.popup_position || 'bottom-right');
+  setVal('achCfgLang', s.language || 'auto');
+  setVal('achCfgKey', s.key || 'F7');
+  setVal('achCfgVolume', s.volume || '100');
+  const volLbl = document.getElementById('achVolVal');
+  if (volLbl) volLbl.textContent = s.volume || '100';
+  setChk('achCfgPopup', s.popup !== 'off');
+  setChk('achCfgSoundOn', s.sound !== 'off');
+  setChk('achCfgSpoilers', s.hide_missions !== 'off');
+  setChk('achCfgPause', s.pause_game !== 'off');
+
+  renderAchievementsGrid();
+}
+
+function renderAchievementsGrid() {
+  const grid = document.getElementById('achGrid');
+  if (!grid || !achState) return;
+  const pt = isPt();
+  const q = (document.getElementById('achSearch')?.value || '').trim().toLowerCase();
+  const revealSecrets = !!document.getElementById('achShowSecrets')?.checked;
+
+  const list = (achState.items || []).filter(item => {
+    if (achFilter === 'unlocked' && !item.unlocked) return false;
+    if (achFilter === 'locked' && item.unlocked) return false;
+    if (achFilter === 'progress' && (item.unlocked || (item.percent || 0) <= 0)) return false;
+    if (q) {
+      const hay = ((item.namePt || '') + ' ' + (item.nameEn || '') + ' ' + (item.descPt || '') + ' ' + (item.descEn || '')).toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  if (!list.length) {
+    grid.innerHTML = `<div class="empty-state">${esc(tr('No achievements match this filter.', 'Nenhuma conquista corresponde a esse filtro.'))}</div>`;
+    return;
+  }
+
+  grid.innerHTML = list.map(item => {
+    const hide = item.secret && !item.unlocked && !revealSecrets;
+    const title = hide ? tr('Secret achievement', 'Conquista secreta') : ((pt ? item.namePt : item.nameEn) || item.namePt || item.nameEn);
+    const desc = hide ? tr('Keep playing to reveal details.', 'Continue jogando para revelar os detalhes.') : ((pt ? item.descPt : item.descEn) || item.descPt || item.descEn);
+    const when = item.unlocked && item.unlockedAt ? new Date(item.unlockedAt * 1000).toLocaleDateString(pt ? 'pt-BR' : 'en-US') : '';
+    return `<article class="ach-card ${item.unlocked ? 'unlocked' : ''}">
+      <div class="ach-card-icon">${item.unlocked ? '🏆' : (hide ? '🔒' : '🎯')}</div>
+      <div class="ach-card-body">
+        <div class="ach-card-top"><strong>${esc(title)}</strong><span class="ach-pts">${item.points ? item.points + ' G' : ''}</span></div>
+        <p class="ach-card-desc">${esc(desc)}</p>
+        <div class="ach-card-foot">
+          <progress max="100" value="${item.percent || 0}"></progress>
+          <span class="ach-date">${when ? esc(when) : ((item.percent || 0) + '%')}</span>
+        </div>
+      </div>
+    </article>`;
+  }).join('');
+}
+
+document.getElementById('achFilters')?.addEventListener('click', e => {
+  const btn = e.target.closest('[data-ach-filter]');
+  if (!btn) return;
+  achFilter = btn.getAttribute('data-ach-filter');
+  document.querySelectorAll('#achFilters .filter-pill').forEach(b => b.classList.toggle('active', b === btn));
+  renderAchievementsGrid();
+});
+document.getElementById('achSearch')?.addEventListener('input', renderAchievementsGrid);
+document.getElementById('achShowSecrets')?.addEventListener('change', renderAchievementsGrid);
+document.getElementById('achCfgVolume')?.addEventListener('input', e => {
+  const lbl = document.getElementById('achVolVal');
+  if (lbl) lbl.textContent = e.target.value;
+});
+document.getElementById('achInstallBtn')?.addEventListener('click', async () => {
+  const res = await api('/api/achievements/install', { method: 'POST', body: {} });
+  if (!res.ok) { toast(res.error || 'Erro', 'err'); return; }
+  toast(tr('Downloading Local Achievements from GitHub…', 'Baixando Local Achievements do GitHub…'), 'ok');
+  loadAchievements(false);
+});
+document.getElementById('achEnabledToggle')?.addEventListener('change', async e => {
+  const res = await api('/api/achievements/toggle', { method: 'POST', body: { enabled: e.target.checked } });
+  toast(res.ok ? (e.target.checked ? tr('Enabled across ports.', 'Conquistas ativadas nos ports.') : tr('Disabled (progress kept).', 'Desativado (progresso mantido).')) : (res.error || 'Erro'), res.ok ? 'ok' : 'err');
+  loadAchievements(false);
+});
+document.getElementById('achSaveCfgBtn')?.addEventListener('click', async () => {
+  const body = {
+    popup_theme: document.getElementById('achCfgTheme').value,
+    sound_style: document.getElementById('achCfgSound').value,
+    popup_position: document.getElementById('achCfgPos').value,
+    language: document.getElementById('achCfgLang').value,
+    key: document.getElementById('achCfgKey').value,
+    volume: document.getElementById('achCfgVolume').value,
+    popup: document.getElementById('achCfgPopup').checked ? 'on' : 'off',
+    sound: document.getElementById('achCfgSoundOn').checked ? 'on' : 'off',
+    hide_missions: document.getElementById('achCfgSpoilers').checked ? 'on' : 'off',
+    pause_game: document.getElementById('achCfgPause').checked ? 'on' : 'off'
+  };
+  const res = await api('/api/achievements/settings', { method: 'POST', body });
+  toast(res.ok ? res.message : (res.error || 'Erro'), res.ok ? 'ok' : 'err');
+});
