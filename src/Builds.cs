@@ -55,7 +55,7 @@ namespace HaruLauncher
                 }
                 catch (ArgumentException) { }
             }
-            foreach (string name in new[] { "clancy", "larp", "vodka", "kovak", "tequila", "MiniXS", "whiskey-hybrid", "whiskey-hybrid-compat", "Kelvaroq", "kelvaroq", "kelvaroq-cli", VodkaId })
+            foreach (string name in new[] { "clancy", "larp", "vodka", "kovak", "tequila", "MiniXS", "whiskey-hybrid", "whiskey-hybrid-compat", "Kelvaroq", "kelvaroq", "kelvaroq-cli", "kelvaroq-engine", "victory-amd", "victory", VodkaId })
                 foreach (var game in Process.GetProcessesByName(name))
                     using (game)
                         if (!game.HasExited) throw new IOException("Feche o jogo antes de continuar.");
@@ -294,7 +294,8 @@ namespace HaruLauncher
             {
                 string leaf = Path.GetFileName(exePath);
                 if (string.Equals(leaf, "Kelvaroq.exe", StringComparison.OrdinalIgnoreCase) ||
-                    string.Equals(leaf, "kelvaroq-cli.exe", StringComparison.OrdinalIgnoreCase))
+                    string.Equals(leaf, "kelvaroq-cli.exe", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(leaf, "kelvaroq-engine.exe", StringComparison.OrdinalIgnoreCase))
                     return true;
                 string kDir = Kelvaroq.InstallDir();
                 if (!string.IsNullOrEmpty(kDir))
@@ -311,12 +312,25 @@ namespace HaruLauncher
             return false;
         }
 
+        internal static bool IsVictoryBogdyBuild(string buildId, string exePath)
+        {
+            if (!string.IsNullOrEmpty(buildId) &&
+                (buildId.IndexOf("victory-bogdy", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                 buildId.IndexOf("victory", StringComparison.OrdinalIgnoreCase) >= 0))
+                return true;
+            string exe = ResolveExePath(buildId, exePath);
+            if (string.IsNullOrEmpty(exe)) return false;
+            string leaf = Path.GetFileName(exe).ToLowerInvariant();
+            return leaf == "victory-amd.exe" || leaf == "victory.exe" || leaf == "victory-bogdy.exe";
+        }
+
         private static readonly object PrefixCacheLock = new object();
         private static readonly Dictionary<string, string> RunnerPrefixCache = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         internal static string DetectRunnerEnvPrefix(string buildId, string exePath)
         {
             if (IsKelvaroqBuild(buildId, exePath)) return "";
+            if (IsVictoryBogdyBuild(buildId, exePath)) return "VICTORY_";
             if (!string.IsNullOrEmpty(buildId))
             {
                 if (string.Equals(buildId, "clancy", StringComparison.OrdinalIgnoreCase) ||
@@ -394,6 +408,7 @@ namespace HaruLauncher
         internal static bool UsesLarpCliProtocol(string buildId, string exePath)
         {
             if (IsKelvaroqBuild(buildId, exePath)) return false;
+            if (IsVictoryBogdyBuild(buildId, exePath)) return true;
             if (string.Equals(buildId, "clancy", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(buildId, "kaique", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(buildId, "larpcity", StringComparison.OrdinalIgnoreCase) ||
@@ -2173,6 +2188,7 @@ namespace HaruLauncher
 
             string arguments = extraArgs ?? "";
             bool isKelvaroq = IsKelvaroqBuild(buildId, exe);
+            bool isKelvaroqEngine = isKelvaroq && string.Equals(Path.GetFileName(exe), "kelvaroq-engine.exe", StringComparison.OrdinalIgnoreCase);
             string buildRoot = buildId == VodkaId
                 ? Workspace.BuildFolder(VodkaId)
                 : (isKelvaroq && Directory.Exists(Kelvaroq.InstallDir()) && !Directory.Exists(Path.Combine(Paths.Builds, buildId))
@@ -2184,7 +2200,8 @@ namespace HaruLauncher
             bool catalogVodka = !externalVodka && !isKelvaroq && IsVodkaBuild(buildId);
             bool whiskeyHybrid = !externalVodka && !isKelvaroq && !catalogVodka && IsWhiskeyHybridBuild(buildId, exe);
             bool miniXs = !externalVodka && !isKelvaroq && !catalogVodka && !whiskeyHybrid && IsMiniXsBuild(buildId, exe);
-            bool kovakOrFork = !externalVodka && !isKelvaroq && !catalogVodka && !whiskeyHybrid && !miniXs &&
+            bool victoryBogdy = !externalVodka && !isKelvaroq && !catalogVodka && !whiskeyHybrid && !miniXs && IsVictoryBogdyBuild(buildId, exe);
+            bool kovakOrFork = !externalVodka && !isKelvaroq && !catalogVodka && !whiskeyHybrid && !miniXs && !victoryBogdy &&
                 (IsKovakBuild(buildId, exe) || (runnerPrefix.Length > 0 && !string.Equals(runnerPrefix, "CLANCY_", StringComparison.OrdinalIgnoreCase) && !larp));
             bool larpCli = !isKelvaroq && UsesLarpCliProtocol(buildId, exe);
 
@@ -2197,17 +2214,31 @@ namespace HaruLauncher
             string budgetArgs = "";
             if (isKelvaroq)
             {
-                string cliExe = Kelvaroq.FindCliExecutable(Kelvaroq.InstallDir());
-                if (!string.IsNullOrWhiteSpace(extraArgs) && cliExe.Length > 0 && File.Exists(cliExe))
+                if (isKelvaroqEngine)
                 {
-                    exe = cliExe;
-                    arguments = extraArgs.Trim();
+                    string cfgConsole = Graphics.ConsoleTargetFor(buildId);
+                    int vramMb = Json.Int(Json.PathGetRaw(hwReport, "gpu.vramMb"), 0);
+                    string consoleArg = (cfgConsole == "series-s" || cfgConsole == "series-x")
+                        ? cfgConsole
+                        : ((vramMb > 0 && vramMb <= 8700) ? "series-s" : "series-x");
+                    arguments = "run \"" + gameExe.Replace("\"", "\\\"") + "\" --console " + consoleArg + " --execute -- -skipToIIS" +
+                        (string.IsNullOrWhiteSpace(extraArgs) ? "" : " " + extraArgs.Trim());
+                    workingDirectory = Path.GetDirectoryName(exe);
                 }
                 else
                 {
-                    arguments = "";
+                    string cliExe = Kelvaroq.FindCliExecutable(Kelvaroq.InstallDir());
+                    if (!string.IsNullOrWhiteSpace(extraArgs) && cliExe.Length > 0 && File.Exists(cliExe))
+                    {
+                        exe = cliExe;
+                        arguments = extraArgs.Trim();
+                    }
+                    else
+                    {
+                        arguments = "";
+                    }
+                    workingDirectory = Path.GetDirectoryName(exe);
                 }
-                workingDirectory = Path.GetDirectoryName(exe);
             }
             else if (larpCli)
             {
@@ -2219,7 +2250,7 @@ namespace HaruLauncher
                 string cfgConsole = Graphics.ConsoleTargetFor(buildId);
                 string consoleArg = (cfgConsole == "series-s" || cfgConsole == "series-x")
                     ? cfgConsole
-                    : ((externalVodka || catalogVodka || whiskeyHybrid || miniXs || kovakOrFork) ? "series-s" : "series-x");
+                    : ((externalVodka || catalogVodka || whiskeyHybrid || miniXs || victoryBogdy || kovakOrFork) ? "series-s" : "series-x");
                 arguments = "run \"" + gameExe.Replace("\"", "\\\"") + "\" --execute --console " + consoleArg +
                     (string.IsNullOrWhiteSpace(extraArgs) ? "" : " " + extraArgs);
                 if (!externalVodka)
@@ -2230,7 +2261,7 @@ namespace HaruLauncher
                         !string.Equals(Path.GetFullPath(Path.Combine(buildRoot, "mods")).TrimEnd('\\'),
                                        Path.GetFullPath(Path.Combine(Path.GetDirectoryName(exe), "mods")).TrimEnd('\\'),
                                        StringComparison.OrdinalIgnoreCase);
-                    workingDirectory = (catalogVodka || whiskeyHybrid || miniXs)
+                    workingDirectory = (catalogVodka || whiskeyHybrid || miniXs || victoryBogdy)
                         ? Path.GetDirectoryName(exe)
                         : (kovakOrFork && !hasRootMods ? Path.GetDirectoryName(exe) : buildRoot);
                 }
@@ -2251,7 +2282,7 @@ namespace HaruLauncher
                 Saves.SyncProfile(buildId, true);
                 if (!externalVodka && !isKelvaroq) Graphics.SyncForLaunch(buildId);
                 if (!externalVodka) LiveSync.SyncModsToAllBuilds("pre-launch");
-                if (!isKelvaroq) SyncTrueKeysVodkaOption(gameFolder, externalVodka || catalogVodka || whiskeyHybrid || miniXs || kovakOrFork);
+                if (!isKelvaroq) SyncTrueKeysVodkaOption(gameFolder, externalVodka || catalogVodka || whiskeyHybrid || miniXs || victoryBogdy || kovakOrFork);
                 Optimizer.PrepareForLaunch(buildId);
                 string launchExe = isKelvaroq ? exe : EnsureGtmHostExeAlias(exe);
                 ProcessStartInfo psi = new ProcessStartInfo(launchExe);
@@ -2264,18 +2295,50 @@ namespace HaruLauncher
                 psi.EnvironmentVariables["VICELAUNCH_OPTIMIZED"] = "1";
                 psi.EnvironmentVariables["GTA6_GAME_DIR"] = gameFolder;
                 if (online) psi.EnvironmentVariables["VICELAUNCH_ONLINE"] = "1";
-                if (!isKelvaroq)
+                if (isKelvaroqEngine)
+                {
+                    psi.EnvironmentVariables["KELVAROQ_GAME_DIR"] = gameFolder;
+                    bool portableKel = Directory.Exists(Path.Combine(Paths.Builds, buildId));
+                    psi.EnvironmentVariables["KELVAROQ_DATA_DIR"] = portableKel ? Path.Combine(buildRoot, "data") : Kelvaroq.DataDir();
+                    psi.EnvironmentVariables["KELVAROQ_CACHE_DIR"] = portableKel ? Path.Combine(buildRoot, "cache") : Path.Combine(Kelvaroq.DataDir(), "cache");
+                    string kFsr = Path.Combine(workingDirectory, "fsr");
+                    if (Directory.Exists(kFsr)) psi.EnvironmentVariables["KELVAROQ_FSR_PATH"] = kFsr;
+                    string kXess = Path.Combine(workingDirectory, "xess");
+                    if (Directory.Exists(kXess)) psi.EnvironmentVariables["KELVAROQ_XESS_PATH"] = kXess;
+                    string gpuName = Json.Str(Json.PathGetRaw(hwReport, "gpu.name"), "");
+                    string gpuVendor = Hardware.VendorOf(gpuName);
+                    bool rtx = gpuVendor == "nvidia" && gpuName.IndexOf("RTX", StringComparison.OrdinalIgnoreCase) >= 0;
+                    string kSl = Path.Combine(workingDirectory, "streamline");
+                    if (rtx && Directory.Exists(kSl)) psi.EnvironmentVariables["KELVAROQ_DLSS_PATH"] = kSl;
+                    string kModsEnv = Kelvaroq.ActiveModsEnvValue();
+                    if (kModsEnv.Length > 0) psi.EnvironmentVariables["KELVAROQ_MODS"] = kModsEnv;
+                }
+                else if (!isKelvaroq)
                 {
                     if (externalVodka) ConfigureVodka(psi, hwReport);
                     else if (catalogVodka) ConfigureVodkaForProfileWithPrefix(psi, hwReport, buildRoot, "LARP_");
                     else if (whiskeyHybrid) ConfigureWhiskeyHybrid(psi, hwReport, buildRoot);
                     else if (miniXs) ConfigureMiniXS(psi, hwReport, buildRoot);
+                    else if (victoryBogdy)
+                    {
+                        ConfigureVodkaForProfileWithPrefix(psi, hwReport, buildRoot, "VICTORY_");
+                        psi.EnvironmentVariables["BOGDY_CRASH_MINIDUMP"] = "1";
+                        string gpuName = Json.Str(Json.PathGetRaw(hwReport, "gpu.name"), "");
+                        string gpuVendor = Hardware.VendorOf(gpuName);
+                        int vramMb = Json.Int(Json.PathGetRaw(hwReport, "gpu.vramMb"), 0);
+                        if (gpuVendor == "amd" && vramMb > 0 && vramMb <= 8700)
+                        {
+                            psi.EnvironmentVariables["BOGDY_PIPELINE_FAMILY"] = "1";
+                            psi.EnvironmentVariables["BOGDY_PIPELINE_HOLD"] = "drawn";
+                            psi.EnvironmentVariables["VICTORY_VRAM_SAVING"] = "1";
+                        }
+                    }
                     else if (kovakOrFork) ConfigureVodkaForProfileWithPrefix(psi, hwReport, buildRoot, string.IsNullOrEmpty(runnerPrefix) ? "LARP_" : runnerPrefix);
                     else if (File.Exists(Path.Combine(Path.GetDirectoryName(exe),"shvi","plugins","NativeSettings.asi"))){
                         psi.EnvironmentVariables["LARP_DATA_DIR"]=Path.Combine(buildRoot,"data");
                         psi.EnvironmentVariables["LARP_CONTROLS_INI"]=Path.Combine(buildRoot,"controls.ini");
                     }
-                    if (larpCli && !externalVodka && !catalogVodka && !whiskeyHybrid && !miniXs && !kovakOrFork)
+                    if (larpCli && !externalVodka && !catalogVodka && !whiskeyHybrid && !miniXs && !victoryBogdy && !kovakOrFork)
                     {
                         psi.EnvironmentVariables["LARP_GAME_DIR"] = gameFolder;
                         psi.EnvironmentVariables["LARP_DATA_DIR"] = Path.Combine(buildRoot, "data");
@@ -2294,7 +2357,7 @@ namespace HaruLauncher
                         if (metricsFile.Length > 0) psi.EnvironmentVariables["CLANCY_METRICS"] = metricsFile;
                     }
                 }
-                if (!isKelvaroq && (string.Equals(buildId, "clancy", StringComparison.OrdinalIgnoreCase) || (larpCli && !externalVodka && !catalogVodka && !whiskeyHybrid && !miniXs && !kovakOrFork)) && Optimizer.IsAutoEnabled)
+                if (!isKelvaroq && (string.Equals(buildId, "clancy", StringComparison.OrdinalIgnoreCase) || (larpCli && !externalVodka && !catalogVodka && !whiskeyHybrid && !miniXs && !victoryBogdy && !kovakOrFork)) && Optimizer.IsAutoEnabled)
                 {
                     int vramMb = Json.Int(Json.PathGetRaw(hwReport, "gpu.vramMb"), 0);
                     int ramMb = Json.Int(Json.PathGetRaw(hwReport, "ram.totalMb"), 16384);

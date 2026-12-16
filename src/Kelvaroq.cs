@@ -140,9 +140,47 @@ namespace HaruLauncher
 
         public static string ModsDir()
         {
-            string data = DataDir();
-            if (string.IsNullOrEmpty(data)) return "";
-            return Path.Combine(data, "mods");
+            string envData = Environment.GetEnvironmentVariable("HARU_KELVAROQ_DATA");
+            if (!string.IsNullOrEmpty(envData))
+            {
+                string trimmed = envData.Trim();
+                if (trimmed == "0" || string.Equals(trimmed, "off", StringComparison.OrdinalIgnoreCase))
+                    return "";
+                return Path.Combine(Path.GetFullPath(trimmed), "mods");
+            }
+
+            if (IsIsolatedTestRoot()) return "";
+
+            string localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            if (string.IsNullOrEmpty(localApp)) return "";
+            return Path.Combine(localApp, "Kelvaroq", "mods");
+        }
+
+        public static string ActiveModsEnvValue()
+        {
+            string modsDir = ModsDir();
+            if (string.IsNullOrEmpty(modsDir) || !Directory.Exists(modsDir)) return "";
+
+            bool achActive = Achievements.Enabled && Achievements.Installed;
+            List<string> dlls = new List<string>();
+            try
+            {
+                foreach (string f in Directory.GetFiles(modsDir, "*.dll", SearchOption.TopDirectoryOnly))
+                {
+                    string leaf = Path.GetFileName(f);
+                    if (string.Equals(leaf, "local_achievements.dll", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (achActive) dlls.Add(leaf);
+                        continue;
+                    }
+                    if (IncompatibleDllNames.Contains(leaf)) continue;
+                    dlls.Add(leaf);
+                }
+            }
+            catch { }
+
+            dlls.Sort(StringComparer.OrdinalIgnoreCase);
+            return string.Join(";", dlls.ToArray());
         }
 
         public static bool IsInstalled()
@@ -151,33 +189,63 @@ namespace HaruLauncher
             return !string.IsNullOrEmpty(dir) && !string.IsNullOrEmpty(BestExecutable(dir));
         }
 
+        public static string FindEngineExecutable(string installDir)
+        {
+            if (string.IsNullOrEmpty(installDir) || !Directory.Exists(installDir)) return "";
+            foreach (string rel in new[]
+            {
+                Path.Combine("native", "kelvaroq-engine.exe"),
+                Path.Combine(Path.Combine("bin", "native"), "kelvaroq-engine.exe"),
+                "kelvaroq-engine.exe"
+            })
+            {
+                string cand = Path.Combine(installDir, rel);
+                if (File.Exists(cand)) return cand;
+            }
+            return "";
+        }
+
         public static string FindLauncherExecutable(string installDir)
         {
             if (string.IsNullOrEmpty(installDir) || !Directory.Exists(installDir)) return "";
-            string direct = Path.Combine(installDir, "Kelvaroq.exe");
-            return File.Exists(direct) ? direct : "";
+            foreach (string rel in new[] { "Kelvaroq.exe", Path.Combine("bin", "Kelvaroq.exe") })
+            {
+                string direct = Path.Combine(installDir, rel);
+                if (File.Exists(direct)) return direct;
+            }
+            return "";
         }
 
         public static string FindCliExecutable(string installDir)
         {
             if (string.IsNullOrEmpty(installDir) || !Directory.Exists(installDir)) return "";
-            string direct = Path.Combine(installDir, "kelvaroq-cli.exe");
-            if (File.Exists(direct)) return direct;
-            string inNative = Path.Combine(installDir, "native", "kelvaroq-cli.exe");
-            return File.Exists(inNative) ? inNative : "";
+            foreach (string rel in new[]
+            {
+                "kelvaroq-cli.exe",
+                Path.Combine("bin", "kelvaroq-cli.exe"),
+                Path.Combine("native", "kelvaroq-cli.exe"),
+                Path.Combine(Path.Combine("bin", "native"), "kelvaroq-cli.exe")
+            })
+            {
+                string cand = Path.Combine(installDir, rel);
+                if (File.Exists(cand)) return cand;
+            }
+            return "";
         }
 
         public static string BestExecutable(string installDir)
         {
             if (string.IsNullOrEmpty(installDir) || !Directory.Exists(installDir)) return "";
+            string engine = FindEngineExecutable(installDir);
+            if (engine.Length > 0) return engine;
             string launcher = FindLauncherExecutable(installDir);
             if (launcher.Length > 0) return launcher;
             string cli = FindCliExecutable(installDir);
             if (cli.Length > 0) return cli;
 
-            string nativeDir = Path.Combine(installDir, "native");
-            if (Directory.Exists(nativeDir))
+            foreach (string nativeDir in new[] { Path.Combine(installDir, "native"), Path.Combine(Path.Combine(installDir, "bin"), "native") })
             {
+                if (!Directory.Exists(nativeDir)) continue;
                 try
                 {
                     foreach (string exe in Directory.GetFiles(nativeDir, "kelvaroq*.exe", SearchOption.TopDirectoryOnly))
@@ -222,6 +290,19 @@ namespace HaruLauncher
                     }
                     catch { }
                 }
+                foreach (string rn in new[] { Path.Combine(installDir, "RELEASE_NOTES.md"), Path.Combine(Path.Combine(installDir, "bin"), "RELEASE_NOTES.md") })
+                {
+                    if (!File.Exists(rn)) continue;
+                    try
+                    {
+                        foreach (string line in File.ReadAllLines(rn, Encoding.UTF8))
+                        {
+                            Match m = Regex.Match((line ?? "").Trim(), @"^#\s*Kelvaroq\s+([^\s]+)", RegexOptions.IgnoreCase);
+                            if (m.Success) return m.Groups[1].Value.Trim();
+                        }
+                    }
+                    catch { }
+                }
             }
 
             if (!string.IsNullOrEmpty(exePath) && File.Exists(exePath))
@@ -242,24 +323,39 @@ namespace HaruLauncher
         public static List<string> DiscoverSaveDataRoots()
         {
             List<string> roots = new List<string>();
-            string data = DataDir();
-            if (string.IsNullOrEmpty(data) || !Directory.Exists(data)) return roots;
-
             HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            ScanSaveRootsRecursive(data, 0, 4, roots, seen);
 
-            if (roots.Count == 0)
+            List<string> candidateBases = new List<string>();
+            string data = DataDir();
+            if (!string.IsNullOrEmpty(data) && Directory.Exists(data)) candidateBases.Add(data);
+            if (!IsIsolatedTestRoot())
             {
-                string directSaves = Path.Combine(data, "saves");
-                try
+                string localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                if (!string.IsNullOrEmpty(localApp))
                 {
-                    if (Directory.Exists(directSaves) && Directory.GetFiles(directSaves, "*", SearchOption.AllDirectories).Length > 0)
-                    {
-                        string norm = Path.GetFullPath(data);
-                        if (seen.Add(norm)) roots.Add(norm);
-                    }
+                    string localK = Path.Combine(localApp, "Kelvaroq");
+                    if (Directory.Exists(localK) && !candidateBases.Contains(localK))
+                        candidateBases.Add(localK);
                 }
-                catch { }
+            }
+
+            foreach (string baseDir in candidateBases)
+            {
+                int beforeCount = roots.Count;
+                ScanSaveRootsRecursive(baseDir, 0, 4, roots, seen);
+                if (roots.Count == beforeCount)
+                {
+                    string directSaves = Path.Combine(baseDir, "saves");
+                    try
+                    {
+                        if (Directory.Exists(directSaves) && Directory.GetFiles(directSaves, "*", SearchOption.AllDirectories).Length > 0)
+                        {
+                            string norm = Path.GetFullPath(baseDir);
+                            if (seen.Add(norm)) roots.Add(norm);
+                        }
+                    }
+                    catch { }
+                }
             }
             return roots;
         }

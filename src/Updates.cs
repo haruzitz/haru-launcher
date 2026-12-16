@@ -73,8 +73,13 @@ namespace HaruLauncher
                 status["repoUrl"] = Json.Str(Json.Opt(build, "repoUrl"), "");
                 status["updateState"] = "";
 
-                string repo = OwnerRepo(Json.Str(Json.Opt(build, "repoUrl"), ""));
-                if (repo.Length == 0)
+                string repoUrl = Json.Str(Json.Opt(build, "repoUrl"), "");
+                string repo = OwnerRepo(repoUrl);
+                string gh, gHost, gRepo;
+                LocalMods.NormalizeRepoSpec("", repoUrl, out gh, out gHost, out gRepo);
+                bool isGitea = repo.Length == 0 && !string.IsNullOrEmpty(gHost) && !string.IsNullOrEmpty(gRepo);
+
+                if (repo.Length == 0 && !isGitea)
                 {
                     status["state"] = "no-repo";
                     status["message"] = "Sem repositorio vinculado para comparar.";
@@ -83,8 +88,10 @@ namespace HaruLauncher
                     continue;
                 }
 
-                status["repo"] = repo;
-                Dictionary<string, object> release = Mods.LatestRelease(repo);
+                status["repo"] = isGitea ? (gHost + "/" + gRepo) : repo;
+                Dictionary<string, object> release = isGitea
+                    ? Mods.LatestBuildReleaseAny("", repoUrl, force)
+                    : Mods.LatestRelease(repo, force);
                 if (release == null)
                 {
                     status["state"] = "error";

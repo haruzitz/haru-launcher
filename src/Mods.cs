@@ -623,6 +623,82 @@ namespace HaruLauncher
             return assets;
         }
 
+        internal static Dictionary<string, object> LatestBuildReleaseAny(string repo, string repoUrl, bool forceRefresh)
+        {
+            string ghRepo;
+            string giteaHost;
+            string giteaOwnerRepo;
+            LocalMods.NormalizeRepoSpec(repo, repoUrl, out ghRepo, out giteaHost, out giteaOwnerRepo);
+
+            if (!string.IsNullOrEmpty(ghRepo))
+            {
+                Dictionary<string, object> ghRel = LatestRelease(ghRepo, forceRefresh);
+                if (ghRel != null) ghRel["resolvedRepo"] = ghRepo;
+                return ghRel;
+            }
+
+            if (string.IsNullOrEmpty(giteaHost) || string.IsNullOrEmpty(giteaOwnerRepo))
+                return null;
+
+            try
+            {
+                string cachePath = Path.Combine(
+                    Paths.Ensure(Paths.Cache),
+                    "gitea-build-" + giteaHost.Replace('.', '_') + "-" + giteaOwnerRepo.Replace('/', '_') + ".json");
+
+                if (!forceRefresh && File.Exists(cachePath))
+                {
+                    FileInfo info = new FileInfo(cachePath);
+                    if (DateTime.Now - info.LastWriteTime < TimeSpan.FromMinutes(20))
+                    {
+                        Dictionary<string, object> cached = Json.Obj(Json.Parse(File.ReadAllText(cachePath)));
+                        if (cached != null && cached.Count > 0) return cached;
+                    }
+                }
+
+                string apiUrl = "https://" + giteaHost + "/api/v1/repos/" + giteaOwnerRepo + "/releases?limit=10";
+                string raw = Net.Get(apiUrl, 20000);
+                if (!string.IsNullOrEmpty(raw))
+                {
+                    foreach (Dictionary<string, object> cand in Json.List(Json.Parse(raw)))
+                    {
+                        if (Json.Bool(Json.Opt(cand, "draft"), false)) continue;
+                        string tag = Json.Str(Json.Opt(cand, "tag_name"), "");
+                        string low = tag.ToLowerInvariant();
+                        if (low.Length == 0 ||
+                            low.StartsWith("launcher-") ||
+                            low.StartsWith("deps-") ||
+                            low.StartsWith("engine-catalog") ||
+                            low.StartsWith("catalog"))
+                            continue;
+
+                        List<Dictionary<string, object>> assets = new List<Dictionary<string, object>>();
+                        foreach (Dictionary<string, object> a in Json.List(Json.Opt(cand, "assets")))
+                        {
+                            string dl = Json.Str(Json.Opt(a, "browser_download_url"), "");
+                            if (dl.Length == 0) continue;
+                            assets.Add(new Dictionary<string, object>
+                            {
+                                { "name", Json.Str(Json.Opt(a, "name"), Path.GetFileName(dl)) },
+                                { "size", Json.Int(Json.Opt(a, "size"), 0) },
+                                { "browser_download_url", dl },
+                                { "download_count", Json.Int(Json.Opt(a, "download_count"), 0) }
+                            });
+                        }
+                        Dictionary<string, object> rel = new Dictionary<string, object>();
+                        rel["tag_name"] = tag;
+                        rel["assets"] = assets;
+                        rel["resolvedRepo"] = giteaHost + "/" + giteaOwnerRepo;
+                        try { File.WriteAllText(cachePath, Json.Serialize(rel)); } catch { }
+                        return rel;
+                    }
+                }
+            }
+            catch { }
+
+            return null;
+        }
+
         internal static Dictionary<string, object> LatestReleaseAny(string repo, string repoUrl, bool forceRefresh)
         {
             string ghRepo;

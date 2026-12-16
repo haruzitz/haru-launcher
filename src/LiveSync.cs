@@ -444,7 +444,7 @@ namespace HaruLauncher
 
         private static bool AnyRunnerProcessOpen()
         {
-            foreach (string name in new[] { "clancy", "larp", "vodka", "vodka-custom", "kovak", "tequila", "whiskey-hybrid", "whiskey-hybrid-compat", "minixs", "victory", "sherex", "donnie", "kelvaroq", "kelvaroq-cli" })
+            foreach (string name in new[] { "clancy", "larp", "vodka", "vodka-custom", "kovak", "tequila", "whiskey-hybrid", "whiskey-hybrid-compat", "minixs", "victory", "victory-amd", "sherex", "donnie", "kelvaroq", "kelvaroq-cli", "kelvaroq-engine" })
             {
                 try
                 {
@@ -1857,6 +1857,7 @@ namespace HaruLauncher
                             (Directory.Exists(Path.Combine(d, "scripts")) && Directory.GetFiles(Path.Combine(d, "scripts"), "*.luau", SearchOption.AllDirectories).Length > 0) ||
                             Directory.Exists(Path.Combine(d, "bin", "plugins")) ||
                             Directory.Exists(Path.Combine(d, "bin", "scripts")) ||
+                            Directory.Exists(Path.Combine(d, "bin", "mods")) ||
                             File.Exists(Path.Combine(d, "mods", "LeonidaVoices.asi")) ||
                             File.Exists(Path.Combine(d, "GTM_Host.dll")))
                         {
@@ -1923,7 +1924,8 @@ namespace HaruLauncher
                                    (File.Exists(Path.Combine(root, "dxgi.dll")) || Directory.Exists(Path.Combine(root, "bins")));
             bool isBinLayoutPackage = !isBbcPackage && !isMenyooPackage &&
                                       (Directory.Exists(Path.Combine(root, "bin", "plugins")) ||
-                                       Directory.Exists(Path.Combine(root, "bin", "scripts")));
+                                       Directory.Exists(Path.Combine(root, "bin", "scripts")) ||
+                                       Directory.Exists(Path.Combine(root, "bin", "mods")));
             bool isModsFolderPackage = !isBbcPackage && !isMenyooPackage && !isBinLayoutPackage &&
                                        Directory.Exists(Path.Combine(root, "mods")) &&
                                        !File.Exists(Path.Combine(root, "GTM_Host.dll"));
@@ -2024,6 +2026,15 @@ namespace HaruLauncher
                     else if (lowerRel.StartsWith("bin/scripts/"))
                     {
                         desiredScripts[rel.Substring("bin/scripts/".Length)] = f;
+                    }
+                    else if (lowerRel.StartsWith("bin/mods/"))
+                    {
+                        string subRel = rel.Substring("bin/mods/".Length);
+                        if (name.EndsWith(".ini", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(name, "settings.txt", StringComparison.OrdinalIgnoreCase))
+                            additiveFiles[Path.Combine(modsDest, subRel.Replace('/', '\\'))] = f;
+                        else
+                            desired[subRel] = f;
                     }
                 }
                 return;

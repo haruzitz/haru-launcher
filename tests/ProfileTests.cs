@@ -845,6 +845,38 @@ class ProfileTests
                   Json.Str(Json.Opt(kCrash, "module"), "") == "KelvaroqEngine.dll" &&
                   Json.Str(Json.Opt(kCrash, "summary"), "").Length > 0,
                   "Crash Doctor parses %APPDATA%\\Kelvaroq\\crash-*.txt reports");
+
+            string kEngine = Path.Combine(kDir, "native", "kelvaroq-engine.exe");
+            Touch(kEngine);
+            Check(string.Equals(Kelvaroq.FindEngineExecutable(kDir), Path.GetFullPath(kEngine), StringComparison.OrdinalIgnoreCase) &&
+                  string.Equals(Kelvaroq.BestExecutable(kDir), Path.GetFullPath(kEngine), StringComparison.OrdinalIgnoreCase),
+                  "Kelvaroq.BestExecutable prefers native/kelvaroq-engine.exe over Kelvaroq.exe");
+
+            string kRnDir = Path.Combine(Paths.Root, "kelvaroq-rn");
+            Touch(Path.Combine(kRnDir, "bin", "native", "kelvaroq-engine.exe"));
+            File.WriteAllText(Path.Combine(kRnDir, "bin", "RELEASE_NOTES.md"), "# Kelvaroq 0.3.1-test.46\n");
+            Check(Kelvaroq.ReadVersion(kRnDir, "") == "0.3.1-test.46",
+                  "Kelvaroq.ReadVersion parses # Kelvaroq <version> from bin/RELEASE_NOTES.md");
+
+            string activeMods = Kelvaroq.ActiveModsEnvValue();
+            Check(activeMods.Contains("phonemod-v4.1.dll") &&
+                  activeMods.Contains("sample_native.dll") &&
+                  activeMods.Contains("local_achievements.dll") &&
+                  !activeMods.Contains("dxgi.dll") &&
+                  !activeMods.Contains("xinput1_4.dll") &&
+                  !activeMods.Contains("vise_core.dll"),
+                  "Kelvaroq.ActiveModsEnvValue lists safe DLLs + local_achievements.dll and excludes proxies");
+
+            string vExe = Path.Combine(Paths.Builds, "victory-bogdy", "bin", "victory-amd.exe");
+            Touch(vExe);
+            var isVictory = (bool)typeof(Builds).GetMethod("IsVictoryBogdyBuild", BindingFlags.Static | BindingFlags.NonPublic)
+                .Invoke(null, new object[] { "victory-bogdy", vExe });
+            var vPrefix = (string)typeof(Builds).GetMethod("DetectRunnerEnvPrefix", BindingFlags.Static | BindingFlags.NonPublic)
+                .Invoke(null, new object[] { "victory-bogdy", vExe });
+            var vLarp = (bool)typeof(Builds).GetMethod("UsesLarpCliProtocol", BindingFlags.Static | BindingFlags.NonPublic)
+                .Invoke(null, new object[] { "victory-bogdy", vExe });
+            Check(isVictory && vPrefix == "VICTORY_" && vLarp,
+                  "Victory Bogdy uses VICTORY_ env prefix and LARP CLI protocol");
         }
         finally
         {

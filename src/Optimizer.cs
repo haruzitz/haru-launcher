@@ -621,7 +621,7 @@ namespace HaruLauncher
 
         private static readonly string[] GameRunnerNames = {
             "vodka", "vodka-custom", "kovak", "tequila", "whiskey-hybrid", "whiskey-hybrid-compat", "clancy", "larp", "larp-amd", "larp-xmem", "minixs",
-            "kelvaroq", "kelvaroq-cli", "victory", "revictory", "victory-xmem", "victory-bogdy", "jaxe", "miranda",
+            "kelvaroq", "kelvaroq-cli", "kelvaroq-engine", "victory-amd", "victory", "revictory", "victory-xmem", "victory-bogdy", "jaxe", "miranda",
             "vesper", "justcity", "darner", "mandy", "oceandrive", "cnf", "sherex",
             "donnie", "gta6", "gta6-win64", "game_scarlett_master"
         };
@@ -1931,7 +1931,7 @@ namespace HaruLauncher
             }
 
             string[] preferred = {
-                "clancy.exe", "vodka.exe", "kelvaroq.exe", "kelvaroq-cli.exe", "kovak.exe", "tequila.exe", "whiskey-hybrid.exe", "whiskey-hybrid-compat.exe",
+                "clancy.exe", "vodka.exe", "kelvaroq-engine.exe", "kelvaroq.exe", "kelvaroq-cli.exe", "victory-amd.exe", "kovak.exe", "tequila.exe", "whiskey-hybrid.exe", "whiskey-hybrid-compat.exe",
                 "larp.exe", "larp-amd.exe", "larp-xmem.exe",
                 "minixs.exe", "victory.exe", "revictory.exe", "victory-xmem.exe", "victory-bogdy.exe",
                 "jaxe.exe", "miranda.exe", "vesper.exe", "justcity.exe", "darner.exe",
