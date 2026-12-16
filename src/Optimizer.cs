@@ -281,18 +281,42 @@ namespace HaruLauncher
             };
             try
             {
-                string crashDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ViceSuite", "ViceCrash");
-                if (!Directory.Exists(crashDir)) return res;
-
                 FileInfo newest = null;
-                foreach (string ext in new[] { "*.json", "*.log" })
+                bool isKelvaroqCrash = false;
+
+                string crashDir = Kelvaroq.IsIsolatedTestRoot()
+                    ? ""
+                    : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ViceSuite", "ViceCrash");
+                if (!string.IsNullOrEmpty(crashDir) && Directory.Exists(crashDir))
                 {
-                    foreach (string f in Directory.GetFiles(crashDir, ext, SearchOption.AllDirectories))
+                    foreach (string ext in new[] { "*.json", "*.log" })
                     {
-                        FileInfo fi = new FileInfo(f);
-                        if (newest == null || fi.LastWriteTimeUtc > newest.LastWriteTimeUtc) newest = fi;
+                        foreach (string f in Directory.GetFiles(crashDir, ext, SearchOption.AllDirectories))
+                        {
+                            FileInfo fi = new FileInfo(f);
+                            if (newest == null || fi.LastWriteTimeUtc > newest.LastWriteTimeUtc)
+                            {
+                                newest = fi;
+                                isKelvaroqCrash = false;
+                            }
+                        }
                     }
                 }
+
+                string kLogsDir = Kelvaroq.LogsDir();
+                if (!string.IsNullOrEmpty(kLogsDir) && Directory.Exists(kLogsDir))
+                {
+                    foreach (string f in Directory.GetFiles(kLogsDir, "crash-*.txt", SearchOption.TopDirectoryOnly))
+                    {
+                        FileInfo fi = new FileInfo(f);
+                        if (newest == null || fi.LastWriteTimeUtc > newest.LastWriteTimeUtc)
+                        {
+                            newest = fi;
+                            isKelvaroqCrash = true;
+                        }
+                    }
+                }
+
                 if (newest == null) return res;
                 double ageDays = (DateTime.UtcNow - newest.LastWriteTimeUtc).TotalDays;
                 if (maxAgeDays > 0 && ageDays > maxAgeDays) return res;
@@ -358,7 +382,12 @@ namespace HaruLauncher
                             t.StartsWith("reason=", StringComparison.OrdinalIgnoreCase) ||
                             t.IndexOf("Exception", StringComparison.OrdinalIgnoreCase) >= 0 ||
                             t.IndexOf("Probable", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                            t.IndexOf("DRED", StringComparison.OrdinalIgnoreCase) >= 0)
+                            t.IndexOf("DRED", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            (isKelvaroqCrash && (t.IndexOf("Fatal", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                                t.IndexOf("Crash", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                                t.IndexOf("Error", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                                t.IndexOf("DXGI", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                                t.IndexOf("0xC000", StringComparison.OrdinalIgnoreCase) >= 0)))
                         {
                             summary = t.Length > 140 ? t.Substring(0, 140) : t;
                             break;
@@ -378,9 +407,11 @@ namespace HaruLauncher
                         break;
                     }
                 }
-                if (summary.Length == 0) summary = "Relatório de crash registrado pelo ViceCrash.";
+                if (summary.Length == 0)
+                    summary = isKelvaroqCrash ? "Relatório de crash registrado pelo Kelvaroq." : "Relatório de crash registrado pelo ViceCrash.";
 
                 res["found"] = true;
+                res["source"] = isKelvaroqCrash ? "Kelvaroq" : "ViceCrash";
                 res["at"] = newest.LastWriteTime.ToString("dd/MM HH:mm", CultureInfo.InvariantCulture);
                 res["ageSeconds"] = Math.Max(0, (long)(DateTime.UtcNow - newest.LastWriteTimeUtc).TotalSeconds);
                 res["summary"] = summary;
@@ -590,7 +621,7 @@ namespace HaruLauncher
 
         private static readonly string[] GameRunnerNames = {
             "vodka", "vodka-custom", "kovak", "tequila", "whiskey-hybrid", "whiskey-hybrid-compat", "clancy", "larp", "larp-amd", "larp-xmem", "minixs",
-            "victory", "revictory", "victory-xmem", "victory-bogdy", "jaxe", "miranda",
+            "kelvaroq", "kelvaroq-cli", "victory", "revictory", "victory-xmem", "victory-bogdy", "jaxe", "miranda",
             "vesper", "justcity", "darner", "mandy", "oceandrive", "cnf", "sherex",
             "donnie", "gta6", "gta6-win64", "game_scarlett_master"
         };
@@ -1536,6 +1567,18 @@ namespace HaruLauncher
             }
 
             string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            if ((string.IsNullOrEmpty(buildId) || buildId == Kelvaroq.BuildId) && Kelvaroq.IsInstalled())
+            {
+                string kData = Kelvaroq.DataDir();
+                if (!string.IsNullOrEmpty(kData) && Directory.Exists(kData))
+                {
+                    foreach (string c in new[] { "cache", "shaders", "pipelines", @"cache\pipelines", @"cache\shaders" })
+                    {
+                        string kp = Path.Combine(kData, c);
+                        if (Directory.Exists(kp) && !folders.Contains(kp)) folders.Add(kp);
+                    }
+                }
+            }
             string[] localCandidates =
             {
                 @"Rockstar Games\GTA VI",
@@ -1888,7 +1931,7 @@ namespace HaruLauncher
             }
 
             string[] preferred = {
-                "clancy.exe", "vodka.exe", "kovak.exe", "tequila.exe", "whiskey-hybrid.exe", "whiskey-hybrid-compat.exe",
+                "clancy.exe", "vodka.exe", "kelvaroq.exe", "kelvaroq-cli.exe", "kovak.exe", "tequila.exe", "whiskey-hybrid.exe", "whiskey-hybrid-compat.exe",
                 "larp.exe", "larp-amd.exe", "larp-xmem.exe",
                 "minixs.exe", "victory.exe", "revictory.exe", "victory-xmem.exe", "victory-bogdy.exe",
                 "jaxe.exe", "miranda.exe", "vesper.exe", "justcity.exe", "darner.exe",

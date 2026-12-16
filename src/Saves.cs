@@ -1066,6 +1066,14 @@ namespace HaruLauncher
                     Add(roots, Path.Combine(build, "saves"));
                 }
             }
+            if (Kelvaroq.IsInstalled())
+            {
+                foreach (string kRoot in Kelvaroq.DiscoverSaveDataRoots())
+                {
+                    Add(roots, Path.Combine(kRoot, "saves"));
+                    Add(roots, kRoot);
+                }
+            }
             return roots;
         }
 

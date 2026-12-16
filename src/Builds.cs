@@ -55,7 +55,7 @@ namespace HaruLauncher
                 }
                 catch (ArgumentException) { }
             }
-            foreach (string name in new[] { "clancy", "larp", "vodka", "kovak", "tequila", "MiniXS", "whiskey-hybrid", "whiskey-hybrid-compat", VodkaId })
+            foreach (string name in new[] { "clancy", "larp", "vodka", "kovak", "tequila", "MiniXS", "whiskey-hybrid", "whiskey-hybrid-compat", "Kelvaroq", "kelvaroq", "kelvaroq-cli", VodkaId })
                 foreach (var game in Process.GetProcessesByName(name))
                     using (game)
                         if (!game.HasExited) throw new IOException("Feche o jogo antes de continuar.");
@@ -80,12 +80,14 @@ namespace HaruLauncher
                 if (Json.Str(Json.Opt(build, "id"), "") == buildId)
                     runner = Json.Str(Json.Opt(build, "exe"), "");
             bool clancy = buildId == "clancy";
+            bool kelvaroq = IsKelvaroqBuild(buildId, runner);
             return new Dictionary<string, object>
             {
-                { "game", game.Length > 0 && File.Exists(Path.Combine(game, "game_scarlett_master.exe")) },
+                { "game", (game.Length > 0 && File.Exists(Path.Combine(game, "game_scarlett_master.exe"))) || kelvaroq },
                 { "build", File.Exists(runner) },
-                { "directX", !clancy || File.Exists(Path.Combine(Paths.Builds, "clancy", "bin", "D3D12", "D3D12Core.dll")) },
-                { "clancy", clancy }
+                { "directX", kelvaroq || !clancy || File.Exists(Path.Combine(Paths.Builds, "clancy", "bin", "D3D12", "D3D12Core.dll")) },
+                { "clancy", clancy },
+                { "kelvaroq", kelvaroq }
             };
         }
 
@@ -282,11 +284,39 @@ namespace HaruLauncher
             return string.Equals(Path.GetFileName(exe), "MiniXS.exe", StringComparison.OrdinalIgnoreCase);
         }
 
+        internal static bool IsKelvaroqBuild(string buildId, string exePath)
+        {
+            if (!string.IsNullOrEmpty(buildId) &&
+                (string.Equals(buildId, Kelvaroq.BuildId, StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(buildId, "kelvaroq-private", StringComparison.OrdinalIgnoreCase)))
+                return true;
+            if (!string.IsNullOrEmpty(exePath))
+            {
+                string leaf = Path.GetFileName(exePath);
+                if (string.Equals(leaf, "Kelvaroq.exe", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(leaf, "kelvaroq-cli.exe", StringComparison.OrdinalIgnoreCase))
+                    return true;
+                string kDir = Kelvaroq.InstallDir();
+                if (!string.IsNullOrEmpty(kDir))
+                {
+                    try
+                    {
+                        string normExe = Path.GetFullPath(exePath);
+                        string normDir = Path.GetFullPath(kDir).TrimEnd('\\') + Path.DirectorySeparatorChar;
+                        if (normExe.StartsWith(normDir, StringComparison.OrdinalIgnoreCase)) return true;
+                    }
+                    catch { }
+                }
+            }
+            return false;
+        }
+
         private static readonly object PrefixCacheLock = new object();
         private static readonly Dictionary<string, string> RunnerPrefixCache = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         internal static string DetectRunnerEnvPrefix(string buildId, string exePath)
         {
+            if (IsKelvaroqBuild(buildId, exePath)) return "";
             if (!string.IsNullOrEmpty(buildId))
             {
                 if (string.Equals(buildId, "clancy", StringComparison.OrdinalIgnoreCase) ||
@@ -363,6 +393,7 @@ namespace HaruLauncher
 
         internal static bool UsesLarpCliProtocol(string buildId, string exePath)
         {
+            if (IsKelvaroqBuild(buildId, exePath)) return false;
             if (string.Equals(buildId, "clancy", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(buildId, "kaique", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(buildId, "larpcity", StringComparison.OrdinalIgnoreCase) ||
@@ -415,82 +446,136 @@ namespace HaruLauncher
                     { "saveCount", CountFiles(Path.Combine(profile, "data", "7952987A", "saves")) }
                 });
             }
-            if (!Directory.Exists(Paths.Builds)) return result;
-
-            foreach (string dir in Directory.GetDirectories(Paths.Builds))
+            bool hasKelvaroq = false;
+            if (Directory.Exists(Paths.Builds))
             {
-                string id = Path.GetFileName(dir);
-                if (string.Equals(id, VodkaId, StringComparison.OrdinalIgnoreCase) || id.StartsWith("_", StringComparison.Ordinal)) continue;
-                Dictionary<string, object> manifest = new Dictionary<string, object>();
-                string manifestPath = Path.Combine(dir, "build.json");
-                if (File.Exists(manifestPath))
+                foreach (string dir in Directory.GetDirectories(Paths.Builds))
                 {
-                    try { manifest = Json.Obj(Json.Parse(File.ReadAllText(manifestPath))); }
-                    catch { manifest = new Dictionary<string, object>(); }
-                }
-
-                Dictionary<string, object> entry = new Dictionary<string, object>();
-                entry["id"] = id;
-                entry["name"] = Json.Str(Json.Opt(manifest, "name"), PrettyName(id));
-                entry["path"] = dir;
-                entry["size"] = DirectorySizeSafe(dir);
-                try
-                {
-                    DirectoryInfo info = new DirectoryInfo(dir);
-                    entry["modified"] = info.LastWriteTime.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
-                }
-                catch { entry["modified"] = ""; }
-                entry["origin"] = Json.Str(Json.Opt(manifest, "origin"), "");
-                string externalRoot = Json.Str(Json.Opt(manifest, "root"), "");
-                if (externalRoot.Length == 0) externalRoot = dir;
-                entry["root"] = externalRoot;
-                entry["repoUrl"] = Json.Str(Json.Opt(manifest, "repoUrl"), "");
-                entry["saveTransfer"] = id == "clancy" || id == "kaique" || id == "larpcity" ||
-                    IsLarpCity("", Json.Str(entry["repoUrl"], ""));
-                entry["version"] = Json.Str(Json.Opt(manifest, "version"), "");
-                entry["previousVersion"] = Updates.PreviousVersion(id);
-
-                string exe = Json.Str(Json.Opt(manifest, "exe"), "");
-                string expectedExe = "";
-                if (id == "clancy") expectedExe = Path.Combine(dir, "bin", "clancy.exe");
-                else if (id == "kaique") expectedExe = Path.Combine(dir, "bin", "clancy.exe");
-                else if (id == "larpcity") expectedExe = Path.Combine(dir, "bin", "larp.exe");
-                else if (id == "gta6") expectedExe = Path.Combine(dir, "game_scarlett_master.exe");
-                if (File.Exists(expectedExe)) exe = expectedExe;
-                if (exe.Length > 0 && !File.Exists(exe))
-                {
-                    string leaf = Path.GetFileName(exe);
-                    string[] relocated = Directory.GetFiles(dir, leaf, SearchOption.AllDirectories);
-                    if (relocated.Length > 0)
+                    string id = Path.GetFileName(dir);
+                    if (string.Equals(id, VodkaId, StringComparison.OrdinalIgnoreCase) || id.StartsWith("_", StringComparison.Ordinal)) continue;
+                    Dictionary<string, object> manifest = new Dictionary<string, object>();
+                    string manifestPath = Path.Combine(dir, "build.json");
+                    if (File.Exists(manifestPath))
                     {
-                        exe = relocated[0];
-                        manifest["exe"] = exe;
-                        try { File.WriteAllText(manifestPath, Json.Serialize(manifest)); } catch { }
+                        try { manifest = Json.Obj(Json.Parse(File.ReadAllText(manifestPath))); }
+                        catch { manifest = new Dictionary<string, object>(); }
                     }
+
+                    Dictionary<string, object> entry = new Dictionary<string, object>();
+                    entry["id"] = id;
+                    entry["name"] = Json.Str(Json.Opt(manifest, "name"), PrettyName(id));
+                    entry["path"] = dir;
+                    entry["size"] = DirectorySizeSafe(dir);
+                    try
+                    {
+                        DirectoryInfo info = new DirectoryInfo(dir);
+                        entry["modified"] = info.LastWriteTime.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+                    }
+                    catch { entry["modified"] = ""; }
+                    entry["origin"] = Json.Str(Json.Opt(manifest, "origin"), "");
+                    string externalRoot = Json.Str(Json.Opt(manifest, "root"), "");
+                    if (externalRoot.Length == 0) externalRoot = dir;
+                    entry["root"] = externalRoot;
+                    entry["repoUrl"] = Json.Str(Json.Opt(manifest, "repoUrl"), "");
+                    entry["saveTransfer"] = id == "clancy" || id == "kaique" || id == "larpcity" ||
+                        IsLarpCity("", Json.Str(entry["repoUrl"], ""));
+                    entry["version"] = Json.Str(Json.Opt(manifest, "version"), "");
+                    entry["previousVersion"] = Updates.PreviousVersion(id);
+
+                    string exe = Json.Str(Json.Opt(manifest, "exe"), "");
+                    string expectedExe = "";
+                    if (id == "clancy") expectedExe = Path.Combine(dir, "bin", "clancy.exe");
+                    else if (id == "kaique") expectedExe = Path.Combine(dir, "bin", "clancy.exe");
+                    else if (id == "larpcity") expectedExe = Path.Combine(dir, "bin", "larp.exe");
+                    else if (id == "gta6") expectedExe = Path.Combine(dir, "game_scarlett_master.exe");
+                    if (File.Exists(expectedExe)) exe = expectedExe;
+                    if (exe.Length > 0 && !File.Exists(exe))
+                    {
+                        string leaf = Path.GetFileName(exe);
+                        string[] relocated = Directory.GetFiles(dir, leaf, SearchOption.AllDirectories);
+                        if (relocated.Length > 0)
+                        {
+                            exe = relocated[0];
+                            manifest["exe"] = exe;
+                            try { File.WriteAllText(manifestPath, Json.Serialize(manifest)); } catch { }
+                        }
+                    }
+                    if (exe.Length == 0 || !File.Exists(exe))
+                    {
+                        string found = Optimizer.FindGameExecutable(id);
+                        if (!string.IsNullOrEmpty(found) && File.Exists(found)) exe = found;
+                    }
+                    if (IsKelvaroqBuild(id, exe))
+                    {
+                        string kBest = Kelvaroq.BestExecutable(dir);
+                        if (kBest.Length > 0) exe = kBest;
+                        hasKelvaroq = true;
+                        entry["isKelvaroq"] = true;
+                        entry["dataDir"] = Kelvaroq.DataDir();
+                        entry["modsDir"] = Kelvaroq.ModsDir();
+                    }
+                    entry["exe"] = exe;
+                    bool hasExe = exe.Length > 0 && File.Exists(exe);
+                    entry["exeExists"] = hasExe;
+                    entry["saveTransfer"] = id == "clancy" || id == "kaique" || id == "larpcity" ||
+                        IsLarpCity("", Json.Str(entry["repoUrl"], "")) || (hasExe && id != VodkaId);
+                    bool versionKnown = Json.Str(Json.Opt(entry, "version"), "").Length > 0;
+                    if (!versionKnown && id == "clancy" && File.Exists(Path.Combine(dir, "VERSION")))
+                        entry["version"] = File.ReadAllText(Path.Combine(dir, "VERSION")).Trim();
+                    else if (!versionKnown && id == "kaique" && File.Exists(Path.Combine(dir, "bin", "clancy.exe")))
+                        entry["version"] = "local";
+                    else if (!versionKnown && id == "larpcity" && File.Exists(Path.Combine(dir, "BUILD.txt")))
+                        entry["version"] = File.ReadAllText(Path.Combine(dir, "BUILD.txt")).Trim();
+                    else if (!versionKnown && IsKelvaroqBuild(id, exe))
+                        entry["version"] = Kelvaroq.ReadVersion(dir, exe);
+                    entry["root"] = dir;
+                    entry["hasMods"] = Directory.Exists(Path.Combine(dir, "mods")) || Directory.Exists(Path.Combine(dir, "HaruLauncherMods"));
+                    entry["saveCount"] = CountFiles(Path.Combine(dir, "data", "7952987A", "saves")) + CountFiles(Path.Combine(dir, "saves"));
+                    entry["modCount"] = CountFiles(Path.Combine(dir, "mods")) + CountFiles(Path.Combine(dir, "HaruLauncherMods"));
+                    result.Add(entry);
                 }
-                if (exe.Length == 0 || !File.Exists(exe))
-                {
-                    string found = Optimizer.FindGameExecutable(id);
-                    if (!string.IsNullOrEmpty(found) && File.Exists(found)) exe = found;
-                }
-                entry["exe"] = exe;
-                bool hasExe = exe.Length > 0 && File.Exists(exe);
-                entry["exeExists"] = hasExe;
-                entry["saveTransfer"] = id == "clancy" || id == "kaique" || id == "larpcity" ||
-                    IsLarpCity("", Json.Str(entry["repoUrl"], "")) || (hasExe && id != VodkaId);
-                bool versionKnown = Json.Str(Json.Opt(entry, "version"), "").Length > 0;
-                if (!versionKnown && id == "clancy" && File.Exists(Path.Combine(dir, "VERSION")))
-                    entry["version"] = File.ReadAllText(Path.Combine(dir, "VERSION")).Trim();
-                else if (!versionKnown && id == "kaique" && File.Exists(Path.Combine(dir, "bin", "clancy.exe")))
-                    entry["version"] = "local";
-                else if (!versionKnown && id == "larpcity" && File.Exists(Path.Combine(dir, "BUILD.txt")))
-                    entry["version"] = File.ReadAllText(Path.Combine(dir, "BUILD.txt")).Trim();
-                entry["root"] = dir;
-                entry["hasMods"] = Directory.Exists(Path.Combine(dir, "mods")) || Directory.Exists(Path.Combine(dir, "HaruLauncherMods"));
-                entry["saveCount"] = CountFiles(Path.Combine(dir, "data", "7952987A", "saves")) + CountFiles(Path.Combine(dir, "saves"));
-                entry["modCount"] = CountFiles(Path.Combine(dir, "mods")) + CountFiles(Path.Combine(dir, "HaruLauncherMods"));
-                result.Add(entry);
             }
+
+            if (!hasKelvaroq && Kelvaroq.IsInstalled())
+            {
+                string kDir = Kelvaroq.InstallDir();
+                string kExe = Kelvaroq.BestExecutable(kDir);
+                string kData = Kelvaroq.DataDir();
+                string kMods = Kelvaroq.ModsDir();
+                List<string> kSaveRoots = Kelvaroq.DiscoverSaveDataRoots();
+                int kSaves = 0;
+                foreach (string sr in kSaveRoots)
+                {
+                    kSaves += CountFiles(Path.Combine(sr, "saves"));
+                    if (kSaves == 0) kSaves += CountFiles(sr);
+                }
+                string modified = "";
+                try { modified = new DirectoryInfo(kDir).LastWriteTime.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture); }
+                catch { }
+                result.Add(new Dictionary<string, object>
+                {
+                    { "id", Kelvaroq.BuildId },
+                    { "name", "Kelvaroq" },
+                    { "external", true },
+                    { "isKelvaroq", true },
+                    { "path", kDir },
+                    { "root", kDir },
+                    { "dataDir", kData },
+                    { "logsDir", Kelvaroq.LogsDir() },
+                    { "modsDir", kMods },
+                    { "repoUrl", Kelvaroq.SiteUrl },
+                    { "version", Kelvaroq.ReadVersion(kDir, kExe) },
+                    { "modified", modified },
+                    { "size", DirectorySizeSafe(kDir) },
+                    { "exe", kExe },
+                    { "exeExists", true },
+                    { "saveTransfer", kSaveRoots.Count > 0 },
+                    { "saveCount", kSaves },
+                    { "hasMods", !string.IsNullOrEmpty(kMods) && Directory.Exists(kMods) },
+                    { "modCount", CountFiles(kMods) }
+                });
+            }
+
             result.Sort(delegate (Dictionary<string, object> a, Dictionary<string, object> b)
             {
                 return Json.Str(Json.Opt(b, "modified"), "").CompareTo(Json.Str(Json.Opt(a, "modified"), ""));
@@ -1024,6 +1109,12 @@ namespace HaruLauncher
             if (string.IsNullOrEmpty(buildId) || string.Equals(buildId, VodkaId, StringComparison.OrdinalIgnoreCase))
             {
                 error = "External build / Build externa.";
+                return false;
+            }
+            if (string.Equals(buildId, Kelvaroq.BuildId, StringComparison.OrdinalIgnoreCase) &&
+                !Directory.Exists(Path.Combine(Paths.Builds, Kelvaroq.BuildId)))
+            {
+                error = "O Kelvaroq foi instalado pelo instalador oficial fora do Six Apples. Desinstale-o pelo Windows (Aplicativos Instalados).";
                 return false;
             }
             string registry = Workspace.BuildFolder(buildId);
@@ -2081,25 +2172,44 @@ namespace HaruLauncher
             }
 
             string arguments = extraArgs ?? "";
-            string buildRoot = buildId == VodkaId ? Workspace.BuildFolder(VodkaId) : Workspace.BuildFolder(buildId);
+            bool isKelvaroq = IsKelvaroqBuild(buildId, exe);
+            string buildRoot = buildId == VodkaId
+                ? Workspace.BuildFolder(VodkaId)
+                : (isKelvaroq && Directory.Exists(Kelvaroq.InstallDir()) && !Directory.Exists(Path.Combine(Paths.Builds, buildId))
+                    ? Kelvaroq.InstallDir()
+                    : Workspace.BuildFolder(buildId));
             string workingDirectory = Path.GetDirectoryName(exe);
-            string runnerPrefix = DetectRunnerEnvPrefix(buildId, exe);
+            string runnerPrefix = isKelvaroq ? "" : DetectRunnerEnvPrefix(buildId, exe);
             bool externalVodka = buildId == VodkaId;
-            bool catalogVodka = !externalVodka && IsVodkaBuild(buildId);
-            bool whiskeyHybrid = !externalVodka && !catalogVodka && IsWhiskeyHybridBuild(buildId, exe);
-            bool miniXs = !externalVodka && !catalogVodka && !whiskeyHybrid && IsMiniXsBuild(buildId, exe);
-            bool kovakOrFork = !externalVodka && !catalogVodka && !whiskeyHybrid && !miniXs &&
+            bool catalogVodka = !externalVodka && !isKelvaroq && IsVodkaBuild(buildId);
+            bool whiskeyHybrid = !externalVodka && !isKelvaroq && !catalogVodka && IsWhiskeyHybridBuild(buildId, exe);
+            bool miniXs = !externalVodka && !isKelvaroq && !catalogVodka && !whiskeyHybrid && IsMiniXsBuild(buildId, exe);
+            bool kovakOrFork = !externalVodka && !isKelvaroq && !catalogVodka && !whiskeyHybrid && !miniXs &&
                 (IsKovakBuild(buildId, exe) || (runnerPrefix.Length > 0 && !string.Equals(runnerPrefix, "CLANCY_", StringComparison.OrdinalIgnoreCase) && !larp));
-            bool larpCli = UsesLarpCliProtocol(buildId, exe);
+            bool larpCli = !isKelvaroq && UsesLarpCliProtocol(buildId, exe);
 
-            if (!externalVodka)
+            if (!externalVodka && !isKelvaroq)
             {
                 PreparePortDependencies(buildId, buildRoot, exe);
             }
 
             Dictionary<string, object> hwReport = Hardware.Report();
             string budgetArgs = "";
-            if (larpCli)
+            if (isKelvaroq)
+            {
+                string cliExe = Kelvaroq.FindCliExecutable(Kelvaroq.InstallDir());
+                if (!string.IsNullOrWhiteSpace(extraArgs) && cliExe.Length > 0 && File.Exists(cliExe))
+                {
+                    exe = cliExe;
+                    arguments = extraArgs.Trim();
+                }
+                else
+                {
+                    arguments = "";
+                }
+                workingDirectory = Path.GetDirectoryName(exe);
+            }
+            else if (larpCli)
             {
                 if (buildId == "clancy" || larp)
                 {
@@ -2137,13 +2247,13 @@ namespace HaruLauncher
                     string target=Json.Str(Json.Opt(m,"targetBuild"),"");
                     return target==""||target==buildId;
                 }))throw new IOException("Enable a compatible multiplayer mod / Ative um mod multiplayer compatível");
-                Essentials.BeforeLaunch(buildId,online);
-                Saves.SyncProfile(buildId,true);
-                if (!externalVodka) Graphics.SyncForLaunch(buildId);
+                if (!isKelvaroq) Essentials.BeforeLaunch(buildId, online);
+                Saves.SyncProfile(buildId, true);
+                if (!externalVodka && !isKelvaroq) Graphics.SyncForLaunch(buildId);
                 if (!externalVodka) LiveSync.SyncModsToAllBuilds("pre-launch");
-                SyncTrueKeysVodkaOption(gameFolder, externalVodka || catalogVodka || whiskeyHybrid || miniXs || kovakOrFork);
+                if (!isKelvaroq) SyncTrueKeysVodkaOption(gameFolder, externalVodka || catalogVodka || whiskeyHybrid || miniXs || kovakOrFork);
                 Optimizer.PrepareForLaunch(buildId);
-                string launchExe = EnsureGtmHostExeAlias(exe);
+                string launchExe = isKelvaroq ? exe : EnsureGtmHostExeAlias(exe);
                 ProcessStartInfo psi = new ProcessStartInfo(launchExe);
                 psi.WorkingDirectory = workingDirectory;
                 psi.UseShellExecute = false;
@@ -2154,34 +2264,37 @@ namespace HaruLauncher
                 psi.EnvironmentVariables["VICELAUNCH_OPTIMIZED"] = "1";
                 psi.EnvironmentVariables["GTA6_GAME_DIR"] = gameFolder;
                 if (online) psi.EnvironmentVariables["VICELAUNCH_ONLINE"] = "1";
-                if (externalVodka) ConfigureVodka(psi, hwReport);
-                else if (catalogVodka) ConfigureVodkaForProfileWithPrefix(psi, hwReport, buildRoot, "LARP_");
-                else if (whiskeyHybrid) ConfigureWhiskeyHybrid(psi, hwReport, buildRoot);
-                else if (miniXs) ConfigureMiniXS(psi, hwReport, buildRoot);
-                else if (kovakOrFork) ConfigureVodkaForProfileWithPrefix(psi, hwReport, buildRoot, string.IsNullOrEmpty(runnerPrefix) ? "LARP_" : runnerPrefix);
-                else if (File.Exists(Path.Combine(Path.GetDirectoryName(exe),"shvi","plugins","NativeSettings.asi"))){
-                    psi.EnvironmentVariables["LARP_DATA_DIR"]=Path.Combine(buildRoot,"data");
-                    psi.EnvironmentVariables["LARP_CONTROLS_INI"]=Path.Combine(buildRoot,"controls.ini");
-                }
-                if (larpCli && !externalVodka && !catalogVodka && !whiskeyHybrid && !miniXs && !kovakOrFork)
+                if (!isKelvaroq)
                 {
-                    psi.EnvironmentVariables["LARP_GAME_DIR"] = gameFolder;
-                    psi.EnvironmentVariables["LARP_DATA_DIR"] = Path.Combine(buildRoot, "data");
-                    psi.EnvironmentVariables["LARP_CACHE_DIR"] = Path.Combine(buildRoot, "cache");
-                    psi.EnvironmentVariables["LARP_CONTROLS_INI"] = Path.Combine(buildRoot, "controls.ini");
-                    string fsrDir = Path.Combine(Path.GetDirectoryName(exe), "fsr");
-                    if (Directory.Exists(fsrDir)) psi.EnvironmentVariables["LARP_FSR_PATH"] = fsrDir;
+                    if (externalVodka) ConfigureVodka(psi, hwReport);
+                    else if (catalogVodka) ConfigureVodkaForProfileWithPrefix(psi, hwReport, buildRoot, "LARP_");
+                    else if (whiskeyHybrid) ConfigureWhiskeyHybrid(psi, hwReport, buildRoot);
+                    else if (miniXs) ConfigureMiniXS(psi, hwReport, buildRoot);
+                    else if (kovakOrFork) ConfigureVodkaForProfileWithPrefix(psi, hwReport, buildRoot, string.IsNullOrEmpty(runnerPrefix) ? "LARP_" : runnerPrefix);
+                    else if (File.Exists(Path.Combine(Path.GetDirectoryName(exe),"shvi","plugins","NativeSettings.asi"))){
+                        psi.EnvironmentVariables["LARP_DATA_DIR"]=Path.Combine(buildRoot,"data");
+                        psi.EnvironmentVariables["LARP_CONTROLS_INI"]=Path.Combine(buildRoot,"controls.ini");
+                    }
+                    if (larpCli && !externalVodka && !catalogVodka && !whiskeyHybrid && !miniXs && !kovakOrFork)
+                    {
+                        psi.EnvironmentVariables["LARP_GAME_DIR"] = gameFolder;
+                        psi.EnvironmentVariables["LARP_DATA_DIR"] = Path.Combine(buildRoot, "data");
+                        psi.EnvironmentVariables["LARP_CACHE_DIR"] = Path.Combine(buildRoot, "cache");
+                        psi.EnvironmentVariables["LARP_CONTROLS_INI"] = Path.Combine(buildRoot, "controls.ini");
+                        string fsrDir = Path.Combine(Path.GetDirectoryName(exe), "fsr");
+                        if (Directory.Exists(fsrDir)) psi.EnvironmentVariables["LARP_FSR_PATH"] = fsrDir;
+                    }
+                    if (string.Equals(buildId, "clancy", StringComparison.OrdinalIgnoreCase))
+                    {
+                        psi.EnvironmentVariables["CLANCY_GAME_DIR"] = gameFolder;
+                        psi.EnvironmentVariables["CLANCY_DATA_DIR"] = Path.Combine(Paths.Builds, "clancy", "data");
+                        psi.EnvironmentVariables["CLANCY_CACHE_DIR"] = Path.Combine(Paths.Builds, "clancy", "cache");
+                        psi.EnvironmentVariables["CLANCY_DISPLAY_SIZE"] = "host";
+                        psi.EnvironmentVariables["CLANCY_FSR_PATH"] = Path.Combine(Paths.Builds, "clancy", "bin", "fsr");
+                        if (metricsFile.Length > 0) psi.EnvironmentVariables["CLANCY_METRICS"] = metricsFile;
+                    }
                 }
-                if (string.Equals(buildId, "clancy", StringComparison.OrdinalIgnoreCase))
-                {
-                    psi.EnvironmentVariables["CLANCY_GAME_DIR"] = gameFolder;
-                    psi.EnvironmentVariables["CLANCY_DATA_DIR"] = Path.Combine(Paths.Builds, "clancy", "data");
-                    psi.EnvironmentVariables["CLANCY_CACHE_DIR"] = Path.Combine(Paths.Builds, "clancy", "cache");
-                    psi.EnvironmentVariables["CLANCY_DISPLAY_SIZE"] = "host";
-                    psi.EnvironmentVariables["CLANCY_FSR_PATH"] = Path.Combine(Paths.Builds, "clancy", "bin", "fsr");
-                    if (metricsFile.Length > 0) psi.EnvironmentVariables["CLANCY_METRICS"] = metricsFile;
-                }
-                if ((string.Equals(buildId, "clancy", StringComparison.OrdinalIgnoreCase) || (larpCli && !externalVodka && !catalogVodka && !whiskeyHybrid && !miniXs && !kovakOrFork)) && Optimizer.IsAutoEnabled)
+                if (!isKelvaroq && (string.Equals(buildId, "clancy", StringComparison.OrdinalIgnoreCase) || (larpCli && !externalVodka && !catalogVodka && !whiskeyHybrid && !miniXs && !kovakOrFork)) && Optimizer.IsAutoEnabled)
                 {
                     int vramMb = Json.Int(Json.PathGetRaw(hwReport, "gpu.vramMb"), 0);
                     int ramMb = Json.Int(Json.PathGetRaw(hwReport, "ram.totalMb"), 16384);
@@ -2224,9 +2337,10 @@ namespace HaruLauncher
                     }
                 }
 
-                psi.CreateNoWindow = true;
-                psi.RedirectStandardOutput = true;
-                psi.RedirectStandardError = true;
+                bool redirectConsole = !isKelvaroq || !string.IsNullOrEmpty(arguments);
+                psi.CreateNoWindow = redirectConsole;
+                psi.RedirectStandardOutput = redirectConsole;
+                psi.RedirectStandardError = redirectConsole;
                 Process process = new Process { StartInfo = psi };
                 int session;
                 int pid;
@@ -2249,8 +2363,11 @@ namespace HaruLauncher
                         }
                         catch { consoleLogPath = ""; }
                     }
-                    process.OutputDataReceived += (sender, e) => WriteConsole(session, e.Data);
-                    process.ErrorDataReceived += (sender, e) => WriteConsole(session, e.Data);
+                    if (redirectConsole)
+                    {
+                        process.OutputDataReceived += (sender, e) => WriteConsole(session, e.Data);
+                        process.ErrorDataReceived += (sender, e) => WriteConsole(session, e.Data);
+                    }
                     try
                     {
                         if (!process.Start()) throw new InvalidOperationException("Não foi possível iniciar o processo.");
@@ -2258,10 +2375,13 @@ namespace HaruLauncher
                         gamePid = pid;
                         Optimizer.NotifyGameStarted(pid, buildId);
                         LauncherForm.SetGameMode(true);
-                        StartCompanionHelpers(buildId, Path.GetDirectoryName(exe), session, String.IsNullOrEmpty(metricsFile));
+                        if (!isKelvaroq) StartCompanionHelpers(buildId, Path.GetDirectoryName(exe), session, String.IsNullOrEmpty(metricsFile));
                         WriteConsole(session, "Processo iniciado · PID " + pid + (budgetArgs.Length > 0 ? " · VRAM Guard:" + budgetArgs : ""));
-                        process.BeginOutputReadLine();
-                        process.BeginErrorReadLine();
+                        if (redirectConsole)
+                        {
+                            process.BeginOutputReadLine();
+                            process.BeginErrorReadLine();
+                        }
                     }
                     catch (Exception ex)
                     {
@@ -2569,6 +2689,45 @@ namespace HaruLauncher
             {
                 WriteConsole(session, "[AI NPCs] Falha ao iniciar companion: " + ex.Message);
             }
+        }
+
+        public static Dictionary<string, object> DetectKelvaroq(string customPath)
+        {
+            if (!string.IsNullOrEmpty(customPath))
+            {
+                string trimmed = customPath.Trim();
+                if (!Directory.Exists(trimmed) || string.IsNullOrEmpty(Kelvaroq.BestExecutable(trimmed)))
+                {
+                    return new Dictionary<string, object>
+                    {
+                        { "ok", false },
+                        { "installed", false },
+                        { "error", "Pasta selecionada não contém Kelvaroq.exe ou kelvaroq-cli.exe." }
+                    };
+                }
+                Config.Set("kelvaroq.installDir", Path.GetFullPath(trimmed));
+            }
+
+            Dictionary<string, object> status = Kelvaroq.DetectStatus(true);
+            if (Json.Bool(Json.Opt(status, "installed"), false))
+            {
+                try
+                {
+                    LiveSync.SyncModsToAllBuilds("kelvaroq-detect");
+                    LiveSync.Reconcile("kelvaroq-detect");
+                    LiveSync.SetupWatchers();
+                }
+                catch (Exception ex) { Log.Write("kelvaroq.detect", ex.Message); }
+                status["message"] = "Kelvaroq detectado e vinculado! Saves, mods nativos e Conquistas 3.0 sincronizados.";
+            }
+            else
+            {
+                bool pub = Json.Bool(Json.Opt(status, "publicAvailable"), false);
+                status["message"] = pub
+                    ? "Kelvaroq público detectado em kelvaroq.eu/download/, mas ainda não está instalado neste PC."
+                    : "Kelvaroq ainda não está instalado neste PC (playtest fechado / aguardando lançamento público em kelvaroq.eu/download/).";
+            }
+            return status;
         }
 
         public static List<Dictionary<string, object>> MultiplayerMods()

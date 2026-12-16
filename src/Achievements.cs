@@ -425,36 +425,50 @@ namespace HaruLauncher
 
         // ------------------------------------------------------------------ Cross-Port Sync & Live Unlock Detection
 
+        private static string KelvaroqModsDirIfActive()
+        {
+            return Kelvaroq.IsInstalled() ? Kelvaroq.ModsDir() : "";
+        }
+
         private static List<string> AllPortAchievementFiles()
         {
             List<string> paths = new List<string>();
             HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            if (!Directory.Exists(Paths.Builds)) return paths;
-            foreach (Dictionary<string, object> b in Builds.Installed())
+            if (Directory.Exists(Paths.Builds))
             {
-                string bid = Json.Str(Json.Opt(b, "id"), "");
-                if (string.IsNullOrEmpty(bid)) continue;
-                string buildDir = Workspace.BuildFolder(bid);
-                if (!Directory.Exists(buildDir)) continue;
-                string exePath = Json.Str(Json.Opt(b, "exe"), "");
-                string binDir = Path.Combine(buildDir, "bin");
-                if (!Directory.Exists(binDir) && !string.IsNullOrEmpty(exePath) && File.Exists(exePath))
-                    binDir = Path.GetDirectoryName(exePath);
-
-                List<string> roots = new List<string>();
-                if (!string.IsNullOrEmpty(binDir) && Directory.Exists(binDir))
+                foreach (Dictionary<string, object> b in Builds.Installed())
                 {
-                    roots.Add(Path.Combine(binDir, "mods"));
-                }
-                string rootMods = Path.Combine(buildDir, "mods");
-                if (Directory.Exists(rootMods)) roots.Add(rootMods);
+                    string bid = Json.Str(Json.Opt(b, "id"), "");
+                    if (string.IsNullOrEmpty(bid)) continue;
+                    string exePath = Json.Str(Json.Opt(b, "exe"), "");
+                    if (Builds.IsKelvaroqBuild(bid, exePath)) continue;
+                    string buildDir = Workspace.BuildFolder(bid);
+                    if (!Directory.Exists(buildDir)) continue;
+                    string binDir = Path.Combine(buildDir, "bin");
+                    if (!Directory.Exists(binDir) && !string.IsNullOrEmpty(exePath) && File.Exists(exePath))
+                        binDir = Path.GetDirectoryName(exePath);
 
-                foreach (string mr in roots)
-                {
-                    string f = Path.Combine(mr, "Local-interactives", "local_achievements.txt");
-                    string norm = Path.GetFullPath(f);
-                    if (seen.Add(norm)) paths.Add(norm);
+                    List<string> roots = new List<string>();
+                    if (!string.IsNullOrEmpty(binDir) && Directory.Exists(binDir))
+                    {
+                        roots.Add(Path.Combine(binDir, "mods"));
+                    }
+                    string rootMods = Path.Combine(buildDir, "mods");
+                    if (Directory.Exists(rootMods)) roots.Add(rootMods);
+
+                    foreach (string mr in roots)
+                    {
+                        string f = Path.Combine(mr, "Local-interactives", "local_achievements.txt");
+                        string norm = Path.GetFullPath(f);
+                        if (seen.Add(norm)) paths.Add(norm);
+                    }
                 }
+            }
+            string kMods = KelvaroqModsDirIfActive();
+            if (!string.IsNullOrEmpty(kMods))
+            {
+                string kf = Path.GetFullPath(Path.Combine(kMods, "Local-interactives", "local_achievements.txt"));
+                if (seen.Add(kf)) paths.Add(kf);
             }
             return paths;
         }
@@ -472,14 +486,14 @@ namespace HaruLauncher
         {
             int count = 0;
             bool active = Enabled && Installed;
-            if (!Directory.Exists(Paths.Builds)) return 0;
 
             foreach (Dictionary<string, object> b in Builds.Installed())
             {
                 string bid = Json.Str(Json.Opt(b, "id"), "");
                 if (string.IsNullOrEmpty(bid)) continue;
-                string buildDir = Workspace.BuildFolder(bid);
                 string exePath = Json.Str(Json.Opt(b, "exe"), "");
+                if (Builds.IsKelvaroqBuild(bid, exePath)) continue;
+                string buildDir = Workspace.BuildFolder(bid);
                 string binDir = Path.Combine(buildDir, "bin");
                 if (!Directory.Exists(binDir) && !string.IsNullOrEmpty(exePath) && File.Exists(exePath))
                     binDir = Path.GetDirectoryName(exePath);
@@ -505,17 +519,9 @@ namespace HaruLauncher
                         string portFile = Path.Combine(modsDir, "Local-interactives", "local_achievements.txt");
                         if (!File.Exists(portFile))
                         {
-                            if (File.Exists(VaultFile))
-                            {
-                                Paths.Ensure(Path.GetDirectoryName(portFile));
-                                File.Copy(VaultFile, portFile, false);
-                            }
-                            else
-                            {
-                                EnsureVaultInitialized();
-                                Paths.Ensure(Path.GetDirectoryName(portFile));
-                                File.Copy(VaultFile, portFile, false);
-                            }
+                            if (!File.Exists(VaultFile)) EnsureVaultInitialized();
+                            Paths.Ensure(Path.GetDirectoryName(portFile));
+                            File.Copy(VaultFile, portFile, false);
                         }
                         count++;
                     }
@@ -530,6 +536,45 @@ namespace HaruLauncher
                     {
                         try { File.Delete(destDll); } catch { }
                     }
+                }
+            }
+
+            string kModsDir = KelvaroqModsDirIfActive();
+            if (!string.IsNullOrEmpty(kModsDir))
+            {
+                Paths.Ensure(kModsDir);
+                string destDll = Path.Combine(kModsDir, "local_achievements.dll");
+                if (active)
+                {
+                    try
+                    {
+                        bool needWrite = !File.Exists(destDll) ||
+                                         new FileInfo(destDll).Length != new FileInfo(DllPath).Length;
+                        if (needWrite)
+                        {
+                            if (File.Exists(destDll)) File.Delete(destDll);
+                            if (!Native.CreateHardLink(destDll, DllPath, IntPtr.Zero))
+                            {
+                                File.Copy(DllPath, destDll, true);
+                            }
+                        }
+                        string kFile = Path.Combine(kModsDir, "Local-interactives", "local_achievements.txt");
+                        if (!File.Exists(kFile))
+                        {
+                            if (!File.Exists(VaultFile)) EnsureVaultInitialized();
+                            Paths.Ensure(Path.GetDirectoryName(kFile));
+                            File.Copy(VaultFile, kFile, false);
+                        }
+                        count++;
+                    }
+                    catch (Exception ex)
+                    {
+                        Log.Write("achievements.sync", "kelvaroq -> " + ex.Message);
+                    }
+                }
+                else if (File.Exists(destDll))
+                {
+                    try { File.Delete(destDll); } catch { }
                 }
             }
             return count;
@@ -642,8 +687,9 @@ namespace HaruLauncher
                         {
                             string bid = Json.Str(Json.Opt(b, "id"), "");
                             if (string.IsNullOrEmpty(bid)) continue;
-                            string buildDir = Workspace.BuildFolder(bid);
                             string exePath = Json.Str(Json.Opt(b, "exe"), "");
+                            if (Builds.IsKelvaroqBuild(bid, exePath)) continue;
+                            string buildDir = Workspace.BuildFolder(bid);
                             string binDir = Path.Combine(buildDir, "bin");
                             if (!Directory.Exists(binDir) && !string.IsNullOrEmpty(exePath) && File.Exists(exePath))
                                 binDir = Path.GetDirectoryName(exePath);
@@ -657,6 +703,21 @@ namespace HaruLauncher
                                 if (!string.Equals(curPort, finalText, StringComparison.Ordinal))
                                 {
                                     AtomicWriteText(portFile, finalText);
+                                }
+                            }
+                            catch { }
+                        }
+
+                        string kModsReconcile = KelvaroqModsDirIfActive();
+                        if (!string.IsNullOrEmpty(kModsReconcile) && Directory.Exists(kModsReconcile))
+                        {
+                            string kFile = Path.Combine(kModsReconcile, "Local-interactives", "local_achievements.txt");
+                            try
+                            {
+                                string curK = File.Exists(kFile) ? SharedReadText(kFile) : "";
+                                if (!string.Equals(curK, finalText, StringComparison.Ordinal))
+                                {
+                                    AtomicWriteText(kFile, finalText);
                                 }
                             }
                             catch { }

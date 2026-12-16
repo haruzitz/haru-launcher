@@ -116,14 +116,18 @@ namespace HaruLauncher
             foreach (Dictionary<string, object> project in projects)
             {
                 string name = Json.Str(Json.Opt(project, "name"), "desconhecido");
+                string id = Slug(name);
+                string status = Json.Str(Json.Opt(project, "status"), "");
+                bool comingSoon = Json.Bool(Json.Opt(project, "comingSoon"), false);
                 Dictionary<string, object> entry = new Dictionary<string, object>();
-                entry["id"] = Slug(name);
+                entry["id"] = id;
                 entry["name"] = name;
                 entry["author"] = Json.Str(Json.Opt(project, "author"), "");
                 entry["source"] = "buildwatch";
                 entry["score"] = Json.Int(Json.Opt(project, "score"), 0);
                 entry["sourceRank"] = ++sourceRank;
-                entry["status"] = Json.Str(Json.Opt(project, "status"), "");
+                entry["status"] = status;
+                entry["comingSoon"] = comingSoon;
                 entry["verified"] = Json.Bool(Json.Opt(project, "verified"), false);
                 entry["vendor"] = VendorList(Json.Opt(project, "vendor"));
                 entry["os"] = Json.Str(Json.Opt(project, "os"), "windows");
@@ -164,6 +168,16 @@ namespace HaruLauncher
                     });
                 }
                 entry["images"] = images;
+                if (id == "kelvaroq-private" || id == "kelvaroq" || name.IndexOf("kelvaroq", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    entry["isKelvaroq"] = true;
+                    entry["installedId"] = Kelvaroq.BuildId;
+                    entry["downloadUrl"] = Kelvaroq.DownloadUrl;
+                    entry["docsUrl"] = Kelvaroq.DocsUrl;
+                    entry["gitUrl"] = Kelvaroq.GitUrl;
+                    entry["comingSoon"] = comingSoon || string.Equals(status, "private", StringComparison.OrdinalIgnoreCase);
+                    entry["kelvaroqLocal"] = Kelvaroq.DetectStatus(false);
+                }
                 result.Add(entry);
             }
 
@@ -429,7 +443,8 @@ namespace HaruLauncher
 
         private static bool HasRecommendationEvidence(Dictionary<string, object> build, string vendor, int vram, int ram)
         {
-            if (vendor == "unknown" || vram <= 0 || ram <= 0 ||
+            if (Json.Bool(Json.Opt(build, "comingSoon"), false) ||
+                vendor == "unknown" || vram <= 0 || ram <= 0 ||
                 !VendorList(Json.Opt(build, "vendor")).Contains(vendor) ||
                 !string.Equals(Json.Str(Json.Opt(build, "status"), ""), "playable", StringComparison.OrdinalIgnoreCase) ||
                 Json.Bool(Json.Opt(build, "nuked"), false) ||

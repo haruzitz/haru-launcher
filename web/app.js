@@ -117,6 +117,7 @@ function portPhotoIndex(id) {
   if (!id) return -1;
   const idx = ids.indexOf(id);
   if (idx >= 0) return idx;
+  if (id === 'kelvaroq') return 0;
   if (id === 'vodka-custom') return 1;
   return Array.from(String(id)).reduce((v, c) => (v * 31 + c.charCodeAt(0)) % ids.length, 0);
 }
@@ -651,9 +652,11 @@ function renderHomeBuilds(builds) {
 
   box.innerHTML = ordered.map(b => {
     const selected = b.id === state.selectedBuild;
+    const isKelvaroq = Boolean(b.isKelvaroq || b.id === 'kelvaroq');
     const up = updateStatusFor(b.id);
     let updateBadge = '';
-    if (up.updateState === 'downloading') updateBadge = '<span class="badge warn">baixando atualizacao...</span>';
+    if (isKelvaroq && b.external) updateBadge = '<span class="badge ok">Kelvaroq externo</span>';
+    else if (up.updateState === 'downloading') updateBadge = '<span class="badge warn">baixando atualizacao...</span>';
     else if (up.updateState === 'installing') updateBadge = '<span class="badge warn">instalando...</span>';
     else if (up.updateState === 'done') updateBadge = '<span class="badge ok">atualizada</span>';
     else if (up.updateState === 'error') updateBadge = '<span class="badge bad">falhou</span>';
@@ -680,6 +683,7 @@ function renderHomeBuilds(builds) {
         <span class="badge">${bytes(b.size)}</span>
         ${updateBadge}
       </div>
+      ${isKelvaroq && b.external ? `<div class="card-actions" style="margin-top:8px"><button type="button" class="ghost-btn small js-open-build-folder" data-path="${esc(b.path)}">Abrir pasta</button></div>` : ''}
       ${!b.exeExists && !b.external ? `<div class="card-actions" style="margin-top:8px"><button type="button" class="primary-btn small js-repair-home" data-id="${esc(b.id)}">Reparar instalação</button></div>` : ''}
       <details class="manage-build" ${b.external ? 'hidden' : ''}><summary>Gerenciar build</summary>
       ${repoRow}
@@ -1037,14 +1041,16 @@ function renderBuilds() {
       fps ? `<span class="badge pink">${fps} FPS</span>` : '',
       build.score ? `<span class="badge">nota ${build.score}</span>` : ''
     ].join('');
-    const installed = state.installedBuilds.find(item => item.id === build.id);
+    const isKelvaroq = Boolean(build.isKelvaroq || build.id === 'kelvaroq-private' || build.id === 'kelvaroq');
+    const installed = state.installedBuilds.find(item => item.id === build.id || (build.installedId && item.id === build.installedId));
     const isInstalled = Boolean(installed && installed.exeExists);
+    const launchId = installed ? installed.id : build.id;
     const needsRepair = Boolean(installed && !installed.exeExists);
     const pros = (build.pros || []).slice(0, 2).map(p => `<li>${esc(p)}</li>`).join('');
     const cons = (build.cons || []).slice(0, 1).map(c => `<li>${esc(c)}</li>`).join('');
 
     return `
-    <div class="card ${build.id === bestId ? 'best' : ''}" data-id="${esc(build.id)}">
+    <div class="card ${build.id === bestId ? 'best' : ''}" data-id="${esc(build.id)}" data-launch-id="${esc(launchId)}">
       ${portCover(build)}
       <div class="card-head">
         <div>
@@ -1054,6 +1060,8 @@ function renderBuilds() {
         ${build.verified ? '<span class="badge ok">verificado</span>' : '<span class="badge dim">estimado</span>'}
       </div>
       <div class="chip-row">${vendors}${metrics}</div>
+      ${isKelvaroq && isInstalled ? '<div class="chip-row"><span class="badge ok">Integrado · Saves, Mods e Conquistas</span></div>' : ''}
+      ${isKelvaroq && !isInstalled && build.comingSoon ? '<div class="chip-row"><span class="badge warn">Playtest fechado · Em breve</span></div>' : ''}
       ${downloadPick === build ? '<div class="chip-row"><span class="badge ok">Candidata a baixar · dados publicados</span></div>' : ''}
       <details class="sourceNotes"><summary>Notas originais do autor</summary>
       <p class="card-desc">${esc((build.summary || build.details || '').slice(0, 220))}</p>
@@ -1069,12 +1077,16 @@ function renderBuilds() {
       </div>
       <div class="card-actions">
         ${isInstalled
-          ? `<span data-update-slot="${esc(build.id)}">${buildUpdateButton(updateStatusFor(build.id)) || '<button class="ghost-btn small" disabled>Instalado</button>'}</span>`
-          : needsRepair
-            ? '<button class="primary-btn small js-install">Reparar instalação</button>'
-            : (canInstallAndPlay(build)
-              ? '<button class="primary-btn small js-install">Instalar</button>'
-              : '<button class="ghost-btn small js-install">Página oficial</button>')}
+          ? (isKelvaroq
+              ? `<button class="ghost-btn small" disabled>Integrado${installed.version ? ' (' + esc(installed.version) + ')' : ''}</button>`
+              : `<span data-update-slot="${esc(build.id)}">${buildUpdateButton(updateStatusFor(build.id)) || '<button class="ghost-btn small" disabled>Instalado</button>'}</span>`)
+          : isKelvaroq
+            ? `<button type="button" class="primary-btn small js-detect-kelvaroq">Detectar instalação</button><a class="ghost-btn small" href="${esc(build.downloadUrl || 'https://kelvaroq.eu/download/')}" target="_blank" style="text-decoration:none">Página oficial</a>`
+            : needsRepair
+              ? '<button class="primary-btn small js-install">Reparar instalação</button>'
+              : (canInstallAndPlay(build)
+                ? '<button class="primary-btn small js-install">Instalar</button>'
+                : '<button class="ghost-btn small js-install">Página oficial</button>')}
         ${build.repoUrl ? `<a class="ghost-btn small" href="${esc(build.repoUrl)}" target="_blank" style="text-decoration:none">Repositorio</a>` : ''}
         ${build.videoUrl ? `<a class="ghost-btn small" href="${esc(build.videoUrl)}" target="_blank" style="text-decoration:none">Video</a>` : ''}
         ${isInstalled ? `<button class="primary-btn small js-play">Jogar</button>` : ''}
@@ -1088,6 +1100,21 @@ function renderBuilds() {
       <div class="card-grid">${group.builds.map(renderBuildCard).join('')}</div>
     </section>`).join('');
 
+  grid.querySelectorAll('.js-detect-kelvaroq').forEach(btn => {
+    btn.onclick = async () => {
+      btn.disabled = true;
+      try {
+        const res = await api('/api/builds/detect-kelvaroq', { method: 'POST', body: {} });
+        toast(res.message || res.error || 'Verificação concluída.', res.installed ? 'ok' : (res.ok ? 'warn' : 'err'));
+        await loadBuilds();
+        await loadHome();
+      } catch (e) {
+        toast('Falha ao verificar instalação do Kelvaroq.', 'err');
+      } finally {
+        btn.disabled = false;
+      }
+    };
+  });
   grid.querySelectorAll('.js-install').forEach(btn => {
     btn.onclick = () => {
       const id = btn.closest('.card').dataset.id;
@@ -1105,7 +1132,8 @@ function renderBuilds() {
   });
   grid.querySelectorAll('.js-play').forEach(btn => {
     btn.onclick = () => {
-      const id = btn.closest('.card').dataset.id;
+      const card = btn.closest('.card');
+      const id = card.dataset.launchId || card.dataset.id;
       state.selectedBuild = id;
       renderHomeBuilds(state.installedBuilds);
       renderHeroNote();

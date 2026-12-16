@@ -166,6 +166,18 @@ namespace HaruLauncher
                 {
                     WatchDir(gameDir, false);
                 }
+
+                if (Kelvaroq.IsInstalled())
+                {
+                    string kMods = Kelvaroq.ModsDir();
+                    if (!string.IsNullOrEmpty(kMods) && Directory.Exists(kMods))
+                        WatchDir(kMods, true);
+                    foreach (string kSaveRoot in Kelvaroq.DiscoverSaveDataRoots())
+                    {
+                        if (Directory.Exists(kSaveRoot))
+                            WatchDir(kSaveRoot, true);
+                    }
+                }
             }
         }
 
@@ -299,6 +311,9 @@ namespace HaruLauncher
                     {
                         string bid = Json.Str(Json.Opt(b, "id"), "");
                         if (string.IsNullOrEmpty(bid)) continue;
+                        if (Builds.IsKelvaroqBuild(bid, Json.Str(Json.Opt(b, "exe"), "")) &&
+                            !Directory.Exists(Path.Combine(Paths.Builds, bid)))
+                            continue;
                         if (gameRunning && IsBuildLikelyRunning(bid)) continue;
 
                         string portDir = Workspace.BuildFolder(bid);
@@ -311,6 +326,14 @@ namespace HaruLauncher
                         {
                             string targetAlt = Paths.Ensure(Path.Combine(portDir, "data", activeTitleFolder));
                             savesMerged += DistributeVaultSavesToPort(shared79, targetAlt);
+                        }
+                    }
+                    if (Kelvaroq.IsInstalled() && !(gameRunning && IsBuildLikelyRunning(Kelvaroq.BuildId)))
+                    {
+                        foreach (string kRoot in Kelvaroq.DiscoverSaveDataRoots())
+                        {
+                            if (Directory.Exists(kRoot))
+                                savesMerged += DistributeVaultSavesToPort(shared79, kRoot);
                         }
                     }
 
@@ -396,6 +419,13 @@ namespace HaruLauncher
                     AddIfExists(list, Path.Combine(local, runner, "data", "00000000"));
                 }
             }
+            if (Kelvaroq.IsInstalled())
+            {
+                foreach (string kRoot in Kelvaroq.DiscoverSaveDataRoots())
+                {
+                    AddIfExists(list, kRoot);
+                }
+            }
             return list;
         }
 
@@ -414,7 +444,7 @@ namespace HaruLauncher
 
         private static bool AnyRunnerProcessOpen()
         {
-            foreach (string name in new[] { "clancy", "larp", "vodka", "vodka-custom", "kovak", "tequila", "whiskey-hybrid", "whiskey-hybrid-compat", "minixs", "victory", "sherex", "donnie" })
+            foreach (string name in new[] { "clancy", "larp", "vodka", "vodka-custom", "kovak", "tequila", "whiskey-hybrid", "whiskey-hybrid-compat", "minixs", "victory", "sherex", "donnie", "kelvaroq", "kelvaroq-cli" })
             {
                 try
                 {
@@ -736,7 +766,7 @@ namespace HaruLauncher
                 foreach (Dictionary<string, object> b in installed)
                 {
                     string bid = Json.Str(Json.Opt(b, "id"), "");
-                    if (string.IsNullOrEmpty(bid) || bid == Builds.VodkaId) continue;
+                    if (string.IsNullOrEmpty(bid) || bid == Builds.VodkaId || Builds.IsKelvaroqBuild(bid, "")) continue;
                     string pf = Path.Combine(Workspace.BuildFolder(bid), rel);
                     if (File.Exists(pf)) candidates.Add(pf);
                 }
@@ -801,7 +831,7 @@ namespace HaruLauncher
                 foreach (Dictionary<string, object> b in installed)
                 {
                     string bid = Json.Str(Json.Opt(b, "id"), "");
-                    if (string.IsNullOrEmpty(bid) || bid == Builds.VodkaId) continue;
+                    if (string.IsNullOrEmpty(bid) || bid == Builds.VodkaId || Builds.IsKelvaroqBuild(bid, "")) continue;
                     string dir = Workspace.BuildFolder(bid);
                     if (!Directory.Exists(dir)) continue;
                     string targetFile = Path.Combine(dir, rel);
@@ -1244,8 +1274,21 @@ namespace HaruLauncher
                 {
                     string bid = Json.Str(Json.Opt(b, "id"), "");
                     if (string.IsNullOrEmpty(bid) || bid == Builds.VodkaId) continue;
-                    string buildDir = Workspace.BuildFolder(bid);
                     string exePath = Json.Str(Json.Opt(b, "exe"), "");
+                    if (Builds.IsKelvaroqBuild(bid, exePath))
+                    {
+                        try
+                        {
+                            Kelvaroq.SyncNativeDllMods(allLocalAndCatalog);
+                            syncedPorts++;
+                        }
+                        catch (Exception ex)
+                        {
+                            Log.Write("livesync.kelvaroq-mods", ex.Message);
+                        }
+                        continue;
+                    }
+                    string buildDir = Workspace.BuildFolder(bid);
                     string binDir = Path.Combine(buildDir, "bin");
                     if (!Directory.Exists(binDir) && !string.IsNullOrEmpty(exePath) && File.Exists(exePath))
                         binDir = Path.GetDirectoryName(exePath);

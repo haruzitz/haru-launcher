@@ -767,6 +767,92 @@ class ProfileTests
         Check(File.ReadAllText(Path.Combine(clBin, "vise.ini")).Contains("enable_overlay = true"),
               "EnsureViseRuntime enables DX12 overlay when VicePhone/LeonidaVoices runs without conflicting DX12 overlays");
 
+        // Regression test 13: Full Kelvaroq support (detection, non-LARP launch protocol, native DLL mod sync, Achievements, Saves, Crash Doctor)
+        string kDir = Path.Combine(Paths.Root, "kelvaroq-dir");
+        string kData = Path.Combine(Paths.Root, "kelvaroq-data");
+        string kLogs = Path.Combine(Paths.Root, "kelvaroq-logs");
+        string kExe = Path.Combine(kDir, "Kelvaroq.exe");
+        string kCli = Path.Combine(kDir, "kelvaroq-cli.exe");
+        Touch(kExe);
+        Touch(kCli);
+        File.WriteAllText(Path.Combine(kDir, "VERSION"), "0.9.4-playtest");
+        string kSaveRoot = Path.Combine(kData, "data", "7952987A");
+        Touch(Path.Combine(kSaveRoot, "saves", "slot0", "manifest"));
+        Touch(Path.Combine(kLogs, "crash-2026-12-15.txt"));
+        File.WriteAllText(Path.Combine(kLogs, "crash-2026-12-15.txt"),
+            "Unhandled exception 0xC0000005 in KelvaroqEngine.dll+0x1234\n");
+
+        Environment.SetEnvironmentVariable("HARU_KELVAROQ_DIR", kDir);
+        Environment.SetEnvironmentVariable("HARU_KELVAROQ_DATA", kData);
+        Environment.SetEnvironmentVariable("HARU_KELVAROQ_LOGS", kLogs);
+        try
+        {
+            Check(Kelvaroq.IsInstalled(), "Kelvaroq.IsInstalled detects isolated Kelvaroq install");
+            var installedWithK = Builds.Installed();
+            var kEntry = installedWithK.Find(b => Json.Str(Json.Opt(b, "id"), "") == Kelvaroq.BuildId);
+            Check(kEntry != null &&
+                  string.Equals(Json.Str(Json.Opt(kEntry, "exe"), ""), Path.GetFullPath(kExe), StringComparison.OrdinalIgnoreCase) &&
+                  Json.Str(Json.Opt(kEntry, "version"), "") == "0.9.4-playtest",
+                  "Builds.Installed exposes Kelvaroq external install cleanly");
+
+            var isKel = (bool)typeof(Builds).GetMethod("IsKelvaroqBuild", BindingFlags.Static | BindingFlags.NonPublic)
+                .Invoke(null, new object[] { Kelvaroq.BuildId, kExe });
+            var usesLarp = (bool)typeof(Builds).GetMethod("UsesLarpCliProtocol", BindingFlags.Static | BindingFlags.NonPublic)
+                .Invoke(null, new object[] { Kelvaroq.BuildId, kExe });
+            var kPrefix = (string)typeof(Builds).GetMethod("DetectRunnerEnvPrefix", BindingFlags.Static | BindingFlags.NonPublic)
+                .Invoke(null, new object[] { Kelvaroq.BuildId, kExe });
+            Check(isKel && !usesLarp && kPrefix == "",
+                  "Kelvaroq uses native launch path without LARP CLI or LARP_ env leakage");
+
+            Check(!Json.Bool(Builds.Uninstall(Kelvaroq.BuildId, true)["ok"], false) && File.Exists(kExe),
+                  "External Kelvaroq install is protected from destructive Uninstall");
+
+            string proxyConflictMod = Path.Combine(Workspace.ModsLocal, "proxy-conflict-test", "payload");
+            Touch(Path.Combine(proxyConflictMod, "mods", "sample_native.dll"));
+            Touch(Path.Combine(proxyConflictMod, "mods", "dxgi.dll"));
+            Touch(Path.Combine(proxyConflictMod, "mods", "xinput1_4.dll"));
+            Touch(Path.Combine(proxyConflictMod, "mods", "vise_core.dll"));
+
+            LiveSync.SyncModsToAllBuilds("test-kelvaroq");
+            Achievements.ReconcileProgress();
+
+            string kMods = Path.Combine(kData, "mods");
+            Check(File.Exists(Path.Combine(kMods, "phonemod-v4.1.dll")) &&
+                  File.Exists(Path.Combine(kMods, "pandamart.ini")) &&
+                  File.Exists(Path.Combine(kMods, "sample_native.dll")) &&
+                  !File.Exists(Path.Combine(kMods, "VicePhone.asi")) &&
+                  !File.Exists(Path.Combine(kMods, "RunAnywhere.asi")) &&
+                  !File.Exists(Path.Combine(kMods, "voice-nav.luau")) &&
+                  !File.Exists(Path.Combine(kMods, "ViceHook.dll")) &&
+                  !File.Exists(Path.Combine(kMods, "dxgi.dll")) &&
+                  !File.Exists(Path.Combine(kMods, "xinput1_4.dll")) &&
+                  !File.Exists(Path.Combine(kMods, "vise_core.dll")),
+                  "Kelvaroq native DLL mod sync copies safe DLLs and filters incompatible ASI/Luau/proxy DLLs");
+
+            Check(File.Exists(Path.Combine(kMods, "local_achievements.dll")) &&
+                  File.Exists(Path.Combine(kMods, "Local-interactives", "local_achievements.txt")),
+                  "Local Achievements 3.0 deploys DLL and progress into Kelvaroq mods folder");
+
+            var kSaveRoots = Kelvaroq.DiscoverSaveDataRoots();
+            var allSaveRoots = Saves.SaveRoots();
+            Check(kSaveRoots.Exists(r => string.Equals(r, Path.GetFullPath(kSaveRoot), StringComparison.OrdinalIgnoreCase)) &&
+                  allSaveRoots.Exists(r => string.Equals(r, Path.GetFullPath(Path.Combine(kSaveRoot, "saves")), StringComparison.OrdinalIgnoreCase)),
+                  "Kelvaroq save roots are discovered automatically");
+
+            var kCrash = Optimizer.LatestCrashReport(14);
+            Check(Json.Bool(Json.Opt(kCrash, "found"), false) &&
+                  Json.Str(Json.Opt(kCrash, "source"), "") == "Kelvaroq" &&
+                  Json.Str(Json.Opt(kCrash, "module"), "") == "KelvaroqEngine.dll" &&
+                  Json.Str(Json.Opt(kCrash, "summary"), "").Length > 0,
+                  "Crash Doctor parses %APPDATA%\\Kelvaroq\\crash-*.txt reports");
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("HARU_KELVAROQ_DIR", null);
+            Environment.SetEnvironmentVariable("HARU_KELVAROQ_DATA", null);
+            Environment.SetEnvironmentVariable("HARU_KELVAROQ_LOGS", null);
+        }
+
         Console.WriteLine("All HaruLauncher regression tests including external mod updates & VISE deployments passed");
     }
 }
