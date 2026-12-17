@@ -332,7 +332,25 @@ namespace HaruLauncher
         internal static string DetectRunnerEnvPrefix(string buildId, string exePath)
         {
             if (IsKelvaroqBuild(buildId, exePath)) return "";
-            if (IsVictoryBogdyBuild(buildId, exePath)) return "VICTORY_";
+            string exe = ResolveExePath(buildId, exePath);
+            if (IsVictoryBogdyBuild(buildId, exePath))
+            {
+                try
+                {
+                    if (!string.IsNullOrEmpty(exe) && File.Exists(exe))
+                    {
+                        FileInfo vfi = new FileInfo(exe);
+                        if (vfi.Length > 0 && vfi.Length <= 100L * 1024L * 1024L)
+                        {
+                            string vascii = System.Text.Encoding.GetEncoding(28591).GetString(File.ReadAllBytes(exe));
+                            if (vascii.Contains("VICTORY_GAME_DIR") && !vascii.Contains("BOGDY_GAME_DIR"))
+                                return "VICTORY_";
+                        }
+                    }
+                }
+                catch { }
+                return "BOGDY_";
+            }
             if (!string.IsNullOrEmpty(buildId))
             {
                 if (string.Equals(buildId, "clancy", StringComparison.OrdinalIgnoreCase) ||
@@ -344,7 +362,6 @@ namespace HaruLauncher
                     return "TEQUILA_";
             }
 
-            string exe = ResolveExePath(buildId, exePath);
             if (string.IsNullOrEmpty(exe)) return "";
             string leaf = Path.GetFileName(exe).ToLowerInvariant();
             if (leaf == "clancy.exe") return "CLANCY_";
@@ -1494,25 +1511,36 @@ namespace HaruLauncher
                 Path.GetFullPath(profile).TrimEnd('\\'),
                 Path.GetFullPath(Workspace.BuildFolder(VodkaId)).TrimEnd('\\'),
                 StringComparison.OrdinalIgnoreCase);
+            bool isBogdyPrefix = string.Equals(pfx, "BOGDY_", StringComparison.OrdinalIgnoreCase);
 
-            string shaderReplace = Path.Combine(bin, "shader-replace");
+            string name = Json.Str(Json.PathGetRaw(hardware, "gpu.name"), "");
+            int mb = Json.Int(Json.PathGetRaw(hardware, "gpu.vramMb"), 0);
+            string vendor = Hardware.VendorOf(name);
+            bool isNvidia = vendor == "nvidia";
+            bool rtx = isNvidia && name.IndexOf("RTX", StringComparison.OrdinalIgnoreCase) >= 0;
+
+            string shaderReplaceAmd = Path.Combine(bin, "shader-replace-amd");
+            string shaderReplace = (vendor == "amd" && Directory.Exists(shaderReplaceAmd))
+                ? shaderReplaceAmd
+                : Path.Combine(bin, "shader-replace");
             if (Directory.Exists(shaderReplace)) env[pfx + "SHADER_REPLACE"] = shaderReplace;
             else env.Remove(pfx + "SHADER_REPLACE");
 
             if (!isExternalCustom)
             {
                 string rootMods = Path.Combine(profile, "mods");
-                if (Directory.Exists(rootMods) &&
+                if (!isBogdyPrefix && Directory.Exists(rootMods) &&
                     !string.Equals(Path.GetFullPath(rootMods).TrimEnd('\\'), Path.GetFullPath(Path.Combine(bin, "mods")).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
                     env[pfx + "MODS_DIR"] = rootMods;
                 else
                     env.Remove(pfx + "MODS_DIR");
             }
 
+            string iniPath = Path.Combine(profile, "data", "7952987A", "settings.ini");
+            bool letEngineReadSettingsIni = isBogdyPrefix && File.Exists(iniPath);
             Dictionary<string, string> ini = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             try
             {
-                string iniPath = Path.Combine(profile, "data", "7952987A", "settings.ini");
                 if (File.Exists(iniPath))
                 {
                     foreach (string rawLine in File.ReadAllLines(iniPath))
@@ -1529,11 +1557,6 @@ namespace HaruLauncher
             }
             catch { }
 
-            string name = Json.Str(Json.PathGetRaw(hardware, "gpu.name"), "");
-            int mb = Json.Int(Json.PathGetRaw(hardware, "gpu.vramMb"), 0);
-            string vendor = Hardware.VendorOf(name);
-            bool isNvidia = vendor == "nvidia";
-            bool rtx = isNvidia && name.IndexOf("RTX", StringComparison.OrdinalIgnoreCase) >= 0;
             foreach (string key in new[] { "DLSS_INT8", "DLSS_INT8_DIR", "DLSS_INT8_FG", "DLSS_PATH", "MFG_UNLOCKER", "STREAMLINE_DIR" })
                 env.Remove(pfx + key);
             if (rtx)
@@ -1555,55 +1578,73 @@ namespace HaruLauncher
                 }
             }
 
-            string upscalerVal = ini.ContainsKey("upscaler") ? ini["upscaler"].ToLowerInvariant() : "";
-            if (!((upscalerVal == "off" || upscalerVal == "dlss" || upscalerVal == "fsr" || upscalerVal == "xess") && (rtx || upscalerVal != "dlss")))
-                upscalerVal = rtx ? "dlss" : "fsr";
-            env[pfx + "UPSCALER"] = upscalerVal;
-
-            string scaleVal = ini.ContainsKey("upscaler_mode") ? ini["upscaler_mode"].ToLowerInvariant() : "";
-            if (scaleVal != "native" && scaleVal != "ultra quality" && scaleVal != "quality" &&
-                scaleVal != "balanced" && scaleVal != "performance" && scaleVal != "ultra performance")
-                scaleVal = (mb > 0 && mb <= 8700) ? "balanced" : "quality";
-            if (pfx == "LARP_") env[pfx + "UPSCALER_SCALE"] = scaleVal;
-            else env.Remove(pfx + "UPSCALER_SCALE");
-
-            string sharpVal = ini.ContainsKey("upscaler_sharpening") ? ini["upscaler_sharpening"].ToLowerInvariant() : "";
-            if (string.IsNullOrEmpty(sharpVal) || sharpVal == "default") sharpVal = "0.7";
-            env[pfx + "SHARPENING"] = sharpVal;
-
             env[pfx + "FSR_PATH"] = Path.Combine(bin, "fsr");
             env[pfx + "XESS_PATH"] = Path.Combine(bin, "xess");
 
-            string fgGen = (isExternalCustom || rtx) ? "xess" : "fsr";
-            string fgMode = (isExternalCustom || rtx) ? "2x" : "off";
-            if (!isExternalCustom)
+            if (letEngineReadSettingsIni)
             {
-                string iniFgGen = ini.ContainsKey("frame_generator") ? ini["frame_generator"].ToLowerInvariant() : "";
-                if ((iniFgGen == "dlss" || iniFgGen == "fsr" || iniFgGen == "xess") && (rtx || iniFgGen != "dlss"))
-                    fgGen = iniFgGen;
-                string iniFgMode = ini.ContainsKey("frame_generation") ? ini["frame_generation"].ToLowerInvariant() : "";
-                if (iniFgMode == "off" || iniFgMode == "2x" || iniFgMode == "3x" || iniFgMode == "4x")
-                    fgMode = iniFgMode;
+                // Leave settings.ini options unset in env so Bogdy reads builds\victory-bogdy\data\7952987A\settings.ini
+                // directly without locking those rows in the F10 menu.
+                foreach (string k in new[] {
+                    "UPSCALER", "UPSCALER_SCALE", "SHARPENING", "FRAME_GENERATOR", "FRAME_GENERATION",
+                    "XESS_FG", "VRS", "WEATHER_FIX", "RESOLUTION"
+                })
+                {
+                    env.Remove(pfx + k);
+                }
             }
-            if (fgGen == "xess" && fgMode != "off")
-                env[pfx + "XESS_FG"] = "2";
             else
-                env.Remove(pfx + "XESS_FG");
-            env[pfx + "FRAME_GENERATOR"] = fgGen;
-            env[pfx + "FRAME_GENERATION"] = fgMode;
+            {
+                string upscalerVal = ini.ContainsKey("upscaler") ? ini["upscaler"].ToLowerInvariant() : "";
+                if (!((upscalerVal == "off" || upscalerVal == "dlss" || upscalerVal == "fsr" || upscalerVal == "xess") && (rtx || upscalerVal != "dlss")))
+                    upscalerVal = rtx ? "dlss" : "fsr";
+                env[pfx + "UPSCALER"] = upscalerVal;
+
+                string scaleVal = ini.ContainsKey("upscaler_mode") ? ini["upscaler_mode"].ToLowerInvariant() : "";
+                if (scaleVal != "native" && scaleVal != "ultra quality" && scaleVal != "quality" &&
+                    scaleVal != "balanced" && scaleVal != "performance" && scaleVal != "ultra performance")
+                    scaleVal = (mb > 0 && mb <= 8700) ? "balanced" : "quality";
+                if (pfx == "LARP_") env[pfx + "UPSCALER_SCALE"] = scaleVal;
+                else env.Remove(pfx + "UPSCALER_SCALE");
+
+                string sharpVal = ini.ContainsKey("upscaler_sharpening") ? ini["upscaler_sharpening"].ToLowerInvariant() : "";
+                if (string.IsNullOrEmpty(sharpVal) || sharpVal == "default") sharpVal = "0.7";
+                env[pfx + "SHARPENING"] = sharpVal;
+
+                string fgGen = (isExternalCustom || rtx) ? "xess" : "fsr";
+                string fgMode = (isExternalCustom || rtx) ? "2x" : "off";
+                if (!isExternalCustom)
+                {
+                    string iniFgGen = ini.ContainsKey("frame_generator") ? ini["frame_generator"].ToLowerInvariant() : "";
+                    if ((iniFgGen == "dlss" || iniFgGen == "fsr" || iniFgGen == "xess") && (rtx || iniFgGen != "dlss"))
+                        fgGen = iniFgGen;
+                    string iniFgMode = ini.ContainsKey("frame_generation") ? ini["frame_generation"].ToLowerInvariant() : "";
+                    if (iniFgMode == "off" || iniFgMode == "2x" || iniFgMode == "3x" || iniFgMode == "4x")
+                        fgMode = iniFgMode;
+                }
+                if (fgGen == "xess" && fgMode != "off")
+                    env[pfx + "XESS_FG"] = "2";
+                else
+                    env.Remove(pfx + "XESS_FG");
+                env[pfx + "FRAME_GENERATOR"] = fgGen;
+                env[pfx + "FRAME_GENERATION"] = fgMode;
+            }
 
             if (isExternalCustom)
             {
                 env[pfx + "KEPT_MIPS_MB"] = mb >= 12000 ? "2560" : mb >= 8000 ? "1024" : "256";
             }
-            else
+            else if (!letEngineReadSettingsIni)
             {
                 env[pfx + "KEPT_MIPS_MB"] = mb >= 16000 ? "2560" : mb >= 11500 ? "1536" : mb >= 9500 ? "1024" : mb >= 7500 ? "512" : "256";
             }
-            string vrsIni = ini.ContainsKey("vrs_enabled") ? ini["vrs_enabled"].ToLowerInvariant() : "";
-            env[pfx + "VRS"] = (!isExternalCustom && (vendor == "amd" || vrsIni == "off" || vrsIni == "0" || vrsIni == "false")) ? "0" : "1";
+            if (!letEngineReadSettingsIni)
+            {
+                string vrsIni = ini.ContainsKey("vrs_enabled") ? ini["vrs_enabled"].ToLowerInvariant() : "";
+                env[pfx + "VRS"] = (!isExternalCustom && (vendor == "amd" || vrsIni == "off" || vrsIni == "0" || vrsIni == "false")) ? "0" : "1";
+            }
             env[pfx + "PRELOAD_NO_DEPTH"] = "auto";
-            if (!isExternalCustom)
+            if (!isExternalCustom && !isBogdyPrefix)
             {
                 int ramMb = Json.Int(Json.PathGetRaw(hardware, "ram.totalMb"), 16384);
                 if (Optimizer.IsAutoEnabled)
@@ -2323,16 +2364,49 @@ namespace HaruLauncher
                     else if (miniXs) ConfigureMiniXS(psi, hwReport, buildRoot);
                     else if (victoryBogdy)
                     {
-                        ConfigureVodkaForProfileWithPrefix(psi, hwReport, buildRoot, "VICTORY_");
+                        string bogdyPfx = string.IsNullOrEmpty(runnerPrefix) ? "BOGDY_" : runnerPrefix;
+                        LiveSync.SyncControlsToVodkaBindings(buildRoot, Path.GetDirectoryName(exe));
+                        ConfigureVodkaForProfileWithPrefix(psi, hwReport, buildRoot, bogdyPfx);
                         psi.EnvironmentVariables["BOGDY_CRASH_MINIDUMP"] = "1";
+                        psi.EnvironmentVariables["BOGDY_PROMPTS"] = "auto";
+                        psi.EnvironmentVariables["BOGDY_MIP_BIAS"] = "-0.5";
+                        psi.EnvironmentVariables["BOGDY_FSR_FG_PROXY"] = "0";
+                        psi.EnvironmentVariables["BOGDY_FSR_FG_PACING_TUNING"] = "1";
                         string gpuName = Json.Str(Json.PathGetRaw(hwReport, "gpu.name"), "");
                         string gpuVendor = Hardware.VendorOf(gpuName);
                         int vramMb = Json.Int(Json.PathGetRaw(hwReport, "gpu.vramMb"), 0);
-                        if (gpuVendor == "amd" && vramMb > 0 && vramMb <= 8700)
+                        int ramMb = Json.Int(Json.PathGetRaw(hwReport, "ram.totalMb"), 16384);
+                        if (gpuVendor == "amd")
                         {
-                            psi.EnvironmentVariables["BOGDY_PIPELINE_FAMILY"] = "1";
-                            psi.EnvironmentVariables["BOGDY_PIPELINE_HOLD"] = "drawn";
-                            psi.EnvironmentVariables["VICTORY_VRAM_SAVING"] = "1";
+                            psi.EnvironmentVariables["BOGDY_HOST_MAX_WAVE"] = "32";
+                            psi.EnvironmentVariables["BOGDY_DSTORAGE_STAGING_MB"] = "256";
+                            psi.EnvironmentVariables["BOGDY_DSTORAGE_PRIORITY"] = "above";
+                            psi.EnvironmentVariables["BOGDY_DSTORAGE_YIELD_MS"] = "4";
+                            psi.EnvironmentVariables["BOGDY_THIN_BOOST"] = "highest";
+                            psi.EnvironmentVariables["BOGDY_THIN_REWRITE_BOOST"] = "1";
+                            psi.EnvironmentVariables["BOGDY_OPT_VIEW_MIRROR"] = "1";
+                            psi.EnvironmentVariables["BOGDY_OPT_RELEASE_HELD"] = "1";
+                            psi.EnvironmentVariables["BOGDY_FEED_QUEUES"] = "1";
+                            psi.EnvironmentVariables["BOGDY_CORE_THREADS"] = "main";
+                            psi.EnvironmentVariables["BOGDY_COLD_SKIP"] = "1";
+                            psi.EnvironmentVariables["BOGDY_VRAM_TARGET_PCT"] = "88";
+                            psi.EnvironmentVariables["BOGDY_SUBRENDER_WORKERS"] = Environment.ProcessorCount >= 10 ? "5" : "4";
+                            if (vramMb > 0 && vramMb <= 8704)
+                            {
+                                psi.EnvironmentVariables["BOGDY_PIPELINE_FAMILY"] = "1";
+                                psi.EnvironmentVariables["BOGDY_PIPELINE_HOLD"] = "drawn";
+                                psi.EnvironmentVariables["VICTORY_VRAM_SAVING"] = "1";
+                                psi.EnvironmentVariables.Remove("BOGDY_KEPT_MIPS_MB");
+                            }
+                            else if (vramMb > 8704)
+                            {
+                                psi.EnvironmentVariables["BOGDY_KEPT_MIPS_MB"] = vramMb >= 15000 ? "2048" : "1024";
+                                if (ramMb >= 16000)
+                                {
+                                    psi.EnvironmentVariables["BOGDY_KEEP_DRAWN_PIPELINES"] = "1";
+                                    psi.EnvironmentVariables["BOGDY_PRELOAD_NO_DEPTH"] = "all";
+                                }
+                            }
                         }
                     }
                     else if (kovakOrFork) ConfigureVodkaForProfileWithPrefix(psi, hwReport, buildRoot, string.IsNullOrEmpty(runnerPrefix) ? "LARP_" : runnerPrefix);

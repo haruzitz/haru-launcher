@@ -867,16 +867,71 @@ class ProfileTests
                   !activeMods.Contains("vise_core.dll"),
                   "Kelvaroq.ActiveModsEnvValue lists safe DLLs + local_achievements.dll and excludes proxies");
 
-            string vExe = Path.Combine(Paths.Builds, "victory-bogdy", "bin", "victory-amd.exe");
+            string vRoot = Path.Combine(Paths.Builds, "victory-bogdy");
+            string vBin = Path.Combine(vRoot, "bin");
+            string vExe = Path.Combine(vBin, "victory-amd.exe");
             Touch(vExe);
-            var isVictory = (bool)typeof(Builds).GetMethod("IsVictoryBogdyBuild", BindingFlags.Static | BindingFlags.NonPublic)
+            Touch(Path.Combine(vBin, "shader-replace", "base.dxil"));
+            Touch(Path.Combine(vBin, "shader-replace-amd", "amd.dxil"));
+            Touch(Path.Combine(vBin, "fsr", "amd_fidelityfx_loader_dx12.dll"));
+            Touch(Path.Combine(vRoot, "mods", "dummy.dll"));
+            string vSettings = Path.Combine(vRoot, "data", "7952987A", "settings.ini");
+            Touch(vSettings);
+            File.WriteAllText(vSettings, "upscaler = fsr\nframe_generation = 2x\n");
+            var vFlags = BindingFlags.Static | BindingFlags.NonPublic;
+            var isVictory = (bool)typeof(Builds).GetMethod("IsVictoryBogdyBuild", vFlags)
                 .Invoke(null, new object[] { "victory-bogdy", vExe });
-            var vPrefix = (string)typeof(Builds).GetMethod("DetectRunnerEnvPrefix", BindingFlags.Static | BindingFlags.NonPublic)
+            var vPrefix = (string)typeof(Builds).GetMethod("DetectRunnerEnvPrefix", vFlags)
                 .Invoke(null, new object[] { "victory-bogdy", vExe });
-            var vLarp = (bool)typeof(Builds).GetMethod("UsesLarpCliProtocol", BindingFlags.Static | BindingFlags.NonPublic)
+            var vLarp = (bool)typeof(Builds).GetMethod("UsesLarpCliProtocol", vFlags)
                 .Invoke(null, new object[] { "victory-bogdy", vExe });
-            Check(isVictory && vPrefix == "VICTORY_" && vLarp,
-                  "Victory Bogdy uses VICTORY_ env prefix and LARP CLI protocol");
+            var vPsi = new ProcessStartInfo(vExe) { UseShellExecute = false };
+            typeof(Builds).GetMethod("ConfigureVodkaForProfileWithPrefix", vFlags).Invoke(null, new object[]
+            {
+                vPsi,
+                new Map { { "gpu", new Map { { "name", "AMD Radeon RX 7600" }, { "vramMb", 8192 } } }, { "ram", new Map { { "totalMb", 32768 } } } },
+                vRoot,
+                vPrefix
+            });
+            Check(isVictory && vPrefix == "BOGDY_" && vLarp &&
+                  vPsi.EnvironmentVariables["BOGDY_DATA_DIR"] == Path.Combine(vRoot, "data") &&
+                  vPsi.EnvironmentVariables["BOGDY_CACHE_DIR"] == Path.Combine(vRoot, "cache") &&
+                  vPsi.EnvironmentVariables["BOGDY_FSR_PATH"] == Path.Combine(vBin, "fsr") &&
+                  vPsi.EnvironmentVariables["BOGDY_SHADER_REPLACE"] == Path.Combine(vBin, "shader-replace-amd") &&
+                  vPsi.EnvironmentVariables["BOGDY_MODS_DIR"] == null &&
+                  vPsi.EnvironmentVariables["BOGDY_UPSCALER"] == null,
+                  "Victory Bogdy uses BOGDY_ env prefix, shader-replace-amd, bin\\mods, and live settings.ini");
+
+            string vControls = Path.Combine(vRoot, "controls.ini");
+            File.WriteAllText(vControls, "focus = MOUSE5\r\nright_stick_mouse = ALT\r\nkeyboard_driving = 1\r\n");
+            string vBindings = Path.Combine(vBin, "bindings.ini");
+            File.WriteAllText(vBindings, "Focus = CapsLock, Mouse4\r\nRightStickMouse = Alt\r\nRB = Q, Mouse5\r\nKeyboardDriving = 0\r\n");
+            LiveSync.SyncControlsToVodkaBindings(vRoot, vBin);
+            string vBindingsAfter = File.ReadAllText(vBindings);
+            Check(vBindingsAfter.Contains("Focus = Mouse5") &&
+                  vBindingsAfter.Contains("RB = Q") &&
+                  !vBindingsAfter.Contains("RB = Q, Mouse5") &&
+                  vBindingsAfter.Contains("KeyboardDriving = 1"),
+                  "LiveSync.SyncControlsToVodkaBindings syncs Focus = Mouse5 and strips colliding RB bind");
+
+            string tModPayload = Path.Combine(Paths.Cache, "test-bogdy-trad");
+            Touch(Path.Combine(tModPayload, "runtime", "zzz_haru_tradutor.dll"));
+            File.WriteAllText(Path.Combine(tModPayload, "runtime", "zzz_haru_tradutor.dll"), "trad");
+            Touch(Path.Combine(tModPayload, "packs", "bbc-mods", "translations.tsv"));
+            string wModPayload = Path.Combine(Paths.Cache, "test-bogdy-wardrobe");
+            Touch(Path.Combine(wModPayload, "bin", "plugins", "WardrobeStudio.asi"));
+            Touch(Path.Combine(wModPayload, "bin", "plugins", "UiKit.dll"));
+            var testModList = new System.Collections.Generic.List<Map>
+            {
+                new Map { { "id", "haru-tradutor" }, { "enabled", true }, { "payload", tModPayload } },
+                new Map { { "id", "wardrobe-studio" }, { "enabled", true }, { "payload", wModPayload } }
+            };
+            typeof(LiveSync).GetMethod("DeployModsToSingleBuild", vFlags)
+                .Invoke(null, new object[] { "victory-bogdy", vRoot, vBin, testModList });
+            Check(File.Exists(Path.Combine(vBin, "mods", "zzz_haru_tradutor.dll")) &&
+                  File.Exists(Path.Combine(vBin, "mods", "UiKit.dll")) &&
+                  File.Exists(Path.Combine(vBin, "mods", "haru-tradutor", "translations.tsv")),
+                  "DeployModsToSingleBuild installs zzz_haru_tradutor.dll and UiKit.dll into victory-bogdy bin\\mods");
         }
         finally
         {

@@ -141,7 +141,14 @@ namespace HaruLauncher
                 env[envPrefix+"FSR_PATH"]=Path.Combine(exeDir,"fsr");
             if (Directory.Exists(Path.Combine(exeDir, "xess")))
                 env[envPrefix+"XESS_PATH"]=Path.Combine(exeDir,"xess");
-            if (Directory.Exists(Path.Combine(exeDir, "shader-replace")))
+            Dictionary<string, object> hw = Hardware.Report();
+            string gpuName = Json.Str(Json.PathGetRaw(hw, "gpu.name"), "");
+            int vramMb = Json.Int(Json.PathGetRaw(hw, "gpu.vramMb"), 0);
+            string vendor = Hardware.VendorOf(gpuName);
+            string shaderReplaceAmd = Path.Combine(exeDir, "shader-replace-amd");
+            if (vendor == "amd" && Directory.Exists(shaderReplaceAmd))
+                env[envPrefix+"SHADER_REPLACE"]=shaderReplaceAmd;
+            else if (Directory.Exists(Path.Combine(exeDir, "shader-replace")))
                 env[envPrefix+"SHADER_REPLACE"]=Path.Combine(exeDir,"shader-replace");
             if (Directory.Exists(Path.Combine(exeDir, "whiskey-shader-replace")))
                 env[envPrefix+"SHADER_REPLACE"]=Path.Combine(exeDir,"whiskey-shader-replace");
@@ -151,10 +158,6 @@ namespace HaruLauncher
                 env[envPrefix+"PIPELINE_HOLD"]="all";
                 if (Builds.IsVodkaSchemaBuild(buildId, exe))
                 {
-                    Dictionary<string, object> hw = Hardware.Report();
-                    string gpuName = Json.Str(Json.PathGetRaw(hw, "gpu.name"), "");
-                    int vramMb = Json.Int(Json.PathGetRaw(hw, "gpu.vramMb"), 0);
-                    string vendor = Hardware.VendorOf(gpuName);
                     bool rtx = vendor == "nvidia" && gpuName.IndexOf("RTX", StringComparison.OrdinalIgnoreCase) >= 0;
                     if (rtx) env[envPrefix + "DLSS_PATH"] = Path.Combine(exeDir, "dlss");
                     env[envPrefix + "UPSCALER"] = rtx ? "dlss" : "fsr";

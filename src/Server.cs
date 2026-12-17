@@ -330,6 +330,29 @@ namespace HaruLauncher
                         payload["assets"] = Mods.ReleaseAssets(repo);
                         return payload;
                     }
+                case "GET /api/sixmods/catalog":
+                    {
+                        Dictionary<string, object> payload = new Dictionary<string, object>();
+                        payload["ok"] = true;
+                        payload["catalog"] = SixMods.Catalog(ctx.Query.ContainsKey("refresh"));
+                        payload["offline"] = SixMods.Offline;
+                        return payload;
+                    }
+                case "GET /api/sixmods/mod":
+                    {
+                        int smId = ctx.Query.ContainsKey("id") ? Json.Int(ctx.Query["id"], 0) : 0;
+                        Dictionary<string, object> payload = new Dictionary<string, object>();
+                        payload["ok"] = smId > 0;
+                        payload["mod"] = SixMods.Detail(smId);
+                        return payload;
+                    }
+                case "POST /api/sixmods/install":
+                    return SixMods.OpenInstallWindow(
+                        Json.Int(Json.Opt(ctx.Body, "id"), 0),
+                        Json.Str(Json.Opt(ctx.Body, "name"), ""),
+                        Json.Str(Json.Opt(ctx.Body, "url"), ""));
+                case "POST /api/sixmods/check-updates":
+                    return SixMods.CheckInstalledUpdates();
 
                 case "GET /api/saves":
                     {

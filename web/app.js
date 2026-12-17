@@ -1373,7 +1373,7 @@ function mdToHtml(md) {
 /* ------------------------------ mods (PortWatch VI 1-click + Rich Installed Manager) ------------------------------ */
 
 let modRequest = 0, modSeen = null, lastModCheck = 0, modLoading = false, modRetry = false;
-function modIds(m) { return ['pw:' + m.id]; }
+function modIds(m) { return [m && m.source === 'sixmods' ? 'gm:' + m.sixmodsId : 'pw:' + m.id]; }
 function unseen(m) { return !!modSeen && !modIds(m).some(id => modSeen.has(id)); }
 
 async function remember(ids) {
@@ -1403,7 +1403,7 @@ async function markSeen(mods) {
 }
 
 document.getElementById('showNewMods').onclick = () => {
-  for (const id of ['modFilterSearch', 'modFilterCategory', 'modFilterCompatibility', 'modFeature']) {
+  for (const id of ['modFilterSearch', 'modFilterSource', 'modFilterCategory', 'modFilterCompatibility', 'modFeature']) {
     const node = document.getElementById(id);
     if (node) node.value = '';
   }
@@ -1432,13 +1432,18 @@ async function loadMods(force = false) {
     } catch (e) { modRetry = true; modLoading = false; lastModCheck = Date.now(); toast(e.message, 'err'); return; }
   }
   const info = document.getElementById('modSources');
-  info.textContent = tr('Loading PortWatch VI automatic catalog…', 'Consultando catálogo automático PortWatch VI…');
+  info.textContent = tr('Loading PortWatch VI & GTA6-Mods.fr catalogs…', 'Consultando catálogos PortWatch VI e GTA6-Mods.fr…');
   const grid = document.getElementById('modGrid');
   if (!state.mods.length) grid.classList.add('loading');
   try {
-    const data = await api(force === true ? '/api/mods?refresh=1' : '/api/mods').catch(() => ({ catalog: [] }));
+    const refreshQ = force === true ? '?refresh=1' : '';
+    const [data, smData] = await Promise.all([
+      api('/api/mods' + refreshQ).catch(() => ({ catalog: [] })),
+      api('/api/sixmods/catalog' + refreshQ).catch(() => ({ catalog: [] }))
+    ]);
     if (request !== modRequest) return;
     const pw = (data.catalog || []).map(m => Object.assign({}, m, { source: 'pw' }));
+    const gm = (smData.catalog || []).map(m => Object.assign({}, m, { source: 'sixmods' }));
     state.multiplayer = data.multiplayer || [];
     const local = await api('/api/local-mods').catch(() => ({ mods: [] }));
     if (request !== modRequest) return;
@@ -1448,16 +1453,19 @@ async function loadMods(force = false) {
     updatePlayButtons();
 
     const initial = [];
-    if (![...modSeen].some(id => id.startsWith('pw:'))) {
+    if (pw.length && ![...modSeen].some(id => id.startsWith('pw:'))) {
       initial.push(...pw.map(m => 'pw:' + m.id));
+    }
+    if (gm.length && ![...modSeen].some(id => id.startsWith('gm:'))) {
+      initial.push(...gm.map(m => 'gm:' + m.sixmodsId));
     }
     await remember([...new Set(initial)]);
     if (request !== modRequest) return;
 
-    state.mods = pw;
-    modRetry = data.offline || !pw.length;
-    info.textContent = 'PortWatch VI · ' + pw.length + ' ' + tr('1-click automatic mods', 'mods com instalação automática em 1 clique') +
-      (data.offline || !pw.length ? ' (offline)' : '') + ' · ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    state.mods = pw.concat(gm);
+    modRetry = (data.offline && smData.offline) || !state.mods.length;
+    info.textContent = 'PortWatch VI (' + pw.length + ') + GTA6-Mods.fr (' + gm.length + ')' +
+      (modRetry ? ' (offline)' : '') + ' · ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     newsBadge();
     populateModCategories();
     renderLocalMods();
@@ -1472,8 +1480,10 @@ async function loadMods(force = false) {
 
 function modCategoryLabel(value) {
   const labels = {
-    menus: 'Menus', multiplayer: 'Multijogador', graphics: 'Gráficos',
-    launchers: 'Launchers', hooks: 'Hooks', fun: 'Diversão', local: 'Local', other: 'Outros'
+    menus: 'Menus', multiplayer: 'Multijogador', graphics: 'Gráficos', graphiques: 'Gráficos',
+    launchers: 'Launchers', hooks: 'Hooks', fun: 'Diversão', local: 'Local', other: 'Outros',
+    scripts: 'Scripts', vehicules: 'Veículos', armes: 'Armas', joueur: 'Jogador',
+    maps: 'Mapas', outils: 'Ferramentas', peintures: 'Pinturas', divers: 'Diversos'
   };
   const key = String(value || '').trim().toLowerCase();
   return labels[key] || key.replace(/[-_]+/g, ' ').replace(/\b\w/g, letter => letter.toUpperCase()) || 'Outros';
@@ -1552,6 +1562,7 @@ async function toggleAnyMod(id, nextEnabled) {
 
 function renderMods() {
   const grid = document.getElementById('modGrid');
+  const srcFilter = document.getElementById('modFilterSource') ? document.getElementById('modFilterSource').value : '';
   const cat = document.getElementById('modFilterCategory').value;
   const stateFilter = document.getElementById('modFilterState').value;
   const search = normalizeModSearch(document.getElementById('modFilterSearch').value);
@@ -1561,6 +1572,7 @@ function renderMods() {
   const selectedBuild = (state.installedBuilds || []).find(build => build.id === state.selectedBuild);
 
   let list = state.mods.slice();
+  if (srcFilter) list = list.filter(m => m.source === srcFilter);
   if (cat) list = list.filter(m => [m.category, ...(m.also || [])].some(c => String(c).trim().toLowerCase() === cat));
   const feature = document.getElementById('modFeature').value;
   if (feature === 'release') list = list.filter(m => m.hasRelease);
@@ -1618,14 +1630,16 @@ function renderMods() {
       mod.likes ? `<span class="badge">${mod.likes} ${pt ? 'curtidas' : 'likes'}</span>` : '',
       (mod.works || []).length ? `<span class="badge ok">${mod.works.length} port(s) testado(s)</span>` : ''
     ].join('');
-    const preview = (mod.summary || mod.description || 'Sem descricao no catalogo.').slice(0, 190);
+    const preview = (mod.summary || mod.description || (mod.source === 'sixmods' ? 'Clique em Detalhes para carregar versão, loader e instruções do GTA6-Mods.fr.' : 'Sem descricao no catalogo.')).slice(0, 190);
+    const sourceBadge = mod.source === 'sixmods' ? 'GTA6-Mods.fr' : 'PortWatch VI';
+    const subAuthor = mod.source === 'sixmods' ? (mod.author || 'GTA6-Mods.fr') : (mod.repo || '');
     return `
     <div class="card js-modcard" data-id="${esc(mod.id)}" style="cursor:pointer">
       ${modImageMarkup(mod, 'card')}
       <div class="card-head">
         <div>
           <div class="card-title">${esc(mod.name)}</div>
-          <div class="card-author">${esc(mod.repo || '')} · PortWatch VI</div>
+          <div class="card-author">${esc(subAuthor)}${subAuthor ? ' · ' : ''}${esc(sourceBadge)}</div>
         </div>
         ${isInstalled ? `<span class="badge ${isEnabled ? 'ok' : 'dim'}">${isEnabled ? 'ativo' : 'desativado'}</span>` : ''}
       </div>
@@ -1653,6 +1667,18 @@ function renderMods() {
     btn.onclick = async (e) => {
       e.stopPropagation();
       const id = btn.getAttribute('data-id');
+      const modObj = state.mods.find(m => m.id === id);
+      if (modObj && modObj.source === 'sixmods') {
+        btn.disabled = true;
+        const res = await api('/api/sixmods/install', {
+          method: 'POST',
+          body: { id: modObj.sixmodsId, name: modObj.name, url: modObj.siteUrl }
+        });
+        toast(res.ok ? (res.message || 'Abrindo página do GTA6-Mods.fr...') : (res.error || 'Falha ao abrir instalador.'), res.ok ? 'ok' : 'err');
+        btn.disabled = false;
+        if (res.ok) startPolling();
+        return;
+      }
       btn.disabled = true;
       const res = await api('/api/mods/install', { method: 'POST', body: { id: id, targetBuild: state.targetBuild } });
       toast(res.ok ? (res.message || 'Baixando e instalando mod automaticamente...') : (res.error || 'Falha ao instalar.'), res.ok ? 'ok' : 'err');
@@ -1699,16 +1725,18 @@ function openModDetail(id) {
   const works = mod.works || [];
 
   const detail = document.getElementById('modDetail');
+  const isSixMods = mod.source === 'sixmods';
   detail.innerHTML = `
     ${modImageMarkup(mod, 'detail')}
     <div class="mod-head">
       ${modImageMarkup(mod, 'icon')}
       <div>
         <h3>${esc(mod.name)}</h3>
-        <div class="mod-repo">${esc(mod.repo || '')} · ${esc(modCategoryLabel(mod.category))} ${mod.licence ? '· ' + esc(mod.licence) : ''}</div>
+        <div class="mod-repo">${esc(isSixMods ? (mod.author || 'GTA6-Mods.fr') : (mod.repo || ''))} · ${esc(modCategoryLabel(mod.category))} ${mod.licence ? '· ' + esc(mod.licence) : ''} · ${isSixMods ? 'GTA6-Mods.fr' : 'PortWatch VI'}</div>
       </div>
     </div>
-    <details class="sourceNotes" open><summary>Descrição original do mod</summary><p class="mod-summary">${esc(mod.summary || mod.description || '')}</p></details>
+    ${isSixMods ? '<div id="sixmodsExtraMeta" class="chip-row" style="margin-bottom:10px"><span class="badge">Carregando metadados do GTA6-Mods.fr…</span></div>' : ''}
+    <details class="sourceNotes" open><summary>${isSixMods ? 'Instruções e notas do mod' : 'Descrição original do mod'}</summary><p class="mod-summary" id="modDetailSummary">${esc(mod.summary || mod.description || (isSixMods ? 'Carregando detalhes do GTA6-Mods.fr…' : ''))}</p></details>
     ${works.length ? `<div class="chip-row" style="margin-bottom:10px">${works.map(w =>
       `<span class="badge ${w.yes > 0 ? 'ok' : 'warn'}">${esc(w.name || w.build)}: ${w.yes}✓ / ${w.n || 0}✗</span>`).join('')}</div>` : ''}
     ${gallery.length ? `<div class="mod-gallery">${gallery.map(g =>
@@ -1719,9 +1747,29 @@ function openModDetail(id) {
   `;
   wireModImages(detail);
 
+  if (isSixMods && mod.sixmodsId) {
+    api('/api/sixmods/mod?id=' + encodeURIComponent(mod.sixmodsId)).then(res => {
+      if (!currentMod || currentMod.id !== mod.id) return;
+      const d = (res && res.mod) || {};
+      const extra = document.getElementById('sixmodsExtraMeta');
+      if (extra) {
+        const sizeMb = d.file_size ? (Number(d.file_size) / (1024 * 1024)).toFixed(2) + ' MB' : '';
+        const badges = [
+          d.version ? `<span class="badge ok">v${esc(d.version)}</span>` : '',
+          d.loader ? `<span class="badge pink">Loader: ${esc(String(d.loader).toUpperCase())}</span>` : '',
+          d.file_name ? `<span class="badge">${esc(d.file_name)}${sizeMb ? ' (' + esc(sizeMb) + ')' : ''}</span>` : '',
+          d.source ? `<span class="badge">${esc(d.source === 'site' ? 'Hospedado no site' : d.source)}</span>` : ''
+        ].filter(Boolean).join('');
+        extra.innerHTML = badges || '<span class="badge">Detalhes carregados</span>';
+      }
+      const sumEl = document.getElementById('modDetailSummary');
+      if (sumEl && d.install_text) sumEl.textContent = d.install_text;
+    }).catch(() => {});
+  }
+
   document.getElementById('modRepo').hidden = !mod.repoUrl;
   document.getElementById('modSite').hidden = !mod.siteUrl;
-  document.getElementById('modInstall').textContent = isInstalled ? 'Instalado' : 'Baixar e ativar';
+  document.getElementById('modInstall').textContent = isInstalled ? 'Instalado' : (isSixMods ? 'Baixar e instalar (GTA6-Mods.fr)' : 'Baixar e ativar');
   document.getElementById('modInstall').disabled = isInstalled;
   document.getElementById('modBackdrop').classList.remove('hidden');
 }
@@ -1738,6 +1786,15 @@ document.getElementById('modRepo').onclick = () => {
 };
 document.getElementById('modInstall').onclick = async () => {
   if (!currentMod) return;
+  if (currentMod.source === 'sixmods') {
+    const res = await api('/api/sixmods/install', {
+      method: 'POST',
+      body: { id: currentMod.sixmodsId, name: currentMod.name, url: currentMod.siteUrl }
+    });
+    toast(res.ok ? (res.message || 'Abrindo página do GTA6-Mods.fr...') : (res.error || 'Falha ao abrir instalador.'), res.ok ? 'ok' : 'err');
+    if (res.ok) { startPolling(); document.getElementById('modBackdrop').classList.add('hidden'); }
+    return;
+  }
   const id = currentMod.id;
   const res = await api('/api/mods/install', { method: 'POST', body: { id: id, targetBuild: state.targetBuild } });
   toast(res.ok ? (res.message || 'Baixando e instalando automaticamente...') : (res.error || 'Falha ao instalar.'), res.ok ? 'ok' : 'err');
@@ -2582,6 +2639,7 @@ document.getElementById('btnOpenFolder').onclick = async () => {
 };
 
 document.getElementById('buildFilterVendor').onchange = renderBuilds;
+document.getElementById('modFilterSource').onchange = renderMods;
 document.getElementById('modFilterCategory').onchange = renderMods;
 document.getElementById('modFilterState').onchange = renderMods;
 document.getElementById('modFilterCompatibility').onchange = renderMods;

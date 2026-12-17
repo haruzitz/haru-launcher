@@ -227,6 +227,26 @@ namespace HaruLauncher
             ShowUi(_port);
         }
 
+        internal static bool OpenSixModsInstaller(int sixmodsId, string title, string url)
+        {
+            LauncherForm form = _instance;
+            if (form == null || form.IsDisposed || !form.IsHandleCreated) return false;
+            try
+            {
+                form.BeginInvoke(new Action(delegate
+                {
+                    if (form.IsDisposed) return;
+                    SixModsInstallForm dlg = new SixModsInstallForm(sixmodsId, title, url);
+                    dlg.Show(form);
+                }));
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         internal static void SetGameMode(bool playing)
         {
             LauncherForm form = _instance;

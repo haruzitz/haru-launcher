@@ -413,7 +413,7 @@ namespace HaruLauncher
             if (includeLocalAppData)
             {
                 string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-                foreach (string runner in new[] { "clancy", "larp", "vodka", "kovak", "tequila", "victory", "sixmoon", "donnie" })
+                foreach (string runner in new[] { "clancy", "larp", "vodka", "kovak", "tequila", "victory", "bogdy", "sixmoon", "donnie" })
                 {
                     AddIfExists(list, Path.Combine(local, runner, "data", "7952987A"));
                     AddIfExists(list, Path.Combine(local, runner, "data", "00000000"));
@@ -850,6 +850,10 @@ namespace HaruLauncher
                         KnownFileHashes[targetFile] = SharedReadHash(targetFile);
                         if (anyChangedSinceLastCheck) changes++;
                     }
+                    if (rel == "controls.ini")
+                    {
+                        SyncControlsToVodkaBindings(dir, Path.Combine(dir, "bin"));
+                    }
                 }
             }
 
@@ -1173,6 +1177,10 @@ namespace HaruLauncher
                     {
                         KnownFileHashes[tf] = SharedReadHash(tf);
                     }
+                    if (fileKind == "controls")
+                    {
+                        SyncControlsToVodkaBindings(dir, Path.Combine(dir, "bin"));
+                    }
                 }
             }
             Bump("graphics", "Ajustes aplicados e vinculados" + (GlobalSettingsSync ? " em todos os ports" : ""));
@@ -1333,6 +1341,9 @@ namespace HaruLauncher
             string pluginsDest = Paths.Ensure(Path.Combine(binDir, "plugins"));
             string rootModsDest = Paths.Ensure(Path.Combine(buildDir, "mods"));
             bool sameModsRoot = string.Equals(Path.GetFullPath(rootModsDest).TrimEnd('\\'), Path.GetFullPath(modsDest).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
+            bool mergeRootModsIntoBinMods = sameModsRoot ||
+                Builds.IsVictoryBogdyBuild(buildId, "") ||
+                File.Exists(Path.Combine(binDir, "victory-amd.exe"));
 
             string managedIndexFile = Path.Combine(modsDest, "haru-managed.txt");
             string managedScriptsFile = Path.Combine(scriptsDest, "haru-managed-scripts.txt");
@@ -1485,7 +1496,8 @@ namespace HaruLauncher
                 string tradIni = Path.Combine(tRoot, "packs", "bbc-mods", "haru-tradutor.ini");
                 if (File.Exists(tradIni))
                 {
-                    additiveFiles[Path.Combine(rootModsDest, "haru-tradutor", "haru-tradutor.ini")] = tradIni;
+                    string tradIniBase = mergeRootModsIntoBinMods ? modsDest : rootModsDest;
+                    additiveFiles[Path.Combine(tradIniBase, "haru-tradutor", "haru-tradutor.ini")] = tradIni;
                 }
 
                 string extIni = Path.Combine(tRoot, "packs", "extendedshops", "ExtendedShops.texts.ini");
@@ -1511,13 +1523,37 @@ namespace HaruLauncher
                 }
             }
 
-            if (sameModsRoot)
+            // Ensure UiKit.dll is also present inside bin\mods\ when deployed in bin\plugins\ (required by WardrobeStudio.asi)
+            if (desiredPlugins.ContainsKey("UiKit.dll") && !desired.ContainsKey("UiKit.dll"))
+            {
+                desired["UiKit.dll"] = desiredPlugins["UiKit.dll"];
+            }
+
+            if (mergeRootModsIntoBinMods)
             {
                 foreach (KeyValuePair<string, string> kv in desiredRootMods)
                 {
                     desired[kv.Key] = kv.Value;
                 }
                 desiredRootMods.Clear();
+
+                if (!sameModsRoot)
+                {
+                    string rootPrefix = rootModsDest.TrimEnd('\\', '/') + Path.DirectorySeparatorChar;
+                    List<string> toRemap = new List<string>();
+                    foreach (string k in additiveFiles.Keys)
+                    {
+                        if (k.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
+                            toRemap.Add(k);
+                    }
+                    foreach (string oldKey in toRemap)
+                    {
+                        string srcPath = additiveFiles[oldKey];
+                        additiveFiles.Remove(oldKey);
+                        string newKey = Path.Combine(modsDest, oldKey.Substring(rootPrefix.Length));
+                        if (!additiveFiles.ContainsKey(newKey)) additiveFiles[newKey] = srcPath;
+                    }
+                }
             }
 
             SyncManagedTree(modsDest, managedIndexFile, previousManaged, desired);
@@ -2268,6 +2304,10 @@ namespace HaruLauncher
                     string foundExe = Optimizer.FindExecutableInDirectory(buildDir);
                     if (!string.IsNullOrEmpty(foundExe)) binDir = Path.GetDirectoryName(foundExe);
                 }
+                if (!string.IsNullOrEmpty(binDir) && Directory.Exists(binDir))
+                {
+                    SyncControlsToVodkaBindings(buildDir, binDir);
+                }
                 if (!string.IsNullOrEmpty(binDir) && Directory.Exists(binDir) && buildId != Builds.VodkaId)
                 {
                     HealInstalledModsPaths();
@@ -2545,6 +2585,168 @@ namespace HaruLauncher
             }
             catch { }
             return -1;
+        }
+
+        private static string NormalizeVodkaKeyToken(string token)
+        {
+            string t = (token ?? "").Trim();
+            if (t.Length == 0) return "";
+            string up = t.ToUpperInvariant();
+            if (up == "MOUSE1") return "Mouse1";
+            if (up == "MOUSE2") return "Mouse2";
+            if (up == "MOUSE3") return "Mouse3";
+            if (up == "MOUSE4") return "Mouse4";
+            if (up == "MOUSE5") return "Mouse5";
+            if (up == "SPACE") return "Space";
+            if (up == "SHIFT" || up == "LSHIFT" || up == "RSHIFT") return "Shift";
+            if (up == "CTRL" || up == "LCTRL" || up == "RCTRL") return "Ctrl";
+            if (up == "ALT" || up == "LALT" || up == "RALT") return "Alt";
+            if (up == "ESC" || up == "ESCAPE") return "Esc";
+            if (up == "TAB") return "Tab";
+            if (up == "ENTER" || up == "RETURN") return "Enter";
+            if (up == "BACKSPACE") return "Backspace";
+            if (up == "CAPSLOCK" || up == "CAPS") return "CapsLock";
+            if (up == "UP") return "Up";
+            if (up == "DOWN") return "Down";
+            if (up == "LEFT") return "Left";
+            if (up == "RIGHT") return "Right";
+            if (up == "NONE") return "none";
+            if (t.Length == 1) return up;
+            return t;
+        }
+
+        private static string MapVodkaBindValue(string val)
+        {
+            string[] parts = (val ?? "").Split(',');
+            List<string> normalized = new List<string>();
+            foreach (string part in parts)
+            {
+                string tok = NormalizeVodkaKeyToken(part);
+                if (tok.Length > 0 && !normalized.Contains(tok))
+                {
+                    normalized.Add(tok);
+                }
+            }
+            return string.Join(", ", normalized.ToArray());
+        }
+
+        public static void SyncControlsToVodkaBindings(string buildDir, string binDir)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(binDir)) return;
+                string bindingsPath = Path.Combine(binDir, "bindings.ini");
+                if (!File.Exists(bindingsPath)) return;
+
+                string srcPath = !string.IsNullOrEmpty(buildDir) ? Path.Combine(buildDir, "controls.ini") : "";
+                if (string.IsNullOrEmpty(srcPath) || !File.Exists(srcPath))
+                {
+                    string vaultControls = Path.Combine(Paths.Saves, "shared", "7952987A", "controls.ini");
+                    if (File.Exists(vaultControls)) srcPath = vaultControls;
+                }
+                if (string.IsNullOrEmpty(srcPath) || !File.Exists(srcPath))
+                {
+                    string clancyControls = Path.Combine(Paths.Builds, "clancy", "controls.ini");
+                    if (File.Exists(clancyControls)) srcPath = clancyControls;
+                }
+                if (string.IsNullOrEmpty(srcPath) || !File.Exists(srcPath)) return;
+
+                Dictionary<string, string> src = ReadIniPairsShared(srcPath);
+                if (src.Count == 0) return;
+
+                Dictionary<string, string> keyMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                keyMap["focus"] = "Focus";
+                keyMap["right_stick_mouse"] = "RightStickMouse";
+                keyMap["handbrake"] = "Handbrake";
+                keyMap["horn"] = "Horn";
+                keyMap["headlights"] = "Headlights";
+                keyMap["keyboard_driving"] = "KeyboardDriving";
+                keyMap["vehicle_auto_center"] = "VehicleAutoCenter";
+
+                Dictionary<string, string> updates = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                foreach (KeyValuePair<string, string> kv in keyMap)
+                {
+                    string rawVal;
+                    if (!src.TryGetValue(kv.Key, out rawVal) || string.IsNullOrEmpty(rawVal)) continue;
+                    if (kv.Key == "keyboard_driving" || kv.Key == "vehicle_auto_center")
+                        updates[kv.Value] = rawVal.Trim();
+                    else
+                    {
+                        string mapped = MapVodkaBindValue(rawVal);
+                        if (mapped.Length > 0) updates[kv.Value] = mapped;
+                    }
+                }
+                if (updates.Count == 0) return;
+
+                HashSet<string> focusMouseTokens = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                string focusVal;
+                if (updates.TryGetValue("Focus", out focusVal))
+                {
+                    foreach (string p in focusVal.Split(','))
+                    {
+                        string tok = p.Trim();
+                        if (tok.StartsWith("Mouse", StringComparison.OrdinalIgnoreCase))
+                            focusMouseTokens.Add(tok);
+                    }
+                }
+
+                Encoding utf8NoBom = new UTF8Encoding(false);
+                string existingText = File.ReadAllText(bindingsPath, Encoding.UTF8);
+                string[] lines = File.ReadAllLines(bindingsPath, Encoding.UTF8);
+                bool modified = false;
+                for (int i = 0; i < lines.Length; i++)
+                {
+                    string line = lines[i] ?? "";
+                    string t = line.Trim();
+                    if (t.Length == 0 || t.StartsWith("#") || t.StartsWith(";") || t.StartsWith("[")) continue;
+                    int eq = line.IndexOf('=');
+                    if (eq < 1) continue;
+                    string k = line.Substring(0, eq).Trim();
+                    string curVal = line.Substring(eq + 1).Trim();
+
+                    string newVal;
+                    if (updates.TryGetValue(k, out newVal))
+                    {
+                        if (!string.Equals(curVal, newVal, StringComparison.Ordinal))
+                        {
+                            lines[i] = k + " = " + newVal;
+                            modified = true;
+                        }
+                    }
+                    else if (string.Equals(k, "RB", StringComparison.OrdinalIgnoreCase) && focusMouseTokens.Count > 0)
+                    {
+                        string[] rbParts = curVal.Split(',');
+                        List<string> kept = new List<string>();
+                        foreach (string rp in rbParts)
+                        {
+                            string tok = rp.Trim();
+                            if (tok.Length > 0 && !focusMouseTokens.Contains(tok))
+                                kept.Add(tok);
+                        }
+                        if (kept.Count > 0 && kept.Count < rbParts.Length)
+                        {
+                            string stripped = string.Join(", ", kept.ToArray());
+                            if (!string.Equals(curVal, stripped, StringComparison.Ordinal))
+                            {
+                                lines[i] = k + " = " + stripped;
+                                modified = true;
+                            }
+                        }
+                    }
+                }
+
+                if (modified)
+                {
+                    string nl = existingText.IndexOf("\r\n", StringComparison.Ordinal) >= 0 ? "\r\n" : "\n";
+                    string rebuilt = string.Join(nl, lines);
+                    if (existingText.EndsWith("\n")) rebuilt += nl;
+                    File.WriteAllText(bindingsPath, rebuilt, utf8NoBom);
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Write("livesync.bindings", ex.Message);
+            }
         }
     }
 }

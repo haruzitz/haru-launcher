@@ -1057,6 +1057,7 @@ namespace HaruLauncher
             Add(roots, Path.Combine(local, @"Rockstar Games\GTA VI\Saves"));
             Add(roots, Path.Combine(local, @"clancy\data\7952987A\saves"));
             Add(roots, Path.Combine(local, @"larp\data\7952987A\saves"));
+            Add(roots, Path.Combine(local, @"bogdy\data\7952987A\saves"));
             if (Directory.Exists(Paths.Builds))
             {
                 foreach (string build in Directory.GetDirectories(Paths.Builds))
