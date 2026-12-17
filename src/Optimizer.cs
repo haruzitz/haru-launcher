@@ -273,6 +273,39 @@ namespace HaruLauncher
             };
         }
 
+        private static bool IsIgnoredCrashModule(string cand)
+        {
+            if (string.IsNullOrEmpty(cand)) return true;
+            string low = cand.ToLowerInvariant();
+            return low == "dxgi.dll" || low == "d3d12.dll" || low == "d3d12core.dll" ||
+                   low == "kernel32.dll" || low == "ntdll.dll" || low == "user32.dll" ||
+                   low.StartsWith("clancy-image-") || low.StartsWith("bogdy-image-") ||
+                   low.StartsWith("vodka-image-") || low.StartsWith("larp-image-") ||
+                   low.StartsWith("whiskey-image-") || low.StartsWith("kovak-image-");
+        }
+
+        private static bool HasViseTrampolineFaultNearProcess(string processPath)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(processPath)) return false;
+                string binDir = Path.GetDirectoryName(processPath);
+                if (string.IsNullOrEmpty(binDir)) return false;
+                string viseLog = Path.Combine(binDir, "vise.log");
+                if (!File.Exists(viseLog)) return false;
+                using (var fs = new FileStream(viseLog, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                {
+                    int window = (int)Math.Min(fs.Length, 65536);
+                    fs.Seek(fs.Length - window, SeekOrigin.Begin);
+                    byte[] bytes = new byte[window];
+                    int read = fs.Read(bytes, 0, window);
+                    string tail = System.Text.Encoding.UTF8.GetString(bytes, 0, read);
+                    return tail.IndexOf("live native trampoline faulted", StringComparison.OrdinalIgnoreCase) >= 0;
+                }
+            }
+            catch { return false; }
+        }
+
         public static Dictionary<string, object> LatestCrashReport(int maxAgeDays)
         {
             var res = new Dictionary<string, object> {
@@ -344,12 +377,30 @@ namespace HaruLauncher
                         var dred = Json.Obj(Json.Opt(doc, "Dred"));
                         var rawStack = Json.Obj(Json.Opt(doc, "RawStack"));
 
+                        string excRva = Json.Str(Json.Opt(exc, "rva"), "");
+                        string excAccess = Json.Str(Json.Opt(exc, "access"), "");
+                        string excTarget = Json.Str(Json.Opt(exc, "target"), "");
+                        bool watchdogHang = string.Equals(excRva, "0x29E0880", StringComparison.OrdinalIgnoreCase) &&
+                                            string.Equals(excAccess, "write", StringComparison.OrdinalIgnoreCase) &&
+                                            string.Equals(excTarget, "0x0", StringComparison.OrdinalIgnoreCase);
+                        if (watchdogHang) res["watchdogDeadlock"] = true;
+
                         summary = Json.Str(Json.Opt(doc, "diagnosis"), Json.Str(Json.Opt(doc, "summary"), ""));
                         if (summary.Length == 0)
                         {
-                            string kind = Json.Str(Json.Opt(rep, "kind"), Json.Str(Json.Opt(exc, "name"), ""));
-                            string reason = Json.Str(Json.Opt(dred, "reason"), "");
-                            if (kind.Length > 0) summary = kind + (reason.Length > 0 ? " (" + reason + ")" : "");
+                            if (watchdogHang)
+                            {
+                                bool viseFaulted = HasViseTrampolineFaultNearProcess(Json.Str(Json.Opt(rep, "process"), ""));
+                                summary = viseFaulted
+                                    ? "Deadlock de native no VISE (watchdog encerrou o jogo após 30s travado)."
+                                    : "Travamento do jogo (watchdog encerrou após 30s sem responder).";
+                            }
+                            else
+                            {
+                                string kind = Json.Str(Json.Opt(rep, "kind"), Json.Str(Json.Opt(exc, "name"), ""));
+                                string reason = Json.Str(Json.Opt(dred, "reason"), "");
+                                if (kind.Length > 0) summary = kind + (reason.Length > 0 ? " (" + reason + ")" : "");
+                            }
                         }
                         module = Json.Str(Json.Opt(doc, "faultingModule"), Json.Str(Json.Opt(doc, "module"), ""));
                         if (module.Length == 0)
@@ -360,10 +411,7 @@ namespace HaruLauncher
                                 Match fm = Regex.Match(fr, @"^([\w.-]+\.(?:asi|dll))\+0x", RegexOptions.IgnoreCase);
                                 if (!fm.Success) continue;
                                 string cand = fm.Groups[1].Value;
-                                string low = cand.ToLowerInvariant();
-                                if (low == "dxgi.dll" || low == "d3d12.dll" || low == "d3d12core.dll" ||
-                                    low == "kernel32.dll" || low == "ntdll.dll" || low == "user32.dll" ||
-                                    low.StartsWith("clancy-image-")) continue;
+                                if (IsIgnoredCrashModule(cand)) continue;
                                 module = cand;
                                 break;
                             }
@@ -371,6 +419,21 @@ namespace HaruLauncher
                         }
                     }
                     catch { }
+                }
+                if (summary.Length == 0)
+                {
+                    bool logWatchdog = text.IndexOf("rva=0x29E0880", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                                       text.IndexOf("access=write", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                                       text.IndexOf("target=0x0", StringComparison.OrdinalIgnoreCase) >= 0;
+                    if (logWatchdog)
+                    {
+                        res["watchdogDeadlock"] = true;
+                        Match pm = Regex.Match(text, @"(?m)^process=(.+)$");
+                        bool viseFaulted = pm.Success && HasViseTrampolineFaultNearProcess(pm.Groups[1].Value.Trim());
+                        summary = viseFaulted
+                            ? "Deadlock de native no VISE (watchdog encerrou o jogo após 30s travado)."
+                            : "Travamento do jogo (watchdog encerrou após 30s sem responder).";
+                    }
                 }
                 if (summary.Length == 0)
                 {
@@ -399,10 +462,7 @@ namespace HaruLauncher
                     foreach (Match m in Regex.Matches(text, @"([\w.-]+\.(?:asi|dll))\+0x[0-9a-fA-F]+"))
                     {
                         string cand = m.Groups[1].Value;
-                        string low = cand.ToLowerInvariant();
-                        if (low == "dxgi.dll" || low == "d3d12.dll" || low == "d3d12core.dll" ||
-                            low == "kernel32.dll" || low == "ntdll.dll" || low == "user32.dll" ||
-                            low.StartsWith("clancy-image-")) continue;
+                        if (IsIgnoredCrashModule(cand)) continue;
                         module = cand;
                         break;
                     }
@@ -435,6 +495,8 @@ namespace HaruLauncher
                     (mod.Length > 0 ? " · Módulo: " + mod : "") +
                     (vram ? " · VRAM acima do limite" : "");
             }
+            if (exitCode == -1073741571)
+                return "[Crash Doctor] Estouro de pilha (0xC00000FD) — geralmente causado por loop em handler de crash/overlay de mod (ex.: MenyooDX12).";
             if (exitCode == -1073741819)
                 return "[Crash Doctor] Acesso inválido à memória (0xC0000005) — confira conflitos de mods na aba Otimizar ou reduza o preset.";
             if (exitCode == -2005270523 || exitCode == -2005270522)

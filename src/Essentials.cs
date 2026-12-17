@@ -35,7 +35,7 @@ public static class Essentials {
     internal static readonly Package trueKeysPkg=new Package("keys","FiveNine/truekeys","0.4.4","truekeys-0.4.4-windows.zip","07ACA668F166BD896512E932180BB188855A1E194ADD10555A74284DA28CE8D5");
     internal static readonly Package nativeHook=new Package("native","rdtg/native-settings","0.2.1","NativeSettings-scripthookvi-v0.2.1.zip","AB5B996A1862FAB4D19498D18BFB8ECAC3A1DF312639488FC6C46150717353E1");
     internal static readonly Package nativeVise=new Package("native","rdtg/native-settings","0.2.1","NativeSettings-vise-v0.2.1.zip","A6630A414CAC2F0E3DC10C835FBEC04F441FB6A98F66C35F52A81AEE5C788952");
-    internal static readonly Package viseRunner=new Package("vise","letilav0/VISE","0.5.2","VISE-Runner-Bundle-0.5.2-windows-x64.zip","715C8F97E31BFD4DB2AE50A44C9996AB4CDF128B8E2601503694243EA89FEF4E");
+    internal static readonly Package viseRunner=new Package("vise","letilav0/VISE","0.7.1","VISE-Runner-Bundle-0.7.1-windows-x64.zip","FE435141E72282498AEA1E2E82FD5A4058B3642964179A5935F323EF9100D2AD");
     internal static readonly Package discordRpc=new Package("rpc","michaelpopi1/GTA-VI-Rich-Presence","1.0.3","gta6-discord-rpc-windows-x64.zip","424FAE862FD7728A711862CBC1F115865AECCDED70ADE9C4EEDAB1DBDD9872A1");
     internal static readonly Package viceCrash=new Package("crash","PEVsufferer/ViceCrash","1.2.0","ViceCrash-v1.2.0-win64.zip","65CDF5E0C396DB177FBA241D058F922E73400C643BB80134884D17F1C7243826");
     internal static readonly Package viceMon=new Package("vicemon","PEVsufferer/ViceMon","1.2.0","ViceMon-v1.2.0-win64.zip","FD612BE2DADC7F7FBE5216814D8E3E6FF9CB19A935BEF525A4D8B87A4CDFC055");
@@ -213,14 +213,15 @@ public static class Essentials {
         string luau=Path.Combine(pluginsDir,"vise-luau.asi");
         string promptHelpers=Path.Combine(bin,"scripts","lib","prompt_helpers.luau");
         string bundleJson=Path.Combine(bin,"vise-bundle.json");
-        bool is052=File.Exists(bundleJson)&&File.ReadAllText(bundleJson).IndexOf("\"0.5.2\"",StringComparison.Ordinal)>=0;
-        if(File.Exists(core)&&File.Exists(xinput)&&File.Exists(viceHook)&&File.Exists(luau)&&File.Exists(promptHelpers)&&is052){
+        bool isCurrent=File.Exists(bundleJson)&&File.ReadAllText(bundleJson).IndexOf("\""+viseRunner.Version+"\"",StringComparison.Ordinal)>=0;
+        if(File.Exists(core)&&File.Exists(xinput)&&File.Exists(viceHook)&&File.Exists(luau)&&File.Exists(promptHelpers)&&isCurrent){
+            SanitizeViseNativeMap(bin);
             EnsureViseOverlaySafety(bin);
             return;
         }
         RetireLegacyScriptHook(bin);
         string zipPath=viseRunner.Download();
-        const string prefix="VISE-Runner-Bundle-0.5.2-windows-x64/";
+        string prefix="VISE-Runner-Bundle-"+viseRunner.Version+"-windows-x64/";
         using(var zip=ZipFile.OpenRead(zipPath)){
             foreach(var entry in zip.Entries){
                 if(string.IsNullOrEmpty(entry.Name))continue;
@@ -249,7 +250,40 @@ public static class Essentials {
                 }
             }
         }
+        SanitizeViseNativeMap(bin);
         EnsureViseOverlaySafety(bin);
+    }
+    public static bool SanitizeViseNativeMap(string bin){
+        try{
+            if(string.IsNullOrEmpty(bin))return false;
+            string mapPath=Path.Combine(bin,"profiles","natives.1.0.2.1.json");
+            if(!File.Exists(mapPath))return false;
+            string raw=File.ReadAllText(mapPath,Encoding.UTF8);
+            if(raw.IndexOf("0xD91829BF21492ADE",StringComparison.OrdinalIgnoreCase)<0)return false;
+            var doc=Json.Obj(Json.Parse(raw));
+            if(doc.Count==0)return false;
+            var filtered=new List<Dictionary<string,object>>();
+            bool removed=false;
+            foreach(var item in Json.List(Json.Opt(doc,"natives"))){
+                string h=Json.Str(Json.Opt(item,"hash"),"");
+                if(string.Equals(h,"0xD91829BF21492ADE",StringComparison.OrdinalIgnoreCase)){
+                    removed=true;
+                    continue;
+                }
+                filtered.Add(item);
+            }
+            if(!removed)return false;
+            doc["natives"]=filtered.ToArray();
+            string tmp=mapPath+"."+Guid.NewGuid().ToString("N")+".tmp";
+            File.WriteAllText(tmp,Json.Serialize(doc),new UTF8Encoding(false));
+            if(File.Exists(mapPath))File.Replace(tmp,mapPath,null);
+            else File.Move(tmp,mapPath);
+            Log.Write("essentials.vise","Sanitized deadlocking native 0xD91829BF21492ADE in "+mapPath);
+            return true;
+        }catch(Exception ex){
+            Log.Write("essentials.vise","SanitizeViseNativeMap failed: "+ex.Message);
+            return false;
+        }
     }
     static void EnsureViseOverlaySafety(string bin){
         try{

@@ -2737,7 +2737,7 @@ namespace HaruLauncher
                             psi.EnvironmentVariables["BOGDY_FEED_QUEUES"] = "1";
                             psi.EnvironmentVariables["BOGDY_CORE_THREADS"] = "main";
                             psi.EnvironmentVariables["BOGDY_COLD_SKIP"] = "1";
-                            psi.EnvironmentVariables["BOGDY_VRAM_TARGET_PCT"] = "88";
+                            psi.EnvironmentVariables["BOGDY_VRAM_TARGET_PCT"] = (vramMb > 0 && vramMb <= 8704) ? "80" : "88";
                             psi.EnvironmentVariables["BOGDY_SUBRENDER_WORKERS"] = Environment.ProcessorCount >= 10 ? "5" : "4";
                             if (vramMb > 0 && vramMb <= 8704)
                             {

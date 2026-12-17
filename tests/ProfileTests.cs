@@ -371,7 +371,7 @@ class ProfileTests
               !Directory.Exists(Path.Combine(clBin, "shvi")) &&
               !Directory.Exists(Path.Combine(Paths.Builds, "clancy", "mods", "GTM")), "Structured GTM deployed & legacy/duplicate folders cleaned");
 
-        // Regression test 3: VISE 0.5.2 runtime, unwanted hook cleanup, default toggles & Discord Rich Presence
+        // Regression test 3: VISE 0.7.1 runtime, deadlocking native shield, unwanted hook cleanup, default toggles & Discord Rich Presence
         Check(Essentials.IsModEnabled("rpc") && Essentials.IsModEnabled("crash") &&
               !Essentials.IsModEnabled("keys") && !Essentials.IsModEnabled("icons") &&
               !Essentials.IsModEnabled("native") && !Essentials.IsModEnabled("hook"),
@@ -380,18 +380,32 @@ class ProfileTests
         Touch(Path.Combine(clBin, "vise_core.dll"));
         Touch(Path.Combine(clBin, "xinput1_4.dll"));
         Touch(Path.Combine(clBin, "ViceHook.dll"));
-        File.WriteAllText(Path.Combine(clBin, "vise-bundle.json"), "{\"version\":\"0.5.2\"}");
+        File.WriteAllText(Path.Combine(clBin, "vise-bundle.json"), "{\"version\":\"0.7.1\"}");
         Touch(Path.Combine(clBin, "plugins", "vise-luau.asi"));
         Touch(Path.Combine(clBin, "plugins", "vise-menu.asi"));
         Touch(Path.Combine(clBin, "plugins", "vise-vfs.asi"));
         Touch(Path.Combine(clBin, "scripts", "lib", "prompt_helpers.luau"));
+        string natMapPath = Path.Combine(clBin, "profiles", "natives.1.0.2.1.json");
+        Touch(natMapPath);
+        File.WriteAllText(natMapPath,
+            "{\"schema\":\"vise.native_map.v1\",\"build\":\"1.0.2.1\",\"natives\":[" +
+            "{\"hash\":\"0x0D0FF113D58B1E2A\",\"name\":\"TASK::IS_PED_GETTING_UP\",\"rva\":\"0x044C0660\"}," +
+            "{\"hash\":\"0xD91829BF21492ADE\",\"name\":\"TASK::IS_PED_IN_WRITHE\",\"rva\":\"0x044C06E0\"}," +
+            "{\"hash\":\"0x1C090F3BAF70AFAC\",\"name\":\"TASK::_IS_PED_LOOKING_AT_COORD\",\"rva\":\"0x044C0760\"}]}");
         Essentials.EnsureViseRuntime(clBin);
+        string sanitizedMap = File.ReadAllText(natMapPath);
+        var sanitizedDoc = Json.Obj(Json.Parse(sanitizedMap));
         Check(!File.Exists(Path.Combine(clBin, "plugins", "vise-menu.asi")) &&
               !File.Exists(Path.Combine(clBin, "plugins", "vise-vfs.asi")) &&
               File.Exists(Path.Combine(clBin, "plugins", "vise-luau.asi")) &&
               File.Exists(Path.Combine(clBin, "ViceHook.dll")) &&
-              File.ReadAllText(Path.Combine(clBin, "vise.ini")).Contains("enable_luau_watch = false"),
-              "EnsureViseRuntime strips unwanted hooks, disables 40Hz luau disk watch, and keeps VISE 0.5.2 + ViceHook");
+              File.ReadAllText(Path.Combine(clBin, "vise.ini")).Contains("enable_luau_watch = false") &&
+              sanitizedDoc.Count > 0 &&
+              !sanitizedMap.Contains("0xD91829BF21492ADE") &&
+              sanitizedMap.Contains("0x0D0FF113D58B1E2A") &&
+              sanitizedMap.Contains("0x1C090F3BAF70AFAC") &&
+              !Essentials.SanitizeViseNativeMap(clBin),
+              "EnsureViseRuntime strips unwanted hooks, shields deadlocking native 0xD91829BF21492ADE, disables 40Hz luau disk watch, and keeps VISE 0.7.1 + ViceHook");
 
         string cachedRpcZip = Path.Combine(Paths.Cache, "gta6-discord-rpc-windows-x64.zip");
         if (File.Exists(cachedRpcZip))
@@ -418,6 +432,7 @@ class ProfileTests
         Directory.Delete(fakeDxgiMod2, true);
         Check(!Json.Bool(Json.Opt(dxgiConflict, "ok"), true), "ScanModConflicts detects multiple dxgi.dll mods conflicting");
         Check(Optimizer.DiagnoseExitCode(-1073741819).Contains("0xC0000005"), "DiagnoseExitCode explains Access Violation");
+        Check(Optimizer.DiagnoseExitCode(-1073741571).Contains("0xC00000FD"), "DiagnoseExitCode explains Stack Overflow");
 
         // Regression test 5: Atomic zero-trace build uninstall with async progress + read-only file cleanup
         string ghostId = "uninstall-ghost-test";
