@@ -885,6 +885,95 @@ class ProfileTests
             Environment.SetEnvironmentVariable("HARU_KELVAROQ_LOGS", null);
         }
 
+        // Regression test 14: Net.Download HTTP 416 reset, 503 transient retry, and Downloads.Start deduplication
+        var probeSock = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        probeSock.Start();
+        int freePort = ((System.Net.IPEndPoint)probeSock.LocalEndpoint).Port;
+        probeSock.Stop();
+
+        var listener = new System.Net.HttpListener();
+        string baseUrl = "http://127.0.0.1:" + freePort + "/";
+        listener.Prefixes.Add(baseUrl);
+        listener.Start();
+        int flakyHits = 0;
+        var srvThread = new System.Threading.Thread(delegate()
+        {
+            while (listener.IsListening)
+            {
+                System.Net.HttpListenerContext ctx = null;
+                try { ctx = listener.GetContext(); }
+                catch { break; }
+                try
+                {
+                    string path = ctx.Request.Url.AbsolutePath;
+                    if (path == "/range416.zip")
+                    {
+                        if (!string.IsNullOrEmpty(ctx.Request.Headers["Range"]))
+                        {
+                            ctx.Response.StatusCode = 416;
+                            ctx.Response.Close();
+                            continue;
+                        }
+                        byte[] payload = System.Text.Encoding.ASCII.GetBytes("SIXAPPLES-OK");
+                        ctx.Response.StatusCode = 200;
+                        ctx.Response.ContentLength64 = payload.Length;
+                        ctx.Response.OutputStream.Write(payload, 0, payload.Length);
+                        ctx.Response.Close();
+                    }
+                    else if (path == "/flaky.zip")
+                    {
+                        int hit = System.Threading.Interlocked.Increment(ref flakyHits);
+                        if (hit == 1)
+                        {
+                            ctx.Response.StatusCode = 503;
+                            ctx.Response.Close();
+                            continue;
+                        }
+                        byte[] payload = System.Text.Encoding.ASCII.GetBytes("RETRY-OK");
+                        ctx.Response.StatusCode = 200;
+                        ctx.Response.ContentLength64 = payload.Length;
+                        ctx.Response.OutputStream.Write(payload, 0, payload.Length);
+                        ctx.Response.Close();
+                    }
+                    else
+                    {
+                        ctx.Response.StatusCode = 404;
+                        ctx.Response.Close();
+                    }
+                }
+                catch { try { ctx.Response.Abort(); } catch { } }
+            }
+        });
+        srvThread.IsBackground = true;
+        srvThread.Start();
+
+        try
+        {
+            string staleDest = Path.Combine(Paths.Cache, "range416.zip");
+            Touch(staleDest);
+            File.WriteAllText(staleDest, "STALE-FULL-BYTES");
+            string dlErr1;
+            bool ok416 = Net.Download(baseUrl + "range416.zip", staleDest, null, null, null, out dlErr1);
+            Check(ok416 && File.ReadAllText(staleDest) == "SIXAPPLES-OK",
+                  "Net.Download recovers from stale cache HTTP 416 by restarting at byte 0: " + dlErr1);
+
+            string flakyDest = Path.Combine(Paths.Cache, "flaky.zip");
+            string dlErr2;
+            bool okRetry = Net.Download(baseUrl + "flaky.zip", flakyDest, null, null, null, out dlErr2);
+            Check(okRetry && File.ReadAllText(flakyDest) == "RETRY-OK" && flakyHits >= 2,
+                  "Net.Download retries transient 503 error automatically: " + dlErr2);
+
+            string dedupUrl = baseUrl + "dedup.zip";
+            DownloadJob j1 = Downloads.Start("Dedup Test", dedupUrl, Path.Combine(Paths.Cache, "d1.zip"), "mod");
+            DownloadJob j2 = Downloads.Start("Dedup Test", dedupUrl, Path.Combine(Paths.Cache, "d2.zip"), "mod");
+            Check(j1.Id == j2.Id, "Downloads.Start deduplicates concurrent jobs for the same URL");
+            Downloads.Cancel(j1.Id);
+        }
+        finally
+        {
+            try { listener.Stop(); listener.Close(); } catch { }
+        }
+
         Console.WriteLine("All HaruLauncher regression tests including external mod updates & VISE deployments passed");
     }
 }

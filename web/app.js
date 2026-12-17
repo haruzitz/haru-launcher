@@ -2470,14 +2470,16 @@ function renderDownloads() {
     box.innerHTML = '<div class="empty-state">Nenhum download por aqui ainda.</div>';
     return;
   }
+  const statusMap = { queued: 'Na fila', downloading: 'Baixando', done: 'Concluído', error: 'Erro', canceled: 'Cancelado' };
   box.innerHTML = state.downloads.map(d => `
     <div class="download">
       <div>
         <div class="dl-name">${esc(d.label)}</div>
         <div class="dl-meta">${bytes(d.bytes)}${d.total ? ' de ' + bytes(d.total) : ''}${d.speed ? ' · ' + bytes(d.speed) + '/s' : ''}${d.etaSeconds ? ' · faltam ' + Math.round(d.etaSeconds) + 's' : ''}</div>
+        ${d.status === 'error' && d.error ? `<div class="dl-meta" style="color:#ff8ea3">${esc(d.error)}</div>` : ''}
       </div>
       <div class="progress"><i style="width:${d.percent || 0}%"></i></div>
-      <div class="dl-status ${esc(d.status)}">${esc(d.status)}${d.status === 'downloading' || d.status === 'queued' ? ` <button class="ghost-btn small js-cancel" data-id="${esc(d.id)}">✕</button>` : ''}</div>
+      <div class="dl-status ${esc(d.status)}">${esc(statusMap[d.status] || d.status)}${d.status === 'downloading' || d.status === 'queued' ? ` <button class="ghost-btn small js-cancel" data-id="${esc(d.id)}">✕</button>` : ''}</div>
     </div>`).join('');
 
   box.querySelectorAll('.js-cancel').forEach(btn => {

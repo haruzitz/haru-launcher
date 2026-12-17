@@ -641,8 +641,19 @@ namespace HaruLauncher
             string resolvedRepo = Json.Str(Json.Opt(release, "resolvedRepo"), repo);
             string origin = Json.Str(Json.Opt(entry, "origin"), "local");
 
-            string archive = Path.Combine(Paths.Ensure(Paths.Cache), "upd-" + id + "-" + assetName);
+            string safeAsset = Regex.Replace(Path.GetFileName(assetName), @"[^A-Za-z0-9._-]", "_");
+            if (safeAsset.Length == 0) safeAsset = id + ".zip";
+            string archive = Path.Combine(Paths.Ensure(Paths.Cache), "upd-" + Catalog.Slug(id) + "-" + Guid.NewGuid().ToString("N").Substring(0, 8) + "-" + safeAsset);
             DownloadJob job = Downloads.Start("Atualizar " + modName + " (" + tag + ")", assetUrl, archive, "mod");
+            if (!string.Equals(job.DestPath, archive, StringComparison.OrdinalIgnoreCase))
+            {
+                res["ok"] = true;
+                res["id"] = id;
+                res["version"] = tag;
+                res["jobId"] = job.Id;
+                res["message"] = "Atualização de '" + modName + "' já está em andamento…";
+                return res;
+            }
 
             SetUpdateCache(id, new Dictionary<string, object>
             {
@@ -686,7 +697,7 @@ namespace HaruLauncher
                         if (assetName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
                             Net.ExtractZip(archive, payload, null);
                         else
-                            File.Copy(archive, Path.Combine(payload, assetName), true);
+                            File.Copy(archive, Path.Combine(payload, safeAsset), true);
 
                         string manifestPath = Path.Combine(modDir, "mod.json");
                         Dictionary<string, object> manifest = ReadManifest(manifestPath);
@@ -739,6 +750,10 @@ namespace HaruLauncher
                         { "updateMessage", ex.Message }
                     });
                     Log.Write("localmods.update", id + " -> " + ex.Message);
+                }
+                finally
+                {
+                    try { if (File.Exists(archive)) File.Delete(archive); } catch { }
                 }
             });
 

@@ -49,20 +49,33 @@ namespace HaruLauncher
 
         public static DownloadJob Start(string label, string url, string destPath, string kind)
         {
-            DownloadJob job = new DownloadJob();
-            job.Id = Guid.NewGuid().ToString("N").Substring(0, 10);
-            job.Label = label;
-            job.Url = url;
-            job.DestPath = destPath;
-            job.Kind = kind;
-
             lock (Sync)
             {
+                if (!string.IsNullOrEmpty(url))
+                {
+                    foreach (DownloadJob existing in Jobs)
+                    {
+                        if ((existing.Status == "queued" || existing.Status == "downloading") &&
+                            !existing.CancelRequested &&
+                            string.Equals(existing.Url, url, StringComparison.OrdinalIgnoreCase))
+                        {
+                            return existing;
+                        }
+                    }
+                }
+
+                DownloadJob job = new DownloadJob();
+                job.Id = Guid.NewGuid().ToString("N").Substring(0, 10);
+                job.Label = label;
+                job.Url = url;
+                job.DestPath = destPath;
+                job.Kind = kind;
+
                 Jobs.Insert(0, job);
                 if (Jobs.Count > 40) Jobs.RemoveAt(Jobs.Count - 1);
                 EnsureWorker();
+                return job;
             }
-            return job;
         }
 
         private static void EnsureWorker()
@@ -94,6 +107,7 @@ namespace HaruLauncher
                 DateTime lastTick = DateTime.Now;
                 long lastBytes = 0;
 
+                string errMsg;
                 bool ok = Net.Download(job.Url, job.DestPath,
                     delegate (int state, long written, long total)
                     {
@@ -109,7 +123,8 @@ namespace HaruLauncher
                         }
                     },
                     delegate () { return job.CancelRequested; },
-                    null);
+                    null,
+                    out errMsg);
 
                 if (job.CancelRequested)
                 {
@@ -125,7 +140,9 @@ namespace HaruLauncher
                 else
                 {
                     job.Status = "error";
-                    job.Error = "Falha no download. Verifique a conexão e tente novamente.";
+                    job.Error = !string.IsNullOrEmpty(errMsg)
+                        ? errMsg
+                        : "Falha no download. Verifique a conexão e tente novamente.";
                     Log.Write("download.error", job.Label + " -> " + job.Error);
                 }
             }

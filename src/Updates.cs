@@ -245,11 +245,37 @@ namespace HaruLauncher
                 result["error"] = "A atualização precisa ser um ZIP de release do repositório vinculado.";
                 return result;
             }
+            lock (Sync)
+            {
+                Dictionary<string, object> curState;
+                if (State.TryGetValue(buildId, out curState))
+                {
+                    string rs = Json.Str(Json.Opt(curState, "updateState"), "");
+                    if (rs == "downloading" || rs == "installing")
+                    {
+                        return new Dictionary<string, object>
+                        {
+                            { "ok", true },
+                            { "message", "Atualizacao de " + Json.Str(Json.Opt(status, "name"), buildId) + " ja esta em andamento." }
+                        };
+                    }
+                }
+            }
+
             string digest = Json.Str(Json.Opt(chosen, "digest"), "");
-            string dest = Path.Combine(Paths.Cache, "update-" + Guid.NewGuid().ToString("N") + ".zip");
+            string dest = Path.Combine(Paths.Ensure(Paths.Cache), "update-" + Guid.NewGuid().ToString("N") + ".zip");
 
             DownloadJob job = Downloads.Start("Atualizar " + Json.Str(Json.Opt(status, "name"), buildId),
                                                url, dest, "update");
+            if (!string.Equals(job.DestPath, dest, StringComparison.OrdinalIgnoreCase))
+            {
+                return new Dictionary<string, object>
+                {
+                    { "ok", true },
+                    { "jobId", job.Id },
+                    { "message", "Atualizacao de " + Json.Str(Json.Opt(status, "name"), buildId) + " ja esta em andamento." }
+                };
+            }
 
             lock (Sync)
             {
@@ -276,7 +302,7 @@ namespace HaruLauncher
                     if (status == "done") break;
                     if (status == "error" || status == "canceled")
                     {
-                        SetUpdateState(buildId, status, "Falha ao baixar a release.");
+                        SetUpdateState(buildId, status, !string.IsNullOrEmpty(job.Error) ? job.Error : "Falha ao baixar a release.");
                         return;
                     }
                     Thread.Sleep(700);
@@ -297,6 +323,10 @@ namespace HaruLauncher
             {
                 SetUpdateState(buildId, "error", ex.Message);
                 Log.Write("updates.error", buildId + ": " + ex.Message);
+            }
+            finally
+            {
+                try { if (!string.IsNullOrEmpty(zipPath) && File.Exists(zipPath)) File.Delete(zipPath); } catch { }
             }
         }
 

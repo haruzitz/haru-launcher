@@ -5,6 +5,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Net;
 using System.Text;
+using System.Threading;
 using System.Web.Script.Serialization;
 
 namespace HaruLauncher
@@ -182,149 +183,319 @@ namespace HaruLauncher
         {
             try
             {
-                System.Net.ServicePointManager.SecurityProtocol =
-                    System.Net.SecurityProtocolType.Tls12 |
-                    (System.Net.SecurityProtocolType.Tls11) |
-                    (System.Net.SecurityProtocolType.Tls);
+                ServicePointManager.SecurityProtocol =
+                    SecurityProtocolType.Tls12 |
+                    SecurityProtocolType.Tls11 |
+                    SecurityProtocolType.Tls;
+            }
+            catch { }
+            try
+            {
+                ServicePointManager.SecurityProtocol |= (SecurityProtocolType)12288;
+            }
+            catch { }
+            try
+            {
+                if (ServicePointManager.DefaultConnectionLimit < 16)
+                    ServicePointManager.DefaultConnectionLimit = 16;
+                ServicePointManager.DnsRefreshTimeout = 30000;
+                ServicePointManager.Expect100Continue = false;
+            }
+            catch { }
+        }
+
+        private static bool IsTransientWebException(WebException wex)
+        {
+            if (wex == null) return false;
+            switch (wex.Status)
+            {
+                case WebExceptionStatus.NameResolutionFailure:
+                case WebExceptionStatus.ConnectFailure:
+                case WebExceptionStatus.ConnectionClosed:
+                case WebExceptionStatus.ReceiveFailure:
+                case WebExceptionStatus.SendFailure:
+                case WebExceptionStatus.Timeout:
+                case WebExceptionStatus.KeepAliveFailure:
+                case WebExceptionStatus.SecureChannelFailure:
+                case WebExceptionStatus.PipelineFailure:
+                    return true;
+                case WebExceptionStatus.ProtocolError:
+                    HttpWebResponse r = wex.Response as HttpWebResponse;
+                    if (r == null) return false;
+                    int code = (int)r.StatusCode;
+                    return code == 429 || (code >= 500 && code <= 599);
+                default:
+                    return false;
+            }
+        }
+
+        private static string DescribeWebError(string url, Exception ex)
+        {
+            WebException wex = ex as WebException;
+            if (wex != null)
+            {
+                if (wex.Status == WebExceptionStatus.NameResolutionFailure)
+                {
+                    string host = "";
+                    try { host = new Uri(url).Host; } catch { }
+                    return "Falha de DNS ao resolver " + (host.Length > 0 ? host : "o servidor") + ". Verifique a conexão e tente novamente.";
+                }
+                if (wex.Status == WebExceptionStatus.Timeout)
+                    return "Tempo limite esgotado ao baixar do servidor.";
+                HttpWebResponse resp = wex.Response as HttpWebResponse;
+                if (resp != null)
+                    return "Erro HTTP " + ((int)resp.StatusCode).ToString(CultureInfo.InvariantCulture) + " (" + resp.StatusDescription + ").";
+            }
+            return ex != null ? ex.Message : "Erro desconhecido no download.";
+        }
+
+        private static void WarmDns(string url)
+        {
+            try
+            {
+                Uri u = new Uri(url);
+                if (!string.IsNullOrEmpty(u.Host)) Dns.GetHostEntry(u.Host);
             }
             catch { }
         }
 
         public static string Get(string url, int timeoutMs)
         {
-            HttpWebRequest req = null;
-            try
+            for (int attempt = 0; attempt < 2; attempt++)
             {
-                EnsureTls();
-                req = (HttpWebRequest)WebRequest.Create(url);
-                req.UserAgent = UserAgent;
-                req.Timeout = timeoutMs;
-                req.ReadWriteTimeout = timeoutMs;
-                req.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
-                req.Accept = "application/json,text/html,*/*";
-                req.Headers[HttpRequestHeader.CacheControl] = "no-cache";
-                req.Headers[HttpRequestHeader.Pragma] = "no-cache";
-                using (HttpWebResponse res = (HttpWebResponse)req.GetResponse())
-                using (Stream s = res.GetResponseStream())
-                using (StreamReader r = new StreamReader(s, Encoding.UTF8))
+                HttpWebRequest req = null;
+                try
                 {
-                    return r.ReadToEnd();
-                }
-            }
-            catch (Exception ex)
-            {
-                Log.Write("net.get", url + " -> " + ex.Message);
-                return null;
-            }
-            finally
-            {
-                if (req != null) { try { req.Abort(); } catch { } }
-            }
-    }
-
-        public static string GetWithUri(string url, int timeoutMs, out string finalUri)
-        {
-            HttpWebRequest req = null;
-            finalUri = url;
-            try
-            {
-                EnsureTls();
-                req = (HttpWebRequest)WebRequest.Create(url);
-                req.UserAgent = UserAgent;
-                req.Timeout = timeoutMs;
-                req.ReadWriteTimeout = timeoutMs;
-                req.AllowAutoRedirect = true;
-                req.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
-                req.Accept = "text/html,application/json,*/*";
-                req.Headers[HttpRequestHeader.CacheControl] = "no-cache";
-                req.Headers[HttpRequestHeader.Pragma] = "no-cache";
-                using (HttpWebResponse res = (HttpWebResponse)req.GetResponse())
-                {
-                    finalUri = res.ResponseUri == null ? url : res.ResponseUri.ToString();
+                    EnsureTls();
+                    req = (HttpWebRequest)WebRequest.Create(url);
+                    req.UserAgent = UserAgent;
+                    req.Timeout = timeoutMs;
+                    req.ReadWriteTimeout = timeoutMs;
+                    req.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
+                    req.Accept = "application/json,text/html,*/*";
+                    req.Headers[HttpRequestHeader.CacheControl] = "no-cache";
+                    req.Headers[HttpRequestHeader.Pragma] = "no-cache";
+                    using (HttpWebResponse res = (HttpWebResponse)req.GetResponse())
                     using (Stream s = res.GetResponseStream())
                     using (StreamReader r = new StreamReader(s, Encoding.UTF8))
                     {
                         return r.ReadToEnd();
                     }
                 }
+                catch (WebException wex)
+                {
+                    if (wex.Response != null) { try { wex.Response.Close(); } catch { } }
+                    if (attempt == 0 && IsTransientWebException(wex))
+                    {
+                        if (wex.Status == WebExceptionStatus.NameResolutionFailure) WarmDns(url);
+                        Thread.Sleep(500);
+                        continue;
+                    }
+                    Log.Write("net.get", url + " -> " + wex.Message);
+                    return null;
+                }
+                catch (Exception ex)
+                {
+                    Log.Write("net.get", url + " -> " + ex.Message);
+                    return null;
+                }
+                finally
+                {
+                    if (req != null) { try { req.Abort(); } catch { } }
+                }
             }
-            catch (Exception ex)
+            return null;
+        }
+
+        public static string GetWithUri(string url, int timeoutMs, out string finalUri)
+        {
+            finalUri = url;
+            for (int attempt = 0; attempt < 2; attempt++)
             {
-                Log.Write("net.geturi", url + " -> " + ex.Message);
-                return null;
+                HttpWebRequest req = null;
+                try
+                {
+                    EnsureTls();
+                    req = (HttpWebRequest)WebRequest.Create(url);
+                    req.UserAgent = UserAgent;
+                    req.Timeout = timeoutMs;
+                    req.ReadWriteTimeout = timeoutMs;
+                    req.AllowAutoRedirect = true;
+                    req.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
+                    req.Accept = "text/html,application/json,*/*";
+                    req.Headers[HttpRequestHeader.CacheControl] = "no-cache";
+                    req.Headers[HttpRequestHeader.Pragma] = "no-cache";
+                    using (HttpWebResponse res = (HttpWebResponse)req.GetResponse())
+                    {
+                        finalUri = res.ResponseUri == null ? url : res.ResponseUri.ToString();
+                        using (Stream s = res.GetResponseStream())
+                        using (StreamReader r = new StreamReader(s, Encoding.UTF8))
+                        {
+                            return r.ReadToEnd();
+                        }
+                    }
+                }
+                catch (WebException wex)
+                {
+                    if (wex.Response != null) { try { wex.Response.Close(); } catch { } }
+                    if (attempt == 0 && IsTransientWebException(wex))
+                    {
+                        if (wex.Status == WebExceptionStatus.NameResolutionFailure) WarmDns(url);
+                        Thread.Sleep(500);
+                        continue;
+                    }
+                    Log.Write("net.geturi", url + " -> " + wex.Message);
+                    return null;
+                }
+                catch (Exception ex)
+                {
+                    Log.Write("net.geturi", url + " -> " + ex.Message);
+                    return null;
+                }
+                finally
+                {
+                    if (req != null) { try { req.Abort(); } catch { } }
+                }
             }
-            finally
-            {
-                if (req != null) { try { req.Abort(); } catch { } }
-            }
+            return null;
         }
 
         /// <summary>Downloads a URL to disk with progress reporting and optional resume.</summary>
         public static bool Download(string url, string destPath, Action<int, long, long> progress,
                                     Func<bool> cancel, string referer)
         {
-            HttpWebRequest req = null;
-            FileStream outStream = null;
-            try
+            string ignoredError;
+            return Download(url, destPath, progress, cancel, referer, out ignoredError);
+        }
+
+        /// <summary>Downloads a URL to disk with TLS setup, HTTP 416 reset, and transient retries.</summary>
+        public static bool Download(string url, string destPath, Action<int, long, long> progress,
+                                    Func<bool> cancel, string referer, out string errorMessage)
+        {
+            errorMessage = "";
+            int[] backoffs = { 600, 1500, 3000 };
+            int maxAttempts = 4;
+            int attempt = 0;
+            bool rangeRecovered = false;
+
+            while (attempt < maxAttempts)
             {
+                if (cancel != null && cancel())
+                {
+                    errorMessage = "Download cancelado.";
+                    return false;
+                }
+
+                HttpWebRequest req = null;
+                FileStream outStream = null;
                 long existing = 0;
-                if (File.Exists(destPath))
+                try
                 {
-                    try { existing = new FileInfo(destPath).Length; } catch { existing = 0; }
-                }
-
-                req = (HttpWebRequest)WebRequest.Create(url);
-                req.UserAgent = UserAgent;
-                req.Timeout = 30000;
-                req.ReadWriteTimeout = 120000;
-                req.AllowAutoRedirect = true;
-                if (referer != null && referer.Length > 0) req.Referer = referer;
-                if (existing > 0) req.AddRange(existing);
-
-                HttpWebResponse res = (HttpWebResponse)req.GetResponse();
-                long total = res.ContentLength;
-                if (total < 0) total = 0;
-                if (res.StatusCode == HttpStatusCode.PartialContent)
-                {
-                    total += existing;
-                }
-                else
-                {
-                    existing = 0;
-                }
-
-                string dir = Path.GetDirectoryName(destPath);
-                if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
-                outStream = new FileStream(destPath, existing > 0 ? FileMode.Append : FileMode.Create,
-                                           FileAccess.Write, FileShare.Read, 1 << 16);
-
-                long written = existing;
-                using (Stream inStream = res.GetResponseStream())
-                {
-                    byte[] buffer = new byte[1 << 16];
-                    int read;
-                    while ((read = inStream.Read(buffer, 0, buffer.Length)) > 0)
+                    EnsureTls();
+                    if (File.Exists(destPath))
                     {
-                        if (cancel != null && cancel()) { outStream.Flush(); return false; }
-                        outStream.Write(buffer, 0, read);
-                        written += read;
-                        if (progress != null) progress(0, written, total);
+                        try { existing = new FileInfo(destPath).Length; } catch { existing = 0; }
+                    }
+
+                    req = (HttpWebRequest)WebRequest.Create(url);
+                    req.UserAgent = UserAgent;
+                    req.Timeout = 30000;
+                    req.ReadWriteTimeout = 120000;
+                    req.AllowAutoRedirect = true;
+                    if (referer != null && referer.Length > 0) req.Referer = referer;
+                    if (existing > 0) req.AddRange(existing);
+
+                    using (HttpWebResponse res = (HttpWebResponse)req.GetResponse())
+                    {
+                        long total = res.ContentLength;
+                        if (total < 0) total = 0;
+                        if (res.StatusCode == HttpStatusCode.PartialContent)
+                        {
+                            total += existing;
+                        }
+                        else
+                        {
+                            existing = 0;
+                        }
+
+                        string dir = Path.GetDirectoryName(destPath);
+                        if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
+                        outStream = new FileStream(destPath, existing > 0 ? FileMode.Append : FileMode.Create,
+                                                   FileAccess.Write, FileShare.Read, 1 << 16);
+
+                        long written = existing;
+                        using (Stream inStream = res.GetResponseStream())
+                        {
+                            byte[] buffer = new byte[1 << 16];
+                            int read;
+                            while ((read = inStream.Read(buffer, 0, buffer.Length)) > 0)
+                            {
+                                if (cancel != null && cancel())
+                                {
+                                    outStream.Flush();
+                                    errorMessage = "Download cancelado.";
+                                    return false;
+                                }
+                                outStream.Write(buffer, 0, read);
+                                written += read;
+                                if (progress != null) progress(0, written, total);
+                            }
+                        }
+                        outStream.Flush();
+                        if (progress != null) progress(1, written, total);
+                        errorMessage = "";
+                        return true;
                     }
                 }
-                outStream.Flush();
-                if (progress != null) progress(1, written, total);
-                return true;
+                catch (WebException wex)
+                {
+                    HttpWebResponse errResp = wex.Response as HttpWebResponse;
+                    bool is416 = existing > 0 && errResp != null && errResp.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable;
+                    if (errResp != null) { try { errResp.Close(); } catch { } }
+
+                    if (is416 && !rangeRecovered)
+                    {
+                        rangeRecovered = true;
+                        try { if (File.Exists(destPath)) File.Delete(destPath); } catch { }
+                        Log.Write("net.download", url + " -> 416 Range Not Satisfiable, reiniciando do byte 0");
+                        continue;
+                    }
+
+                    errorMessage = DescribeWebError(url, wex);
+                    if (attempt + 1 < maxAttempts && IsTransientWebException(wex))
+                    {
+                        Log.Write("net.download", url + " -> tentativa " + (attempt + 1) + "/" + maxAttempts + ": " + wex.Message);
+                        if (wex.Status == WebExceptionStatus.NameResolutionFailure) WarmDns(url);
+                        Thread.Sleep(backoffs[attempt]);
+                        attempt++;
+                        continue;
+                    }
+
+                    Log.Write("net.download", url + " -> " + wex.Message);
+                    return false;
+                }
+                catch (Exception ex)
+                {
+                    errorMessage = ex.Message;
+                    if (attempt + 1 < maxAttempts && ex is IOException)
+                    {
+                        Log.Write("net.download", url + " -> tentativa " + (attempt + 1) + "/" + maxAttempts + ": " + ex.Message);
+                        Thread.Sleep(backoffs[attempt]);
+                        attempt++;
+                        continue;
+                    }
+                    Log.Write("net.download", url + " -> " + ex.Message);
+                    return false;
+                }
+                finally
+                {
+                    if (outStream != null) { try { outStream.Dispose(); } catch { } }
+                    if (req != null) { try { req.Abort(); } catch { } }
+                }
             }
-            catch (Exception ex)
-            {
-                Log.Write("net.download", url + " -> " + ex.Message);
-                return false;
-            }
-            finally
-            {
-                if (outStream != null) { try { outStream.Dispose(); } catch { } }
-                if (req != null) { try { req.Abort(); } catch { } }
-            }
+            if (string.IsNullOrEmpty(errorMessage))
+                errorMessage = "Falha no download. Verifique a conexão e tente novamente.";
+            return false;
         }
 
         public static void ExtractZip(string zipPath, string destDir, Action<string, string> onFile)

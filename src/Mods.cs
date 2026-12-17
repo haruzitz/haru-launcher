@@ -376,7 +376,9 @@ namespace HaruLauncher
             bool enabled = previousInstall == null || Json.Bool(Json.Opt(previousInstall, "enabled"), true);
             string modDir = Path.Combine(Workspace.ModsCatalog, id) + (enabled ? "" : ".disabled");
             Paths.Ensure(modDir);
-            string archive = Path.Combine(Paths.Cache, id + "-" + assetName);
+            string safeAsset = Regex.Replace(Path.GetFileName(assetName), @"[^A-Za-z0-9._-]", "_");
+            if (safeAsset.Length == 0) safeAsset = "asset.zip";
+            string archive = Path.Combine(Paths.Ensure(Paths.Cache), "mod-" + HaruLauncher.Catalog.Slug(id) + "-" + Guid.NewGuid().ToString("N").Substring(0, 8) + "-" + safeAsset);
 
             result["downloadUrl"] = assetUrl;
             result["version"] = version;
@@ -384,6 +386,12 @@ namespace HaruLauncher
 
             DownloadJob job = Downloads.Start(Json.Str(Json.Opt(source, "name"), id) + " (" + version + ")", assetUrl, archive, "mod");
             result["jobId"] = job.Id;
+            if (!string.Equals(job.DestPath, archive, StringComparison.OrdinalIgnoreCase))
+            {
+                result["ok"] = true;
+                result["message"] = "Download de '" + Json.Str(Json.Opt(source, "name"), id) + "' já está em andamento…";
+                return result;
+            }
 
             Dictionary<string, object> sourceSnapshot = source;
             ThreadPool.QueueUserWorkItem(delegate
@@ -399,63 +407,70 @@ namespace HaruLauncher
                 }
                 try
                 {
-                    string payload = Path.Combine(modDir, "payload");
-                    if (Directory.Exists(payload))
+                    lock (Updates.FilesLock)
                     {
-                        try { Directory.Delete(payload, true); } catch { }
-                    }
-                    Paths.Ensure(payload);
-                    if (assetName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
-                        Net.ExtractZip(archive, payload, null);
-                    else
-                        File.Copy(archive, Path.Combine(payload, assetName), true);
-
-                    FlattenSingleFolder(payload);
-
-                    List<Dictionary<string, object>> installed = Installed();
-                    Dictionary<string, object> record = new Dictionary<string, object>();
-                    record["id"] = id;
-                    record["name"] = Json.Str(Json.Opt(sourceSnapshot, "name"), id);
-                    record["repo"] = repo;
-                    record["version"] = version;
-                    record["category"] = Json.Str(Json.Opt(sourceSnapshot, "category"), "other");
-                    record["path"] = modDir;
-                    record["installedAt"] = DateTime.Now.ToString("o", CultureInfo.InvariantCulture);
-                    record["enabled"] = enabled;
-                    record["targetBuild"] = targetBuild ?? "";
-
-                    bool replaced = false;
-                    for (int i = 0; i < installed.Count; i++)
-                    {
-                        if (string.Equals(Json.Str(installed[i]["id"], ""), id, StringComparison.OrdinalIgnoreCase))
+                        string payload = Path.Combine(modDir, "payload");
+                        if (Directory.Exists(payload))
                         {
-                            installed[i] = record;
-                            replaced = true;
-                            break;
+                            try { Directory.Delete(payload, true); } catch { }
                         }
+                        Paths.Ensure(payload);
+                        if (assetName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+                            Net.ExtractZip(archive, payload, null);
+                        else
+                            File.Copy(archive, Path.Combine(payload, safeAsset), true);
+
+                        FlattenSingleFolder(payload);
+
+                        List<Dictionary<string, object>> installed = Installed();
+                        Dictionary<string, object> record = new Dictionary<string, object>();
+                        record["id"] = id;
+                        record["name"] = Json.Str(Json.Opt(sourceSnapshot, "name"), id);
+                        record["repo"] = repo;
+                        record["version"] = version;
+                        record["category"] = Json.Str(Json.Opt(sourceSnapshot, "category"), "other");
+                        record["path"] = modDir;
+                        record["installedAt"] = DateTime.Now.ToString("o", CultureInfo.InvariantCulture);
+                        record["enabled"] = enabled;
+                        record["targetBuild"] = targetBuild ?? "";
+
+                        bool replaced = false;
+                        for (int i = 0; i < installed.Count; i++)
+                        {
+                            if (string.Equals(Json.Str(installed[i]["id"], ""), id, StringComparison.OrdinalIgnoreCase))
+                            {
+                                installed[i] = record;
+                                replaced = true;
+                                break;
+                            }
+                        }
+                        if (!replaced) installed.Insert(0, record);
+                        SaveInstalled(installed);
+
+                        LocalMods.WriteManifest(
+                            modDir,
+                            Json.Str(Json.Opt(sourceSnapshot, "name"), id),
+                            Json.Str(Json.Opt(sourceSnapshot, "description"), Json.Str(Json.Opt(sourceSnapshot, "summary"), "")),
+                            "PortWatch VI",
+                            repo,
+                            version,
+                            Json.Str(Json.Opt(sourceSnapshot, "category"), "other"),
+                            Json.Str(Json.Opt(sourceSnapshot, "banner"), ""),
+                            Json.Str(Json.Opt(sourceSnapshot, "icon"), ""));
+
+                        LiveSync.SyncModsToAllBuilds("install");
+                        LiveSync.Bump("mods", "Mod '" + Json.Str(Json.Opt(sourceSnapshot, "name"), id) + "' instalado e vinculado em todos os ports");
                     }
-                    if (!replaced) installed.Insert(0, record);
-                    SaveInstalled(installed);
-
-                    LocalMods.WriteManifest(
-                        modDir,
-                        Json.Str(Json.Opt(sourceSnapshot, "name"), id),
-                        Json.Str(Json.Opt(sourceSnapshot, "description"), Json.Str(Json.Opt(sourceSnapshot, "summary"), "")),
-                        "PortWatch VI",
-                        repo,
-                        version,
-                        Json.Str(Json.Opt(sourceSnapshot, "category"), "other"),
-                        Json.Str(Json.Opt(sourceSnapshot, "banner"), ""),
-                        Json.Str(Json.Opt(sourceSnapshot, "icon"), ""));
-
-                    LiveSync.SyncModsToAllBuilds("install");
-                    LiveSync.Bump("mods", "Mod '" + Json.Str(Json.Opt(sourceSnapshot, "name"), id) + "' instalado e vinculado em todos os ports");
 
                     Log.Write("mods.install", id + " instalado (" + version + ")");
                 }
                 catch (Exception ex)
                 {
                     Log.Write("mods.install", id + " -> " + ex.Message);
+                }
+                finally
+                {
+                    try { if (File.Exists(archive)) File.Delete(archive); } catch { }
                 }
             });
 
@@ -538,7 +553,17 @@ namespace HaruLauncher
                     }
                 }
 
-                return ReleaseFromHtml(repo);
+                Dictionary<string, object> htmlRel = ReleaseFromHtml(repo);
+                if (htmlRel != null)
+                {
+                    try
+                    {
+                        Paths.Ensure(Paths.Cache);
+                        File.WriteAllText(path, Json.Serialize(htmlRel));
+                    }
+                    catch { }
+                }
+                return htmlRel;
             }
             catch { return null; }
         }
