@@ -878,6 +878,9 @@ class ProfileTests
             string vSettings = Path.Combine(vRoot, "data", "7952987A", "settings.ini");
             Touch(vSettings);
             File.WriteAllText(vSettings, "upscaler = fsr\nframe_generation = 2x\n");
+            string vBindings = Path.Combine(vBin, "bindings.ini");
+            Touch(vBindings);
+            File.WriteAllText(vBindings, "Focus = CapsLock, Mouse4\r\nRightStickMouse = Alt\r\nRB = Q, Mouse5\r\nKeyboardDriving = 0\r\n");
             var vFlags = BindingFlags.Static | BindingFlags.NonPublic;
             var isVictory = (bool)typeof(Builds).GetMethod("IsVictoryBogdyBuild", vFlags)
                 .Invoke(null, new object[] { "victory-bogdy", vExe });
@@ -899,13 +902,14 @@ class ProfileTests
                   vPsi.EnvironmentVariables["BOGDY_FSR_PATH"] == Path.Combine(vBin, "fsr") &&
                   vPsi.EnvironmentVariables["BOGDY_SHADER_REPLACE"] == Path.Combine(vBin, "shader-replace-amd") &&
                   vPsi.EnvironmentVariables["BOGDY_MODS_DIR"] == null &&
-                  vPsi.EnvironmentVariables["BOGDY_UPSCALER"] == null,
-                  "Victory Bogdy uses BOGDY_ env prefix, shader-replace-amd, bin\\mods, and live settings.ini");
+                  vPsi.EnvironmentVariables["BOGDY_UPSCALER"] == null &&
+                  vPsi.EnvironmentVariables["BOGDY_MOUSE_RAW_THREAD"] == "0" &&
+                  vPsi.EnvironmentVariables["BOGDY_MNK"] == "1" &&
+                  vPsi.EnvironmentVariables["BOGDY_MNK_BINDINGS"] == vBindings,
+                  "Victory Bogdy uses BOGDY_ env prefix, BOGDY_MOUSE_RAW_THREAD=0, shader-replace-amd, bin\\mods, and live settings.ini");
 
             string vControls = Path.Combine(vRoot, "controls.ini");
             File.WriteAllText(vControls, "focus = MOUSE5\r\nright_stick_mouse = ALT\r\nkeyboard_driving = 1\r\n");
-            string vBindings = Path.Combine(vBin, "bindings.ini");
-            File.WriteAllText(vBindings, "Focus = CapsLock, Mouse4\r\nRightStickMouse = Alt\r\nRB = Q, Mouse5\r\nKeyboardDriving = 0\r\n");
             LiveSync.SyncControlsToVodkaBindings(vRoot, vBin);
             string vBindingsAfter = File.ReadAllText(vBindings);
             Check(vBindingsAfter.Contains("Focus = Mouse5") &&
@@ -921,17 +925,26 @@ class ProfileTests
             string wModPayload = Path.Combine(Paths.Cache, "test-bogdy-wardrobe");
             Touch(Path.Combine(wModPayload, "bin", "plugins", "WardrobeStudio.asi"));
             Touch(Path.Combine(wModPayload, "bin", "plugins", "UiKit.dll"));
+            string mModPayload = Path.Combine(Paths.Cache, "test-bogdy-menyoo");
+            Touch(Path.Combine(mModPayload, "bins", "both", "MenyooDX12.dll"));
+            Touch(Path.Combine(mModPayload, "menyooStuff", "menyooConfig.example.ini"));
+            File.WriteAllText(Path.Combine(mModPayload, "menyooStuff", "menyooConfig.example.ini"),
+                "[settings]\r\nopen_key = 116\r\nwaypoint_key = 117\r\n");
             var testModList = new System.Collections.Generic.List<Map>
             {
                 new Map { { "id", "haru-tradutor" }, { "enabled", true }, { "payload", tModPayload } },
-                new Map { { "id", "wardrobe-studio" }, { "enabled", true }, { "payload", wModPayload } }
+                new Map { { "id", "wardrobe-studio" }, { "enabled", true }, { "payload", wModPayload } },
+                new Map { { "id", "menyoo-dx12" }, { "enabled", true }, { "payload", mModPayload } }
             };
             typeof(LiveSync).GetMethod("DeployModsToSingleBuild", vFlags)
                 .Invoke(null, new object[] { "victory-bogdy", vRoot, vBin, testModList });
+            string deployedMenyooCfg = File.ReadAllText(Path.Combine(vBin, "mods", "menyooStuff", "menyooConfig.ini"));
             Check(File.Exists(Path.Combine(vBin, "mods", "zzz_haru_tradutor.dll")) &&
                   File.Exists(Path.Combine(vBin, "mods", "UiKit.dll")) &&
-                  File.Exists(Path.Combine(vBin, "mods", "haru-tradutor", "translations.tsv")),
-                  "DeployModsToSingleBuild installs zzz_haru_tradutor.dll and UiKit.dll into victory-bogdy bin\\mods");
+                  File.Exists(Path.Combine(vBin, "mods", "haru-tradutor", "translations.tsv")) &&
+                  deployedMenyooCfg.Contains("open_key = 115") &&
+                  deployedMenyooCfg.Contains("waypoint_key = 123"),
+                  "DeployModsToSingleBuild installs zzz_haru_tradutor.dll, UiKit.dll, and remaps Menyoo F5/F6 away from F5/F6 cursor lock");
         }
         finally
         {

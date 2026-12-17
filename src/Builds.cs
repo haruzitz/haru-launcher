@@ -1884,21 +1884,43 @@ namespace HaruLauncher
         private static void ApplyVodkaInputConflictGuardWithPrefix(System.Collections.Specialized.StringDictionary env, string bin, string gameDir, string pfx)
         {
             if (string.IsNullOrEmpty(pfx)) pfx = "LARP_";
+            bool isBogdy = string.Equals(pfx, "BOGDY_", StringComparison.OrdinalIgnoreCase);
+            if (!Essentials.IsModEnabled("keys") && !string.IsNullOrEmpty(gameDir))
+            {
+                try
+                {
+                    string activeGameDir = Builds.GameFolder();
+                    if (!string.IsNullOrEmpty(activeGameDir) &&
+                        string.Equals(gameDir.TrimEnd('\\'), activeGameDir.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+                    {
+                        TrueKeys.UninstallIfManaged();
+                    }
+                }
+                catch { }
+            }
+
             string bindings = Path.Combine(bin, "bindings.ini");
+            string loader = !string.IsNullOrEmpty(gameDir) ? Path.Combine(gameDir, "amd_fidelityfx_loader_xbox.dll") : "";
             bool hasTrueKeys = !string.IsNullOrEmpty(gameDir) &&
                 File.Exists(Path.Combine(gameDir, "truekeys.ini")) &&
-                File.Exists(Path.Combine(gameDir, "amd_fidelityfx_loader_xbox_original.dll"));
+                File.Exists(Path.Combine(gameDir, "amd_fidelityfx_loader_xbox_original.dll")) &&
+                (!File.Exists(loader) || !string.Equals(TrueKeys.Hash(loader), "431BDD2E26C0C8214FD7601140EB9FE6D8A249F5000539453A9A9B6A0B7C0EE8", StringComparison.OrdinalIgnoreCase));
 
             if (hasTrueKeys)
             {
                 env[pfx + "MOUSE_RAW_THREAD"] = "0";
                 env[pfx + "MNK"] = "0";
                 env.Remove(pfx + "MNK_BINDINGS");
+                if (isBogdy && File.Exists(bindings))
+                    env["LARP_MNK_BINDINGS"] = bindings;
                 SyncBindingsEnabledFlag(bindings, false);
             }
             else
             {
-                env.Remove(pfx + "MOUSE_RAW_THREAD");
+                if (isBogdy)
+                    env[pfx + "MOUSE_RAW_THREAD"] = "0";
+                else
+                    env.Remove(pfx + "MOUSE_RAW_THREAD");
                 SyncBindingsEnabledFlag(bindings, true);
                 if (File.Exists(bindings))
                 {
@@ -2372,6 +2394,7 @@ namespace HaruLauncher
                         psi.EnvironmentVariables["BOGDY_MIP_BIAS"] = "-0.5";
                         psi.EnvironmentVariables["BOGDY_FSR_FG_PROXY"] = "0";
                         psi.EnvironmentVariables["BOGDY_FSR_FG_PACING_TUNING"] = "1";
+                        psi.EnvironmentVariables["BOGDY_MOUSE_RAW_THREAD"] = "0";
                         string gpuName = Json.Str(Json.PathGetRaw(hwReport, "gpu.name"), "");
                         string gpuVendor = Hardware.VendorOf(gpuName);
                         int vramMb = Json.Int(Json.PathGetRaw(hwReport, "gpu.vramMb"), 0);

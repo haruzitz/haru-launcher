@@ -73,7 +73,8 @@ namespace HaruLauncher
                 status["repoUrl"] = Json.Str(Json.Opt(build, "repoUrl"), "");
                 status["updateState"] = "";
 
-                string repoUrl = Json.Str(Json.Opt(build, "repoUrl"), "");
+                string repoUrl = NormalizeRepoUrl(Json.Str(Json.Opt(build, "repoUrl"), ""));
+                status["repoUrl"] = repoUrl;
                 string repo = OwnerRepo(repoUrl);
                 string gh, gHost, gRepo;
                 LocalMods.NormalizeRepoSpec("", repoUrl, out gh, out gHost, out gRepo);
@@ -182,7 +183,7 @@ namespace HaruLauncher
             try { data = Json.Obj(Json.Parse(File.ReadAllText(manifest))); }
             catch { data = new Dictionary<string, object>(); }
 
-            data["repoUrl"] = repoUrl ?? "";
+            data["repoUrl"] = NormalizeRepoUrl(repoUrl ?? "");
             try
             {
                 File.WriteAllText(manifest, Json.Serialize(data));
@@ -194,6 +195,14 @@ namespace HaruLauncher
                 result["error"] = ex.Message;
             }
             return result;
+        }
+
+        private static string NormalizeRepoUrl(string url)
+        {
+            string u = (url ?? "").Trim();
+            if (u.TrimEnd('/').Equals("https://git.gtahub.st/ByBogdy/victory-bogdy", StringComparison.OrdinalIgnoreCase))
+                return "https://git.victorybogdy.com/victory-bogdy/victory-bogdy";
+            return u;
         }
 
         /// <summary>Baixa e instala a release mais recente da build.</summary>

@@ -1518,7 +1518,6 @@ namespace HaruLauncher
                             File.Copy(additiveFiles[targetMenyooIni], targetMenyooIni, false);
                         }
                         ApplyIniSectionNonDestructive(targetMenyooIni, "ui", mIni);
-                        ApplyIniSectionIfDefaultOrMissing(targetMenyooIni, "settings", "open_key", "F5", "118");
                     }
                 }
             }
@@ -1571,6 +1570,20 @@ namespace HaruLauncher
                 {
                     Paths.Ensure(Path.GetDirectoryName(kv.Key));
                     File.Copy(kv.Value, kv.Key, false);
+                }
+            }
+
+            if (desired.ContainsKey("MenyooDX12.dll"))
+            {
+                string targetMenyooIni = Path.Combine(modsDest, "menyooStuff", "menyooConfig.ini");
+                if (File.Exists(targetMenyooIni))
+                {
+                    // Remap default F5/F6/F7 hotkeys (116=F5 On-Foot, 117=F6 Cursor Lock, 118=F7 Achievements)
+                    // to F4 (115) and F12 (123) so Victory Bogdy's mouse/cursor never locks on F6.
+                    foreach (string defOpen in new[] { "F5", "116", "118" })
+                        ApplyIniSectionIfDefaultOrMissing(targetMenyooIni, "settings", "open_key", "115", defOpen);
+                    foreach (string defWp in new[] { "F6", "117" })
+                        ApplyIniSectionIfDefaultOrMissing(targetMenyooIni, "settings", "waypoint_key", "123", defWp);
                 }
             }
 
