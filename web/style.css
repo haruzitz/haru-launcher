@@ -825,8 +825,9 @@ summary{cursor:pointer}.manage-build{margin-top:12px;color:var(--ink-dim);font-s
 .update-row .v{margin-left:auto}
 .update-row .js-update-build{flex-shrink:0}
 #newModCount{margin-left:6px;background:#ff628a;color:#170b21;border-radius:20px;padding:2px 7px;font-size:12px}
+#installedModCount{margin-left:6px;background:rgba(83,244,212,0.22);color:#53f4d4;border:1px solid rgba(83,244,212,0.45);border-radius:20px;padding:1px 7px;font-size:11.5px;font-weight:700}
 #modNews{margin:10px 0 15px}
-#modNews[hidden],#newModCount[hidden]{display:none}
+#modNews[hidden],#newModCount[hidden],#installedModCount[hidden]{display:none}
 #ramPanel{display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding:14px 18px}
 #ramPanel strong{font:600 16px var(--font-head);letter-spacing:1px}
 #ramMeter{display:block;width:155px;height:10px;margin-top:4px}
@@ -1977,3 +1978,104 @@ body.starting{background:black}
 .ach-steam-toast strong { display: block; font-size: 14.5px; margin: 2px 0; }
 .ach-steam-toast span { display: block; font-size: 12px; color: rgba(255,255,255,0.75); }
 @media(max-width:760px) { .ach-hero { flex-direction: column; align-items: stretch; } .ach-hero-right { max-width: none; } }
+
+/* 8. Mods Catalog Source Pills & GTA6-Mods.fr Spotlight */
+.mod-source-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 0 0 14px;
+}
+.source-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 16px;
+  border-radius: 999px;
+  border: 1px solid rgba(255,255,255,0.16);
+  background: rgba(18, 11, 32, 0.72);
+  color: rgba(255,255,255,0.82);
+  font: 600 13.5px var(--font-body);
+  cursor: pointer;
+  transition: transform 140ms ease, border-color 140ms ease, background 140ms ease, box-shadow 140ms ease;
+}
+.source-pill small { opacity: 0.72; font-weight: 500; }
+.source-pill:hover { border-color: rgba(255, 98, 138, 0.55); transform: translateY(-1px); }
+.source-pill.active {
+  background: linear-gradient(135deg, rgba(255, 62, 138, 0.28), rgba(255, 161, 73, 0.22));
+  border-color: #ff628a;
+  color: #fff;
+  box-shadow: 0 6px 20px rgba(255, 62, 138, 0.24);
+}
+.mod-filter-bar { margin-bottom: 14px; }
+.mod-spotlight {
+  margin: 12px 0 22px;
+  padding: 18px;
+  border-radius: 16px;
+  background: linear-gradient(135deg, rgba(255, 62, 138, 0.10), rgba(18, 11, 32, 0.78));
+  border: 1px solid rgba(255, 98, 138, 0.34);
+}
+.mod-spotlight[hidden] { display: none; }
+.spotlight-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.spotlight-head h3 { margin: 2px 0 0; font-size: 19px; letter-spacing: 0.6px; }
+.spotlight-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+@media (max-width: 1020px) { .spotlight-grid { grid-template-columns: 1fr; } }
+.spotlight-card {
+  display: flex;
+  flex-direction: column;
+  border-radius: 14px;
+  overflow: hidden;
+  background: rgba(15, 9, 28, 0.84);
+  border: 1px solid rgba(255,255,255,0.16);
+  cursor: pointer;
+  transition: transform 160ms ease, border-color 160ms ease;
+}
+.spotlight-card:hover { transform: translateY(-3px); border-color: rgba(255, 98, 138, 0.65); }
+.spotlight-media, .mod-card-media { position: relative; overflow: hidden; border-radius: var(--radius-sm); }
+.spotlight-media { border-radius: 0; }
+.spotlight-media .mod-art-card, .spotlight-media .mod-art-placeholder { height: 182px; border-radius: 0; }
+.mod-card-media .mod-art-card, .mod-card-media .mod-art-placeholder { height: 160px; transition: transform 220ms ease; }
+.card:hover .mod-card-media .mod-art-card { transform: scale(1.03); }
+.card-source-overlay {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font: 700 10.5px var(--font-body);
+  letter-spacing: 0.4px;
+  background: rgba(14, 10, 24, 0.84);
+  border: 1px solid rgba(255,255,255,0.22);
+  color: #e6e6f2;
+  backdrop-filter: blur(6px);
+}
+.card-source-overlay.is-sixmods {
+  background: linear-gradient(135deg, rgba(255, 62, 138, 0.88), rgba(255, 140, 66, 0.88));
+  border-color: rgba(255,255,255,0.4);
+  color: #fff;
+}
+.spotlight-body { padding: 14px; display: flex; flex-direction: column; gap: 6px; flex: 1; }
+.spotlight-title { font: 700 16px var(--font-body); color: #fff; line-height: 1.3; }
+.sixmods-companion-card {
+  margin-top: 18px;
+  background: linear-gradient(135deg, rgba(20, 14, 34, 0.86), rgba(38, 18, 48, 0.72));
+  border: 1px solid rgba(255, 98, 138, 0.30);
+}
+.sixmods-companion-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 18px;
+  flex-wrap: wrap;
+}
+.sixmods-companion-row h3 { margin: 2px 0 0; font-size: 18px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }

@@ -13,9 +13,18 @@ namespace HaruLauncher
         private static DateTime _catalogTime;
         private static readonly object Sync = new object();
 
-        // ------------------------------------------------------------------ Seen / New Mods tracking (PortWatch VI only)
+        // ------------------------------------------------------------------ Seen / New Mods tracking (PortWatch VI + GTA6-Mods.fr)
 
         private static readonly object SeenLock = new object();
+
+        private static bool IsValidSeenId(string id)
+        {
+            return !string.IsNullOrEmpty(id) &&
+                   id.Length > 3 &&
+                   id.Length <= 256 &&
+                   (id.StartsWith("pw:", StringComparison.Ordinal) ||
+                    id.StartsWith("gm:", StringComparison.Ordinal));
+        }
 
         internal static Dictionary<string, object> Seen(Dictionary<string, object> body)
         {
@@ -29,7 +38,7 @@ namespace HaruLauncher
                     foreach (object rawId in Json.Arr(Json.Parse(File.ReadAllText(file))))
                     {
                         string s = Json.Str(rawId, "");
-                        if (s.StartsWith("pw:")) seen.Add(s);
+                        if (IsValidSeenId(s)) seen.Add(s);
                     }
                 }
                 int count = seen.Count;
@@ -50,7 +59,7 @@ namespace HaruLauncher
                     foreach (object item in Json.Arr(Json.Opt(body, "ids")))
                     {
                         string id = Json.Str(item, "");
-                        if (id.Length <= 256 && id.StartsWith("pw:")) seen.Add(id);
+                        if (IsValidSeenId(id)) seen.Add(id);
                     }
                 }
                 if (count != seen.Count || !exists)

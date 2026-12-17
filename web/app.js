@@ -248,7 +248,7 @@ window.addEventListener('language-ready', () => {
   if (document.getElementById('view-graphics').classList.contains('active')) renderGraphicsOverview();
   if (document.getElementById('view-optimizer')?.classList.contains('active')) renderOptimizerPage();
   if (document.getElementById('view-saves').classList.contains('active')) renderSavesPage();
-  if (document.getElementById('view-mods').classList.contains('active')) renderLocalMods();
+  if (document.getElementById('view-installed-mods')?.classList.contains('active')) renderLocalMods();
 });
 
 function renderTopLivePill() {
@@ -317,7 +317,7 @@ async function pollLiveSync() {
 
       if (prevRev > 0) {
         if (document.getElementById('view-saves').classList.contains('active')) loadSaves();
-        if (document.getElementById('view-mods').classList.contains('active')) loadLocalMods();
+        if (document.getElementById('view-installed-mods')?.classList.contains('active')) loadLocalMods();
         if (document.getElementById('view-achievements')?.classList.contains('active')) loadAchievements(false);
         if (document.getElementById('view-graphics').classList.contains('active')) {
           const activeEl = document.activeElement;
@@ -425,6 +425,7 @@ function loadView(view) {
   if (view === 'builds') loadBenchmark();
   if (view === 'builds' && (!state.builds.length || Date.now() - state.buildsLoadedAt > 5 * 60 * 1000)) loadBuilds();
   if (view === 'mods') { if (state.mods.length) renderMods(); else checkModNews(); loadLocalMods(); }
+  if (view === 'installed-mods') { loadLocalMods(); loadSixModsAppInfo(); }
   if (view === 'saves') loadSaves();
   if (view === 'achievements') loadAchievements(true);
   if (view === 'graphics') { loadGraphicsOverview(); refreshProfiles(); }
@@ -1393,7 +1394,13 @@ function newsBadge() {
 
 async function markSeen(mods) {
   try {
-    await remember(mods.flatMap(modIds));
+    const ids = mods.flatMap(modIds);
+    if (!ids.length) {
+      newsBadge();
+      renderMods();
+      return;
+    }
+    await remember(ids);
     newsBadge();
     if (!state.mods.some(unseen) && document.getElementById('modFilterState').value === 'unseen') {
       document.getElementById('modFilterState').value = '';
@@ -1402,11 +1409,35 @@ async function markSeen(mods) {
   } catch (e) { toast(e.message, 'err'); }
 }
 
+function setModSourceFilter(val) {
+  const sel = document.getElementById('modFilterSource');
+  if (sel) sel.value = val;
+  document.querySelectorAll('#modSourcePills .source-pill').forEach(btn => {
+    btn.classList.toggle('active', btn.getAttribute('data-source') === val);
+  });
+}
+
+document.querySelectorAll('#modSourcePills .source-pill').forEach(btn => {
+  btn.onclick = () => {
+    setModSourceFilter(btn.getAttribute('data-source') || '');
+    renderMods();
+  };
+});
+
+document.getElementById('modFilterSource')?.addEventListener('change', (e) => {
+  setModSourceFilter(e.target.value || '');
+});
+
+document.getElementById('btnGoInstalledMods')?.addEventListener('click', () => {
+  document.querySelector('.tab[data-view="installed-mods"]')?.click();
+});
+
 document.getElementById('showNewMods').onclick = () => {
-  for (const id of ['modFilterSearch', 'modFilterSource', 'modFilterCategory', 'modFilterCompatibility', 'modFeature']) {
+  for (const id of ['modFilterSearch', 'modFilterCategory', 'modFilterCompatibility', 'modFeature']) {
     const node = document.getElementById(id);
     if (node) node.value = '';
   }
+  setModSourceFilter('');
   document.getElementById('modFilterState').value = 'unseen';
   document.getElementById('modFilterSort').value = 'new';
   renderMods();
@@ -1462,9 +1493,15 @@ async function loadMods(force = false) {
     await remember([...new Set(initial)]);
     if (request !== modRequest) return;
 
-    state.mods = pw.concat(gm);
+    state.mods = gm.concat(pw);
+    const pSm = document.getElementById('pillCountSixmods');
+    const pPw = document.getElementById('pillCountPw');
+    const pAll = document.getElementById('pillCountAll');
+    if (pSm) pSm.textContent = gm.length ? `(${gm.length})` : '';
+    if (pPw) pPw.textContent = pw.length ? `(${pw.length})` : '';
+    if (pAll) pAll.textContent = state.mods.length ? `(${state.mods.length})` : '';
     modRetry = (data.offline && smData.offline) || !state.mods.length;
-    info.textContent = 'PortWatch VI (' + pw.length + ') + GTA6-Mods.fr (' + gm.length + ')' +
+    info.textContent = 'GTA6-Mods.fr (' + gm.length + ') · PortWatch VI (' + pw.length + ')' +
       (modRetry ? ' (offline)' : '') + ' · ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     newsBadge();
     populateModCategories();
@@ -1603,11 +1640,95 @@ function renderMods() {
   if (sort === 'name') {
     list.sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'pt-BR'));
   } else {
-    const trending = (a, b) => Number(!!a.stale) - Number(!!b.stale) || (b.trending || 0) - (a.trending || 0) || (b.likes || 0) - (a.likes || 0) || (b.stars || 0) - (a.stars || 0);
+    const trending = (a, b) => {
+      const aTime = Date.parse(a.modifiedAt || a.listedAt || a.pushedAt || '') || 0;
+      const bTime = Date.parse(b.modifiedAt || b.listedAt || b.pushedAt || '') || 0;
+      if (srcFilter === 'sixmods' || (a.source === 'sixmods' && b.source === 'sixmods')) return bTime - aTime;
+      const srcDiff = (b.source === 'sixmods' ? 1 : 0) - (a.source === 'sixmods' ? 1 : 0);
+      if (!srcFilter && srcDiff !== 0) return srcDiff;
+      return Number(!!a.stale) - Number(!!b.stale) || (b.trending || 0) - (a.trending || 0) || (b.likes || 0) - (a.likes || 0) || (b.stars || 0) - (a.stars || 0);
+    };
     if (sort === 'new' || sort === 'updated') list.sort((a, b) => time(b) - time(a));
     else if (sort === 'likes' || sort === 'stars') list.sort((a, b) => (b[sort] || 0) - (a[sort] || 0) || trending(a, b));
     else list.sort(trending);
   }
+
+  const spotlight = document.getElementById('modSpotlight');
+  const showSpotlight = spotlight && srcFilter !== 'pw' && !search && !cat && !stateFilter && !compatibilityFilter && !feature && sort === 'popular';
+  const spotlightMods = showSpotlight
+    ? state.mods.filter(m => m.source === 'sixmods' && m.hasImage).slice(0, 3)
+    : [];
+  const spotlightIds = new Set(spotlightMods.map(m => m.id));
+  if (spotlight) {
+    if (spotlightMods.length >= 2) {
+      spotlight.hidden = false;
+      spotlight.innerHTML = `
+        <div class="spotlight-head">
+          <div>
+            <span class="eyebrow">GTA6-MODS.FR · PRINCIPAL</span>
+            <h3>Destaques recentes para instalar</h3>
+          </div>
+          <span class="badge ok">${spotlightMods.length} em destaque</span>
+        </div>
+        <div class="spotlight-grid">
+          ${spotlightMods.map(mod => {
+            const inst = allInstalledMap.get(String(mod.id).toLowerCase());
+            const isInst = !!inst;
+            return `
+            <article class="spotlight-card js-modcard" data-id="${esc(mod.id)}">
+              <div class="spotlight-media">
+                ${modImageMarkup(mod, 'card')}
+                <span class="card-source-overlay is-sixmods">GTA6-Mods.fr · Destaque</span>
+              </div>
+              <div class="spotlight-body">
+                <div class="spotlight-title">${esc(mod.name)}</div>
+                <div class="card-author">${esc(mod.author || 'GTA6-Mods.fr')} · ${esc(modCategoryLabel(mod.category))}${mod.subCategory ? ' · ' + esc(mod.subCategory) : ''}</div>
+                <div class="card-actions">
+                  ${isInst
+                    ? `<button class="ghost-btn small js-toggle" data-id="${esc(mod.id)}" data-current="${inst.enabled !== false ? '1' : '0'}">${inst.enabled !== false ? 'Desativar' : 'Ativar'}</button>`
+                    : `<button class="primary-btn small js-modinstall" data-id="${esc(mod.id)}">Baixar e instalar</button>`}
+                  <button class="ghost-btn small js-details" data-id="${esc(mod.id)}">Detalhes</button>
+                </div>
+              </div>
+            </article>`;
+          }).join('')}
+        </div>`;
+      wireModImages(spotlight);
+      spotlight.querySelectorAll('.js-details').forEach(btn => {
+        btn.onclick = (e) => { e.stopPropagation(); openModDetail(btn.getAttribute('data-id')); };
+      });
+      spotlight.querySelectorAll('.js-modcard').forEach(card => {
+        card.onclick = e => { if (!e.target.closest('a,button,details')) openModDetail(card.getAttribute('data-id')); };
+      });
+      spotlight.querySelectorAll('.js-modinstall').forEach(btn => {
+        btn.onclick = async (e) => {
+          e.stopPropagation();
+          const id = btn.getAttribute('data-id');
+          const modObj = state.mods.find(m => m.id === id);
+          if (!modObj) return;
+          btn.disabled = true;
+          const res = await api('/api/sixmods/install', {
+            method: 'POST',
+            body: { id: modObj.sixmodsId, name: modObj.name, url: modObj.siteUrl }
+          });
+          toast(res.ok ? (res.message || 'Abrindo página do GTA6-Mods.fr...') : (res.error || 'Falha ao abrir instalador.'), res.ok ? 'ok' : 'err');
+          btn.disabled = false;
+          if (res.ok) startPolling();
+        };
+      });
+      spotlight.querySelectorAll('.js-toggle').forEach(btn => {
+        btn.onclick = async (e) => {
+          e.stopPropagation();
+          btn.disabled = true;
+          await toggleAnyMod(btn.getAttribute('data-id'), btn.getAttribute('data-current') !== '1');
+        };
+      });
+    } else {
+      spotlight.hidden = true;
+      spotlight.innerHTML = '';
+    }
+  }
+  const gridList = spotlightIds.size ? list.filter(m => !spotlightIds.has(m.id)) : list;
 
   if (!list.length) {
     grid.innerHTML = compatibilityFilter === 'selected' && !selectedBuild
@@ -1616,40 +1737,45 @@ function renderMods() {
     return;
   }
 
-  grid.innerHTML = list.map(mod => {
+  grid.innerHTML = gridList.map(mod => {
     const instRecord = allInstalledMap.get(String(mod.id).toLowerCase());
     const isInstalled = !!instRecord;
     const isEnabled = instRecord ? instRecord.enabled !== false : false;
     const pt = isPt();
+    const isSix = mod.source === 'sixmods';
     const dateLabel = sort === 'new' ? (pt ? 'Adicionado' : 'Listed') : mod.modifiedAt ? (pt ? 'Página atualizada' : 'Page updated') : (pt ? 'Último envio' : 'Last push');
     const badges = [
       unseen(mod) ? `<span class="badge ok">${pt ? 'Novo' : 'New'}</span>` : '',
       ['new', 'updated'].includes(sort) ? `<span class="badge">${time(mod) ? dateLabel + ' · ' + new Date(time(mod)).toLocaleString(pt ? 'pt-BR' : 'en-US', { dateStyle: 'short', timeStyle: 'short' }) : (pt ? 'Sem data' : 'Date unavailable')}</span>` : '',
       `<span class="badge pink">${esc(modCategoryLabel(mod.category))}</span>`,
+      mod.subCategory ? `<span class="badge">${esc(mod.subCategory)}</span>` : '',
       mod.stars ? `<span class="badge">★ ${mod.stars}</span>` : '',
       mod.likes ? `<span class="badge">${mod.likes} ${pt ? 'curtidas' : 'likes'}</span>` : '',
       (mod.works || []).length ? `<span class="badge ok">${mod.works.length} port(s) testado(s)</span>` : ''
     ].join('');
-    const preview = (mod.summary || mod.description || (mod.source === 'sixmods' ? 'Clique em Detalhes para carregar versão, loader e instruções do GTA6-Mods.fr.' : 'Sem descricao no catalogo.')).slice(0, 190);
-    const sourceBadge = mod.source === 'sixmods' ? 'GTA6-Mods.fr' : 'PortWatch VI';
-    const subAuthor = mod.source === 'sixmods' ? (mod.author || 'GTA6-Mods.fr') : (mod.repo || '');
+    const rawDesc = String(mod.summary || mod.description || '').trim();
+    const sourceBadge = isSix ? 'GTA6-Mods.fr' : 'PortWatch VI';
+    const subAuthor = isSix ? (mod.author || 'GTA6-Mods.fr') : (mod.repo || '');
     return `
     <div class="card js-modcard" data-id="${esc(mod.id)}" style="cursor:pointer">
-      ${modImageMarkup(mod, 'card')}
+      <div class="mod-card-media">
+        ${modImageMarkup(mod, 'card')}
+        <span class="card-source-overlay ${isSix ? 'is-sixmods' : ''}">${esc(sourceBadge)}</span>
+      </div>
       <div class="card-head">
         <div>
           <div class="card-title">${esc(mod.name)}</div>
-          <div class="card-author">${esc(subAuthor)}${subAuthor ? ' · ' : ''}${esc(sourceBadge)}</div>
+          <div class="card-author">${esc(subAuthor)}</div>
         </div>
         ${isInstalled ? `<span class="badge ${isEnabled ? 'ok' : 'dim'}">${isEnabled ? 'ativo' : 'desativado'}</span>` : ''}
       </div>
       <div class="chip-row">${badges}</div>
-      <details class="sourceNotes"><summary>Descrição original do mod</summary><p class="card-desc">${esc(mod.summary || mod.description || preview)}</p></details>
+      ${rawDesc ? `<details class="sourceNotes"><summary>Descrição original do mod</summary><p class="card-desc">${esc(rawDesc.slice(0, 240))}</p></details>` : ''}
       <div class="card-actions">
         ${isInstalled
           ? `<button class="ghost-btn small js-toggle" data-id="${esc(mod.id)}" data-current="${isEnabled ? '1' : '0'}">${isEnabled ? 'Desativar' : 'Ativar'}</button>
              <button class="ghost-btn small danger js-remove" data-id="${esc(mod.id)}">Remover</button>`
-          : `<button class="primary-btn small js-modinstall" data-id="${esc(mod.id)}">Baixar e ativar</button>`}
+          : `<button class="primary-btn small js-modinstall" data-id="${esc(mod.id)}">${isSix ? 'Baixar e instalar' : 'Baixar e ativar'}</button>`}
         <button class="ghost-btn small js-details" data-id="${esc(mod.id)}">Detalhes</button>
       </div>
     </div>`;
@@ -1825,19 +1951,39 @@ async function loadLocalMods() {
 
 function renderLocalMods() {
   const grid = document.getElementById('localModsGrid');
-  if (!grid) return;
-  const mods = state.localMods || [];
-  const sub = document.getElementById('installedModsSubtitle');
-  const activeCount = mods.filter(m => m.enabled !== false).length;
-  if (sub) {
-    sub.textContent = mods.length
-      ? `${activeCount} de ${mods.length} ${tr('mods active · automatically linked to every installed port', 'mods ativos · vinculados automaticamente em todos os seus ports')}`
-      : tr('No mods installed yet — pick any mod below from PortWatch VI for automatic 1-click install.', 'Nenhum mod instalado ainda — escolha qualquer mod do catálogo PortWatch VI abaixo para instalar em 1 clique.');
+  const allMods = state.localMods || [];
+  const activeCount = allMods.filter(m => m.enabled !== false).length;
+  const tabCountEl = document.getElementById('installedModCount');
+  if (tabCountEl) {
+    tabCountEl.hidden = !allMods.length;
+    tabCountEl.textContent = allMods.length || '';
   }
+  const goBtnCount = document.getElementById('btnGoInstalledModsCount');
+  if (goBtnCount) goBtnCount.textContent = allMods.length;
+
+  if (!grid) return;
+  const sub = document.getElementById('installedModsSubtitle');
+  if (sub) {
+    sub.textContent = allMods.length
+      ? `${activeCount} de ${allMods.length} ${tr('mods active · automatically linked to every installed port', 'mods ativos · vinculados automaticamente em todos os seus ports')}`
+      : tr('No mods installed yet — pick any mod on the Mods tab for 1-click install.', 'Nenhum mod instalado ainda — escolha qualquer mod na aba Mods para instalar automaticamente.');
+  }
+
+  const q = normalizeModSearch(document.getElementById('installedModSearch')?.value || '');
+  const flt = document.getElementById('installedModFilter')?.value || '';
+  let mods = allMods.slice();
+  if (q) {
+    mods = mods.filter(m => normalizeModSearch([m.name, m.id, m.source, m.description, ...(m.plugins || [])].filter(Boolean).join(' ')).includes(q));
+  }
+  if (flt === 'on') mods = mods.filter(m => m.enabled !== false);
+  else if (flt === 'off') mods = mods.filter(m => m.enabled === false);
+  else if (flt === 'updates') mods = mods.filter(m => !!m.updateAvailable);
 
   if (!mods.length) {
     grid.innerHTML = `<div class="empty-state">
-      ${esc(tr('No installed mods yet. Click "Download & enable" on any PortWatch VI mod below or use "+ Import mod".', 'Nenhum mod instalado ainda. Clique em "Baixar e ativar" em qualquer mod do PortWatch VI abaixo ou use "+ Importar mod".'))}
+      ${esc(allMods.length
+        ? tr('No installed mods match that filter.', 'Nenhum mod instalado corresponde a esse filtro.')
+        : tr('No installed mods yet. Open the Mods tab to install or use "+ Import mod".', 'Nenhum mod instalado ainda. Abra a aba Mods para baixar ou use "+ Importar mod".'))}
     </div>`;
     return;
   }
@@ -1853,7 +1999,9 @@ function renderLocalMods() {
       ? `<img class="inst-mod-thumb" src="${esc(imgUrl)}" alt="" loading="lazy" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'inst-mod-thumb',textContent:'${esc(initials)}'}))">`
       : `<div class="inst-mod-thumb">${esc(initials)}</div>`;
 
-    const originText = mod.origin === 'catalogo' ? 'PortWatch VI' : tr('Local / Built-in', 'Local / Padrão');
+    const originText = mod.sixmodsId > 0 || mod.source === 'GTA6-Mods.fr'
+      ? 'GTA6-Mods.fr'
+      : (mod.origin === 'catalogo' ? 'PortWatch VI' : tr('Local / Built-in', 'Local / Padrão'));
     const plugins = Array.isArray(mod.plugins) ? mod.plugins : [];
     const desc = mod.description || catMatch?.summary || (plugins.length
       ? tr('Injected automatically into all compatible ports.', 'Injetado automaticamente em todos os ports compatíveis.')
@@ -2010,6 +2158,54 @@ document.getElementById('btnOpenModsFolder').onclick = async () => {
   const folder = state.Workspace?.localFolder || 'mods';
   await api('/api/open-path', { method: 'POST', body: { path: folder } });
 };
+
+document.getElementById('installedModSearch')?.addEventListener('input', renderLocalMods);
+document.getElementById('installedModFilter')?.addEventListener('change', renderLocalMods);
+
+async function loadSixModsAppInfo() {
+  const card = document.getElementById('sixmodsAppCard');
+  if (!card) return;
+  try {
+    const app = await api('/api/sixmods/app');
+    const ver = app.version ? ('v' + app.version) : '';
+    const installed = !!app.installed;
+    card.innerHTML = `
+      <div class="sixmods-companion-row">
+        <div>
+          <span class="eyebrow">GTA6-MODS.FR · COMPANHEIRO OPCIONAL</span>
+          <h3>App oficial 6Mods ${ver ? `<span class="badge pink">${esc(ver)}</span>` : ''} ${installed ? `<span class="badge ok">${esc(tr('Installed', 'Instalado'))}</span>` : ''}</h3>
+          <p class="muted" style="margin:6px 0 0;max-width:740px">
+            ${esc(tr(
+              'Six Apples already installs and links GTA6-Mods.fr mods across all your ports automatically. If you also want the official standalone 6Mods manager, launch or download it safely here (SHA-256 verified).',
+              'O Six Apples já baixa, instala e vincula mods do GTA6-Mods.fr em todos os seus ports automaticamente. Se quiser também usar o gerenciador oficial 6Mods à parte, você pode abrir ou baixar o instalador verificado aqui.'
+            ))}
+          </p>
+        </div>
+        <div class="view-tools">
+          ${installed
+            ? `<button type="button" class="primary-btn small" id="btnSixModsAppAction" data-mode="launch">Abrir app 6Mods</button>
+               <button type="button" class="ghost-btn small" id="btnSixModsAppRedownload" data-mode="download">Baixar instalador (${esc(ver || 'EXE')})</button>`
+            : `<button type="button" class="outline-btn small" id="btnSixModsAppAction" data-mode="download">Baixar app oficial 6Mods (${esc(ver || 'oficial')})</button>`}
+        </div>
+      </div>`;
+    const runAction = async (btn) => {
+      btn.disabled = true;
+      try {
+        const res = await api('/api/sixmods/app/action', { method: 'POST', body: { mode: btn.getAttribute('data-mode') || 'auto' } });
+        toast(res.ok ? (res.message || 'Pronto!') : (res.error || 'Falha na operação.'), res.ok ? 'ok' : 'err');
+        if (res.ok && !res.launched) startPolling();
+      } catch (e) {
+        toast(e.message, 'err');
+      } finally {
+        btn.disabled = false;
+      }
+    };
+    const b1 = document.getElementById('btnSixModsAppAction');
+    const b2 = document.getElementById('btnSixModsAppRedownload');
+    if (b1) b1.onclick = () => runAction(b1);
+    if (b2) b2.onclick = () => runAction(b2);
+  } catch (_) {}
+}
 
 /* ------------------------------ saves (Auto-Backup, Ready Presets, Players & ASAV Progress) ------------------------------ */
 

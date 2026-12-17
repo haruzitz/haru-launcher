@@ -1029,6 +1029,27 @@ class ProfileTests
             try { listener.Stop(); listener.Close(); } catch { }
         }
 
+        // Regression test 15: Mods.Seen accepts both pw: and gm: IDs and rejects invalid prefixes
+        var seenMethod = typeof(Mods).GetMethod("Seen", BindingFlags.Static | BindingFlags.NonPublic);
+        string seenFile = Path.Combine(Paths.State, "mods-seen.json");
+        if (File.Exists(seenFile)) File.Delete(seenFile);
+        var seenRes1 = (Map)seenMethod.Invoke(null, new object[] { new Map { { "ids", new[] { "pw:sample-mod", "gm:9048", "bad:123" } } } });
+        var seenRes2 = (Map)seenMethod.Invoke(null, new object[] { null });
+        var seenIds2 = Json.Arr(Json.Opt(seenRes2, "ids"));
+        bool hasPwSeen = false, hasGmSeen = false, hasBadSeen = false;
+        foreach (object item in seenIds2)
+        {
+            string sv = Convert.ToString(item);
+            if (sv == "pw:sample-mod") hasPwSeen = true;
+            if (sv == "gm:9048") hasGmSeen = true;
+            if (sv == "bad:123") hasBadSeen = true;
+        }
+        var smUpdEmpty = SixMods.CheckInstalledUpdates();
+        Check(hasPwSeen && hasGmSeen && !hasBadSeen &&
+              SixMods.IsSupportedArchiveName("mod.zip") && SixMods.IsSupportedArchiveName("mod.rar") && !SixMods.IsSupportedArchiveName("6Mods-Setup-0.5.2.exe") &&
+              Json.Bool(Json.Opt(smUpdEmpty, "ok"), false),
+              "Mods.Seen persists both pw: and gm: IDs and SixMods archive/update guards work");
+
         Console.WriteLine("All HaruLauncher regression tests including external mod updates & VISE deployments passed");
     }
 }

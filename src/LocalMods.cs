@@ -85,6 +85,8 @@ namespace HaruLauncher
                     _updateCache.TryGetValue(cleanId, out updInfo);
                 }
 
+                int smId = Json.Int(Json.Opt(manifest, "sixmodsId"), 0);
+                string siteUrlVal = Json.Str(Json.Opt(manifest, "siteUrl"), "");
                 Dictionary<string, object> entry = new Dictionary<string, object>();
                 entry["id"] = cleanId;
                 entry["name"] = Json.Str(Json.Opt(manifest, "name"), Json.Str(Json.Opt(stateRec, "name"), CleanName(cleanId)));
@@ -97,6 +99,8 @@ namespace HaruLauncher
                 entry["source"] = Json.Str(Json.Opt(manifest, "source"), origin == "catalogo" ? "PortWatch VI" : "Local");
                 entry["repo"] = repoVal;
                 entry["repoUrl"] = repoUrlVal;
+                entry["sixmodsId"] = smId;
+                entry["siteUrl"] = siteUrlVal;
                 entry["version"] = Json.Str(Json.Opt(manifest, "version"), Json.Str(Json.Opt(stateRec, "version"), ""));
                 entry["banner"] = Json.Str(Json.Opt(manifest, "banner"), "");
                 entry["icon"] = Json.Str(Json.Opt(manifest, "icon"), "");
@@ -110,7 +114,7 @@ namespace HaruLauncher
                 entry["hasAiHelper"] = aiPy.Length > 0;
                 entry["aiKeyConfigured"] = aiConfigured;
                 entry["aiKeyNeedsStudio"] = aiNeedsStudio;
-                entry["canCheckUpdates"] = !string.IsNullOrEmpty(repoVal) || !string.IsNullOrEmpty(repoUrlVal);
+                entry["canCheckUpdates"] = !string.IsNullOrEmpty(repoVal) || !string.IsNullOrEmpty(repoUrlVal) || smId > 0;
                 entry["latestVersion"] = updInfo != null ? Json.Str(Json.Opt(updInfo, "latestVersion"), "") : "";
                 entry["updateAvailable"] = updInfo != null && Json.Bool(Json.Opt(updInfo, "updateAvailable"), false);
                 entry["updateMessage"] = updInfo != null ? Json.Str(Json.Opt(updInfo, "updateMessage"), "") : "";
@@ -570,6 +574,54 @@ namespace HaruLauncher
                 }
             }
 
+            try
+            {
+                Dictionary<string, object> smRes = SixMods.CheckInstalledUpdates();
+                Dictionary<int, Dictionary<string, object>> smUpdateById = new Dictionary<int, Dictionary<string, object>>();
+                foreach (Dictionary<string, object> u in Json.List(Json.Opt(smRes, "updates")))
+                {
+                    int rid = Json.Int(Json.Opt(u, "sixmodsId"), 0);
+                    if (rid > 0) smUpdateById[rid] = u;
+                }
+                foreach (Dictionary<string, object> mod in List())
+                {
+                    int smId = Json.Int(Json.Opt(mod, "sixmodsId"), 0);
+                    if (smId <= 0) continue;
+                    string id = Json.Str(Json.Opt(mod, "id"), "");
+                    if (string.IsNullOrEmpty(id)) continue;
+                    checkedCount++;
+                    string curVer = Json.Str(Json.Opt(mod, "version"), "");
+                    Dictionary<string, object> upd;
+                    if (smUpdateById.TryGetValue(smId, out upd))
+                    {
+                        updatesAvailable++;
+                        string lat = Json.Str(Json.Opt(upd, "latestVersion"), "");
+                        SetUpdateCache(id, new Dictionary<string, object>
+                        {
+                            { "latestVersion", lat.Length > 0 ? lat : "Nova versão" },
+                            { "updateAvailable", true },
+                            { "updateState", "update" },
+                            { "updateAssetUrl", Json.Str(Json.Opt(upd, "url"), "") },
+                            { "updateMessage", "Nova versão no GTA6-Mods.fr" }
+                        });
+                    }
+                    else
+                    {
+                        SetUpdateCache(id, new Dictionary<string, object>
+                        {
+                            { "latestVersion", curVer.Length > 0 ? curVer : "Atual" },
+                            { "updateAvailable", false },
+                            { "updateState", "ok" },
+                            { "updateMessage", "Atualizado" }
+                        });
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Write("localmods.sixmods", ex.Message);
+            }
+
             lock (UpdateLock)
             {
                 _lastUpdateCheck = DateTime.Now;
@@ -615,6 +667,14 @@ namespace HaruLauncher
             {
                 res["error"] = "Mod não encontrado.";
                 return res;
+            }
+
+            int smId = Json.Int(Json.Opt(entry, "sixmodsId"), 0);
+            if (smId > 0)
+            {
+                string smTitle = Json.Str(Json.Opt(entry, "name"), id);
+                string siteUrl = Json.Str(Json.Opt(entry, "siteUrl"), "");
+                return SixMods.OpenInstallWindow(smId, smTitle, siteUrl);
             }
 
             string repo = Json.Str(Json.Opt(entry, "repo"), "");

@@ -106,6 +106,7 @@
     <button class="tab active" data-view="home"><span>Início</span></button>
     <button class="tab" data-view="builds"><span>Builds</span></button>
     <button class="tab" data-view="mods"><span>Mods</span> <b id="newModCount" aria-live="polite" hidden></b></button>
+    <button class="tab" data-view="installed-mods"><span>Meus Mods</span> <b id="installedModCount" aria-live="polite" hidden></b></button>
     <button class="tab" data-view="saves"><span>Saves</span></button>
     <button class="tab" data-view="achievements"><span>Conquistas</span></button>
     <button class="tab" data-view="keys"><span>Teclas</span></button>
@@ -249,34 +250,30 @@
 
     <!-- ---------- MODS ---------- -->
     <section class="view" id="view-mods">
-      <div id="nativeMod" class="panel" hidden></div>
-
-      <section class="panel installed-mods-panel">
-        <div class="view-head" style="margin-bottom:14px">
-          <div>
-            <h2>Mods instalados &amp; vinculados</h2>
-            <p class="muted" id="installedModsSubtitle">Ative ou desative com um clique — o Six Apples aplica em todos os seus ports automaticamente.</p>
-          </div>
-          <div class="view-tools">
-            <button class="ghost-btn small" id="btnCheckModUpdates" type="button">Verificar updates</button>
-            <button class="ghost-btn small" id="btnOpenModsFolder" type="button">Abrir pasta de mods</button>
-            <button class="primary-btn small" id="btnImportMod" type="button">+ Importar mod / URL</button>
-          </div>
-        </div>
-        <div id="localModsGrid" class="installed-mods-grid"></div>
-      </section>
-
-      <div class="view-head" style="margin-top:24px">
+      <div class="view-head">
         <div>
-          <h2>Catálogo de mods · PortWatch VI & GTA6-Mods.fr</h2>
-          <p class="muted" id="modSources">PortWatch VI & GTA6-Mods.fr · instalação integrada</p>
+          <h2>Catálogo de mods</h2>
+          <p class="muted" id="modSources">GTA6-Mods.fr (Principal) &amp; PortWatch VI · instalação integrada</p>
         </div>
         <div class="view-tools">
+          <button class="outline-btn small" id="btnGoInstalledMods" type="button">Meus Mods (<span id="btnGoInstalledModsCount">0</span>) →</button>
+          <button class="ghost-btn small" id="refreshMods" type="button">Recarregar catálogo</button>
+        </div>
+      </div>
+
+      <div id="modSourcePills" class="mod-source-pills" role="tablist" aria-label="Fontes de mods">
+        <button type="button" class="source-pill active" data-source="sixmods">★ GTA6-Mods.fr <small id="pillCountSixmods"></small></button>
+        <button type="button" class="source-pill" data-source="">Todas as fontes <small id="pillCountAll"></small></button>
+        <button type="button" class="source-pill" data-source="pw">PortWatch VI <small id="pillCountPw"></small></button>
+      </div>
+
+      <div class="view-head mod-filter-bar">
+        <div class="view-tools" style="width:100%">
           <input id="modFilterSearch" class="text-input" type="search" placeholder="Nome, repositório ou autor" aria-label="Buscar mods por nome, repositório ou autor" />
           <select id="modFilterSource" class="select" aria-label="Filtrar fonte">
+            <option value="sixmods" selected>GTA6-Mods.fr (Principal)</option>
             <option value="">Todas as fontes</option>
             <option value="pw">PortWatch VI</option>
-            <option value="sixmods">GTA6-Mods.fr</option>
           </select>
           <select id="modFilterCategory" class="select">
             <option value="">Todas as categorias</option>
@@ -306,11 +303,41 @@
             <option value="image">Com captura de tela</option>
             <option value="dev">Desenvolvedor verificado</option>
           </select>
-          <button class="ghost-btn small" id="refreshMods">Recarregar catálogo</button>
         </div>
       </div>
+
       <div id="modNews" hidden><button class="primary-btn small" id="showNewMods"></button> <button class="ghost-btn small" id="seenMods">Marcar todos como vistos</button></div>
+      <section id="modSpotlight" class="mod-spotlight" hidden></section>
       <div id="modGrid" class="card-grid"></div>
+    </section>
+
+    <!-- ---------- MEUS MODS (INSTALADOS) ---------- -->
+    <section class="view" id="view-installed-mods">
+      <div id="nativeMod" class="panel" hidden></div>
+
+      <section class="panel installed-mods-panel">
+        <div class="view-head" style="margin-bottom:14px">
+          <div>
+            <h2>Meus Mods instalados &amp; vinculados</h2>
+            <p class="muted" id="installedModsSubtitle">Ative ou desative com um clique — o Six Apples aplica em todos os seus ports automaticamente.</p>
+          </div>
+          <div class="view-tools">
+            <input id="installedModSearch" class="text-input" type="search" placeholder="Filtrar mods instalados…" aria-label="Filtrar mods instalados" />
+            <select id="installedModFilter" class="select" aria-label="Estado dos mods instalados">
+              <option value="">Todos os instalados</option>
+              <option value="on">Somente ativos</option>
+              <option value="off">Somente desativados</option>
+              <option value="updates">Com atualização</option>
+            </select>
+            <button class="ghost-btn small" id="btnCheckModUpdates" type="button">Verificar updates</button>
+            <button class="ghost-btn small" id="btnOpenModsFolder" type="button">Abrir pasta de mods</button>
+            <button class="primary-btn small" id="btnImportMod" type="button">+ Importar mod / URL</button>
+          </div>
+        </div>
+        <div id="localModsGrid" class="installed-mods-grid"></div>
+      </section>
+
+      <section id="sixmodsAppCard" class="panel sixmods-companion-card"></section>
     </section>
 
     <!-- ---------- SAVES ---------- -->

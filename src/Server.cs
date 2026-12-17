@@ -353,6 +353,10 @@ namespace HaruLauncher
                         Json.Str(Json.Opt(ctx.Body, "url"), ""));
                 case "POST /api/sixmods/check-updates":
                     return SixMods.CheckInstalledUpdates();
+                case "GET /api/sixmods/app":
+                    return SixMods.AppInfo(ctx.Query.ContainsKey("refresh"));
+                case "POST /api/sixmods/app/action":
+                    return SixMods.LaunchOrDownloadApp(Json.Str(Json.Opt(ctx.Body, "mode"), "auto"));
 
                 case "GET /api/saves":
                     {

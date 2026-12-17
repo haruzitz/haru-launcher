@@ -4,9 +4,12 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Net;
+using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows.Forms;
+using Microsoft.Win32;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
@@ -20,6 +23,9 @@ namespace HaruLauncher
 
         private static List<Dictionary<string, object>> _catalogCache;
         private static DateTime _catalogTime;
+        private static Dictionary<string, object> _appInfoCache;
+        private static DateTime _appInfoTime;
+        private static readonly object AppInfoLock = new object();
         private static readonly Dictionary<int, KeyValuePair<DateTime, Dictionary<string, object>>> _detailCache =
             new Dictionary<int, KeyValuePair<DateTime, Dictionary<string, object>>>();
 
@@ -108,7 +114,7 @@ namespace HaruLauncher
                             string m480 = Json.Str(Json.PathGetRaw(media[0], "media_details.sizes.gta-mod-480.source_url"), "");
                             string m960 = Json.Str(Json.PathGetRaw(media[0], "media_details.sizes.gta-mod-960.source_url"), "");
                             string full = Json.Str(Json.Opt(media[0], "source_url"), "");
-                            banner = !string.IsNullOrEmpty(m480) ? m480 : (!string.IsNullOrEmpty(m960) ? m960 : full);
+                            banner = !string.IsNullOrEmpty(m960) ? m960 : (!string.IsNullOrEmpty(m480) ? m480 : full);
                             icon = !string.IsNullOrEmpty(m480) ? m480 : full;
                         }
 
@@ -123,6 +129,8 @@ namespace HaruLauncher
                                 break;
                             }
                         }
+
+                        string subCategory = ExtractSubCategory(item);
 
                         string dateGmt = Json.Str(Json.Opt(item, "date_gmt"), "");
                         string modGmt = Json.Str(Json.Opt(item, "modified_gmt"), dateGmt);
@@ -139,6 +147,7 @@ namespace HaruLauncher
                         entry["author"] = author;
                         entry["repo"] = author;
                         entry["category"] = category;
+                        entry["subCategory"] = subCategory;
                         entry["also"] = new object[0];
                         entry["likes"] = 0;
                         entry["stars"] = 0;
@@ -534,12 +543,241 @@ namespace HaruLauncher
             return res;
         }
 
-        internal static bool IsSupportedArchiveName(string name)
+        public static bool IsSupportedArchiveName(string name)
         {
             if (string.IsNullOrEmpty(name)) return false;
             string low = name.ToLowerInvariant();
             return low.EndsWith(".zip") || low.EndsWith(".rar") || low.EndsWith(".7z") ||
                    low.EndsWith(".asi") || low.EndsWith(".dll");
+        }
+
+        private static string ExtractSubCategory(Dictionary<string, object> item)
+        {
+            try
+            {
+                foreach (object clsObj in Json.Arr(Json.Opt(item, "class_list")))
+                {
+                    string cls = Json.Str(clsObj, "").Trim();
+                    if (cls.Length == 0) continue;
+                    string rest = "";
+                    string[] prefixes = new[]
+                    {
+                        "sous-categories-script-", "sous-categories-scripts-", "sous-categories-vehicules-",
+                        "sous-categories-armes-", "sous-categories-maps-", "sous-categories-joueur-",
+                        "sous-categories-divers-", "sous-categorie-graphismes-", "sous-categories-peintures-",
+                        "sous-categories-", "sous-categorie-", "types-de-vehicules-", "types-armes-"
+                    };
+                    foreach (string pfx in prefixes)
+                    {
+                        if (cls.StartsWith(pfx, StringComparison.OrdinalIgnoreCase))
+                        {
+                            rest = cls.Substring(pfx.Length);
+                            break;
+                        }
+                    }
+                    if (rest.Length == 0) continue;
+                    string[] words = rest.Split(new[] { '-' }, StringSplitOptions.RemoveEmptyEntries);
+                    List<string> pretty = new List<string>();
+                    foreach (string w in words)
+                    {
+                        if (w.Length == 1) pretty.Add(w.ToUpperInvariant());
+                        else pretty.Add(char.ToUpperInvariant(w[0]) + w.Substring(1).ToLowerInvariant());
+                    }
+                    if (pretty.Count > 0) return string.Join(" ", pretty.ToArray());
+                }
+            }
+            catch { }
+            return "";
+        }
+
+        public static string FindInstalledAppExe()
+        {
+            string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            string pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            string pf86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+            string[] directCandidates = new[]
+            {
+                Path.Combine(local, "Programs", "6Mods", "6Mods.exe"),
+                Path.Combine(local, "6Mods", "6Mods.exe"),
+                Path.Combine(pf, "6Mods", "6Mods.exe"),
+                Path.Combine(pf86, "6Mods", "6Mods.exe")
+            };
+            foreach (string cand in directCandidates)
+            {
+                if (!string.IsNullOrEmpty(cand) && File.Exists(cand)) return cand;
+            }
+
+            try
+            {
+                foreach (RegistryView view in new[] { RegistryView.Registry64, RegistryView.Registry32 })
+                {
+                    foreach (RegistryHive hive in new[] { RegistryHive.CurrentUser, RegistryHive.LocalMachine })
+                    {
+                        using (RegistryKey root = RegistryKey.OpenBaseKey(hive, view))
+                        using (RegistryKey uninst = root.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall"))
+                        {
+                            if (uninst == null) continue;
+                            foreach (string subName in uninst.GetSubKeyNames())
+                            {
+                                using (RegistryKey sub = uninst.OpenSubKey(subName))
+                                {
+                                    if (sub == null) continue;
+                                    string dn = Convert.ToString(sub.GetValue("DisplayName") ?? "");
+                                    if (dn.IndexOf("6Mods", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                                    string loc = Convert.ToString(sub.GetValue("InstallLocation") ?? "").Trim('"');
+                                    if (loc.Length > 0)
+                                    {
+                                        string exe = Path.Combine(loc, "6Mods.exe");
+                                        if (File.Exists(exe)) return exe;
+                                    }
+                                    string icon = Convert.ToString(sub.GetValue("DisplayIcon") ?? "").Split(',')[0].Trim('"');
+                                    if (icon.EndsWith("6Mods.exe", StringComparison.OrdinalIgnoreCase) && File.Exists(icon))
+                                        return icon;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            catch { }
+            return "";
+        }
+
+        public static Dictionary<string, object> AppInfo(bool force)
+        {
+            Dictionary<string, object> cachedData = null;
+            lock (AppInfoLock)
+            {
+                if (!force && _appInfoCache != null && (DateTime.Now - _appInfoTime).TotalMinutes < 30)
+                    cachedData = new Dictionary<string, object>(_appInfoCache);
+            }
+
+            if (cachedData == null)
+            {
+                Dictionary<string, object> fetched = new Dictionary<string, object>();
+                try
+                {
+                    string raw = Net.Get(SiteBase + "/wp-json/sixmods/v1/app", 15000);
+                    if (!string.IsNullOrEmpty(raw))
+                        fetched = Json.Obj(Json.Parse(raw));
+                }
+                catch (Exception ex)
+                {
+                    Log.Write("sixmods.app", ex.Message);
+                }
+
+                string url = Json.Str(Json.Opt(fetched, "url"), "");
+                string sha = Json.Str(Json.Opt(fetched, "sha256"), "").Trim().ToLowerInvariant();
+                string ver = Json.Str(Json.Opt(fetched, "version"), "");
+                string home = Json.Str(Json.Opt(fetched, "home"), SiteBase + "/");
+
+                cachedData = new Dictionary<string, object>();
+                cachedData["ok"] = !string.IsNullOrEmpty(url) && Regex.IsMatch(sha, "^[a-f0-9]{64}$");
+                cachedData["version"] = ver;
+                cachedData["url"] = url;
+                cachedData["sha256"] = sha;
+                cachedData["home"] = home;
+
+                lock (AppInfoLock)
+                {
+                    if ((bool)cachedData["ok"] || _appInfoCache == null)
+                    {
+                        _appInfoCache = new Dictionary<string, object>(cachedData);
+                        _appInfoTime = DateTime.Now;
+                    }
+                    else
+                    {
+                        cachedData = new Dictionary<string, object>(_appInfoCache);
+                    }
+                }
+            }
+
+            string installedExe = FindInstalledAppExe();
+            cachedData["installed"] = installedExe.Length > 0;
+            cachedData["exePath"] = installedExe;
+            return cachedData;
+        }
+
+        public static Dictionary<string, object> LaunchOrDownloadApp(string mode)
+        {
+            Dictionary<string, object> res = new Dictionary<string, object>();
+            res["ok"] = false;
+
+            Dictionary<string, object> info = AppInfo(false);
+            string installedExe = Json.Str(Json.Opt(info, "exePath"), "");
+            if (!string.IsNullOrEmpty(installedExe) && File.Exists(installedExe) &&
+                !string.Equals(mode, "download", StringComparison.OrdinalIgnoreCase))
+            {
+                try
+                {
+                    Process.Start(new ProcessStartInfo(installedExe) { UseShellExecute = true });
+                    res["ok"] = true;
+                    res["launched"] = true;
+                    res["exePath"] = installedExe;
+                    res["message"] = "App oficial 6Mods aberto.";
+                }
+                catch (Exception ex)
+                {
+                    res["error"] = "Falha ao abrir 6Mods: " + ex.Message;
+                }
+                return res;
+            }
+
+            string url = Json.Str(Json.Opt(info, "url"), "");
+            string expectedSha = Json.Str(Json.Opt(info, "sha256"), "").Trim().ToLowerInvariant();
+            string version = Json.Str(Json.Opt(info, "version"), "latest");
+            if (!url.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+                !Regex.IsMatch(expectedSha, "^[a-f0-9]{64}$"))
+            {
+                res["error"] = "Metadados do app oficial 6Mods indisponíveis no momento.";
+                return res;
+            }
+
+            string safeVer = HaruLauncher.Catalog.Slug(version);
+            if (safeVer.Length == 0) safeVer = "latest";
+            string destExe = Path.Combine(Paths.Ensure(Paths.Cache), "6Mods-Setup-" + safeVer + ".exe");
+            DownloadJob job = Downloads.Start("App oficial 6Mods v" + version, url, destExe, "tool");
+
+            if (string.Equals(job.DestPath, destExe, StringComparison.OrdinalIgnoreCase))
+            {
+                ThreadPool.QueueUserWorkItem(delegate
+                {
+                    while (job.Status == "queued" || job.Status == "downloading") Thread.Sleep(350);
+                    if (job.Status != "done" || !File.Exists(destExe)) return;
+                    try
+                    {
+                        string actualSha = "";
+                        using (FileStream fs = File.OpenRead(destExe))
+                        using (SHA256 sha = SHA256.Create())
+                        {
+                            byte[] hash = sha.ComputeHash(fs);
+                            StringBuilder sb = new StringBuilder(hash.Length * 2);
+                            for (int i = 0; i < hash.Length; i++) sb.Append(hash[i].ToString("x2"));
+                            actualSha = sb.ToString();
+                        }
+                        if (!string.Equals(actualSha, expectedSha, StringComparison.OrdinalIgnoreCase))
+                        {
+                            job.Status = "error";
+                            job.Error = "SHA-256 inválido no instalador do 6Mods (arquivo removido).";
+                            Log.Write("sixmods.app.sha", "Expected " + expectedSha + " got " + actualSha);
+                            try { File.Delete(destExe); } catch { }
+                            return;
+                        }
+                        Process.Start(new ProcessStartInfo(destExe) { UseShellExecute = true });
+                    }
+                    catch (Exception ex)
+                    {
+                        job.Status = "error";
+                        job.Error = ex.Message;
+                    }
+                });
+            }
+
+            res["ok"] = true;
+            res["jobId"] = job.Id;
+            res["version"] = version;
+            res["message"] = "Baixando instalador oficial 6Mods v" + version + " (verificação SHA-256 automática)…";
+            return res;
         }
     }
 
@@ -649,11 +887,11 @@ namespace HaruLauncher
             {
                 CoreWebView2DownloadOperation op = args.DownloadOperation;
                 string origName = Path.GetFileName(args.ResultFilePath ?? "");
-                if (origName.EndsWith("6Mods-Setup-0.5.0.exe", StringComparison.OrdinalIgnoreCase) ||
-                    (origName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && origName.IndexOf("6Mods", StringComparison.OrdinalIgnoreCase) >= 0))
+                if (origName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
+                    origName.IndexOf("6Mods", StringComparison.OrdinalIgnoreCase) >= 0)
                 {
                     args.Cancel = true;
-                    SetStatus("Não precisa baixar o app 6Mods! Use o botão Download normal da página para instalar direto pelo Haru Launcher.");
+                    SetStatus("Use o botão Download do mod para instalar direto no Six Apples (ou use o botão 'App 6Mods' na aba Meus Mods se quiser instalar o programa oficial).");
                     return;
                 }
 
