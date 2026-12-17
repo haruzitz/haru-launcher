@@ -478,7 +478,7 @@ namespace HaruLauncher
                         return state;
                     }
                 case "POST /api/optimizer/warmup":
-                    return Optimizer.StartWarmup(Json.Str(Json.Opt(ctx.Body, "buildId"), ""));
+                    return Optimizer.StartWarmup(Json.Str(Json.Opt(ctx.Body, "buildId"), ""), Json.Str(Json.Opt(ctx.Body, "mode"), "balanced"));
                 case "POST /api/optimizer/warmup/stop": return Optimizer.StopWarmup();
 
                 case "POST /api/launch":

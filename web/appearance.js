@@ -101,12 +101,18 @@ function showCache(result, id, wasRunning) {
     if (known) bar.value = ratio;
     else if (result.running) bar.removeAttribute('value');
     else bar.value = 0;
+    const unit = result.unit === 'shaders' ? 'shaders' : 'pipelines';
+    const eta = result.running && result.etaSeconds > 0
+      ? ((en ? ' · ETA ~' : ' · Restante ~') + duration(result.etaSeconds))
+      : '';
+    const modeTag = result.mode === 'full' ? (en ? 'Full' : 'Completo')
+      : (result.mode === 'fast' ? 'Turbo' : (en ? 'Essential' : 'Essencial'));
     graph.querySelector('strong').textContent = ready
       ? (en ? ('✓ READY TO PLAY · ' + cacheBuild) : ('✓ PRONTO PARA JOGAR · ' + cacheBuild))
-      : (cacheBuild + ' · ' + status);
+      : (cacheBuild + ' · ' + modeTag + ' · ' + status);
     graph.querySelector('b').textContent = known && (result.running || pending || result.confirmed) ? (Math.floor(ratio*1000)/10).toLocaleString(en?'en-US':'pt-BR')+'%' : '—';
-    graph.querySelector('span').textContent = (en?'Elapsed ':'Decorrido ') + duration(result.elapsedSeconds);
-    const progress = known ? fmt(total-pending)+' / '+fmt(total)+' pipelines' :
+    graph.querySelector('span').textContent = (en?'Elapsed ':'Decorrido ') + duration(result.elapsedSeconds) + eta;
+    const progress = known ? fmt(total-pending)+' / '+fmt(total)+' ' + unit :
       (pending ? fmt(pending)+(en?' pending':' pendentes') : (en?'No counter yet':'Sem contagem disponível'));
     bar.nextElementSibling.textContent = progress;
     const stop = graph.querySelector('button');

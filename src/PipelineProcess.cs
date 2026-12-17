@@ -9,7 +9,7 @@ using System.Text;
 namespace HaruLauncher
 {
     // A renderer can explicitly show its window despite SW_HIDE. Never switch to this desktop.
-    internal sealed class PipelineProcess : IDisposable
+    public sealed class PipelineProcess : IDisposable
     {
         [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)]
         struct Startup {
@@ -38,6 +38,24 @@ namespace HaruLauncher
         public int Pid;
         public bool SelfExits = true;
         private DateTime closeRequestedUtc = DateTime.MinValue;
+        public static int SafePreloadThreads(string vendor, int logicalCores, int ramMb, bool translateOnly)
+        {
+            string v = (vendor ?? "").Trim().ToLowerInvariant();
+            int cores = logicalCores > 0 ? logicalCores : Environment.ProcessorCount;
+            if (cores < 2) cores = 2;
+            if (translateOnly)
+            {
+                int tCap = (ramMb > 0 && ramMb < 16000) ? Math.Min(6, cores - 1) : Math.Min(16, cores - 1);
+                return Math.Max(2, tCap);
+            }
+            // AMD amdxc64 crashes when too many concurrent D3D12 PSO compiles run at once (clancy #208)
+            int cap = v == "amd" ? 8 : 16;
+            if (ramMb > 0 && ramMb < 16000)
+                cap = Math.Min(cap, v == "amd" ? 4 : 6);
+            int target = Math.Max(2, cores - 2);
+            return Math.Max(2, Math.Min(cap, target));
+        }
+
         // Forks keep the upstream environment prefix even when the repository changes.
         internal static string Protocol(string exe)
         {
@@ -49,6 +67,22 @@ namespace HaruLauncher
             selfExits = false;
             hasPrepareShaders = false;
             if (!File.Exists(exe)) return "";
+
+            string leaf = Path.GetFileName(exe) ?? "";
+            string exeDir = Path.GetDirectoryName(exe) ?? "";
+            if (string.Equals(leaf, "kelvaroq-cli.exe", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(leaf, "kelvaroq-engine.exe", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(leaf, "kelvaroq.exe", StringComparison.OrdinalIgnoreCase))
+            {
+                string cli = Path.Combine(exeDir, "kelvaroq-cli.exe");
+                if (string.Equals(leaf, "kelvaroq-cli.exe", StringComparison.OrdinalIgnoreCase) || File.Exists(cli))
+                {
+                    selfExits = true;
+                    hasPrepareShaders = true;
+                    return "KELVAROQ_";
+                }
+            }
+
             bool preloadExit = false, vodkaDone = false, prepare = false;
             var prefixes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             using (var stream=File.OpenRead(exe)) {
@@ -59,11 +93,12 @@ namespace HaruLauncher
                     string data=tail+Encoding.ASCII.GetString(bytes,0,n);
                     if (data.Contains("CLANCY_PRELOAD")) prefixes.Add("CLANCY_");
                     if (data.Contains("LARP_PRELOAD")) prefixes.Add("LARP_");
+                    if (data.Contains("BOGDY_PRELOAD")) prefixes.Add("BOGDY_");
                     if (data.Contains("KOVAK_PRELOAD")) prefixes.Add("KOVAK_");
                     if (data.Contains("TEQUILA_PRELOAD")) prefixes.Add("TEQUILA_");
                     else if (data.Contains("_PRELOAD"))
                     {
-                        foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(data, @"\b([A-Z][A-Z0-9]{2,15}_)PRELOAD\b"))
+                        foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(data, @"([A-Z][A-Z0-9]{2,15}_)PRELOAD\b"))
                         {
                             string candidate = m.Groups[1].Value;
                             if (candidate != "ENABLE_" && candidate != "NO_" && candidate != "USE_" && candidate != "SKIP_")
@@ -120,9 +155,18 @@ namespace HaruLauncher
         }
         public static PipelineProcess Start(string exe, string buildId, string root, string game, string prefix, bool selfExits, bool usePrepareCli)
         {
+            return Start(exe, buildId, root, game, prefix, selfExits, usePrepareCli, "balanced");
+        }
+
+        public static PipelineProcess Start(string exe, string buildId, string root, string game, string prefix, bool selfExits, bool usePrepareCli, string mode)
+        {
+            string normMode = (mode ?? "balanced").Trim().ToLowerInvariant();
+            if (normMode != "fast" && normMode != "balanced" && normMode != "full") normMode = "balanced";
+
+            bool isKelvaroq = prefix == "KELVAROQ_";
             var p = new PipelineProcess();
-            p.SelfExits = usePrepareCli ? true : selfExits;
-            string detected = Builds.DetectRunnerEnvPrefix(buildId, exe);
+            p.SelfExits = (isKelvaroq || usePrepareCli) ? true : selfExits;
+            string detected = isKelvaroq ? "KELVAROQ_" : Builds.DetectRunnerEnvPrefix(buildId, exe);
             string envPrefix = (!string.IsNullOrEmpty(prefix) && prefix != "PREPARE_")
                 ? prefix
                 : (detected.Length > 0 ? detected : "LARP_");
@@ -131,31 +175,59 @@ namespace HaruLauncher
             var env = new SortedDictionary<string,string>(StringComparer.OrdinalIgnoreCase);
             foreach(System.Collections.DictionaryEntry item in Environment.GetEnvironmentVariables())
                 env[(string)item.Key]=(string)item.Value;
-            env[envPrefix+"NO_MODS"]="1";
-            env[envPrefix+"LOG"]="info";
-            env["NO_COLOR"]="1";
-            env[envPrefix+"GAME_DIR"]=game;
-            env[envPrefix+"DATA_DIR"]=Path.Combine(root,"data");
-            env[envPrefix+"CACHE_DIR"]=Path.Combine(root,"cache");
-            if (Directory.Exists(Path.Combine(exeDir, "fsr")))
-                env[envPrefix+"FSR_PATH"]=Path.Combine(exeDir,"fsr");
-            if (Directory.Exists(Path.Combine(exeDir, "xess")))
-                env[envPrefix+"XESS_PATH"]=Path.Combine(exeDir,"xess");
+
             Dictionary<string, object> hw = Hardware.Report();
             string gpuName = Json.Str(Json.PathGetRaw(hw, "gpu.name"), "");
             int vramMb = Json.Int(Json.PathGetRaw(hw, "gpu.vramMb"), 0);
+            int ramMb = Json.Int(Json.PathGetRaw(hw, "ram.totalMb"), 0);
             string vendor = Hardware.VendorOf(gpuName);
-            string shaderReplaceAmd = Path.Combine(exeDir, "shader-replace-amd");
-            if (vendor == "amd" && Directory.Exists(shaderReplaceAmd))
-                env[envPrefix+"SHADER_REPLACE"]=shaderReplaceAmd;
-            else if (Directory.Exists(Path.Combine(exeDir, "shader-replace")))
-                env[envPrefix+"SHADER_REPLACE"]=Path.Combine(exeDir,"shader-replace");
-            if (Directory.Exists(Path.Combine(exeDir, "whiskey-shader-replace")))
-                env[envPrefix+"SHADER_REPLACE"]=Path.Combine(exeDir,"whiskey-shader-replace");
-            if (!usePrepareCli)
+            int workers = SafePreloadThreads(vendor, Environment.ProcessorCount, ramMb, !isKelvaroq && usePrepareCli && normMode == "fast");
+
+            env["NO_COLOR"] = "1";
+            if (!isKelvaroq)
             {
+                env[envPrefix+"NO_MODS"]="1";
+                env[envPrefix+"LOG"]="info";
+                env[envPrefix+"GAME_DIR"]=game;
+                env[envPrefix+"DATA_DIR"]=Path.Combine(root,"data");
+                env[envPrefix+"CACHE_DIR"]=Path.Combine(root,"cache");
+                if (Directory.Exists(Path.Combine(exeDir, "fsr")))
+                    env[envPrefix+"FSR_PATH"]=Path.Combine(exeDir,"fsr");
+                if (Directory.Exists(Path.Combine(exeDir, "xess")))
+                    env[envPrefix+"XESS_PATH"]=Path.Combine(exeDir,"xess");
+                string shaderReplaceAmd = Path.Combine(exeDir, "shader-replace-amd");
+                if (vendor == "amd" && Directory.Exists(shaderReplaceAmd))
+                    env[envPrefix+"SHADER_REPLACE"]=shaderReplaceAmd;
+                else if (Directory.Exists(Path.Combine(exeDir, "shader-replace")))
+                    env[envPrefix+"SHADER_REPLACE"]=Path.Combine(exeDir,"shader-replace");
+                if (Directory.Exists(Path.Combine(exeDir, "whiskey-shader-replace")))
+                    env[envPrefix+"SHADER_REPLACE"]=Path.Combine(exeDir,"whiskey-shader-replace");
+            }
+
+            if (!isKelvaroq && !usePrepareCli)
+            {
+                bool hasDrawnList = false;
+                string drawnFile = Path.Combine(root, "cache", "pipelines", "drawn-pipelines.txt");
+                if (File.Exists(drawnFile))
+                {
+                    try
+                    {
+                        int nonEmpty = 0;
+                        foreach (string dl in File.ReadLines(drawnFile))
+                        {
+                            if (!string.IsNullOrWhiteSpace(dl) && ++nonEmpty >= 50)
+                            {
+                                hasDrawnList = true;
+                                break;
+                            }
+                        }
+                    }
+                    catch { }
+                }
+
                 env[envPrefix+"PRELOAD"]="1";
-                env[envPrefix+"PIPELINE_HOLD"]="all";
+                env[envPrefix+"PRELOAD_THREADS"] = workers.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                env[envPrefix+"PIPELINE_HOLD"] = (normMode == "full" || !hasDrawnList) ? "all" : "drawn";
                 if (Builds.IsVodkaSchemaBuild(buildId, exe))
                 {
                     bool rtx = vendor == "nvidia" && gpuName.IndexOf("RTX", StringComparison.OrdinalIgnoreCase) >= 0;
@@ -178,10 +250,29 @@ namespace HaruLauncher
                 : (Builds.IsVodkaSchemaBuild(buildId, exe) ? "series-s" : "series-x");
             string cwd = (Directory.Exists(Path.Combine(exeDir, "shader-replace")) || Directory.Exists(Path.Combine(exeDir, "whiskey-shader-replace"))) ? exeDir : root;
             string createdShaders = Path.Combine(root, "cache", "pipelines", "created-shaders.bin");
-            string prepareTarget = File.Exists(createdShaders) ? createdShaders : game;
-            var command = usePrepareCli
-                ? new StringBuilder("\""+exe+"\" prepare-shaders --prepare-mode balanced \""+prepareTarget+"\"")
-                : new StringBuilder("\""+exe+"\" run \""+Path.Combine(game,"game_scarlett_master.exe")+"\" --execute --console "+consoleArg);
+            string prepareTarget = File.Exists(createdShaders) && new FileInfo(createdShaders).Length > 1024 ? createdShaders : game;
+            string launchExe = exe;
+            StringBuilder command;
+            if (isKelvaroq)
+            {
+                string cli = File.Exists(Path.Combine(exeDir, "kelvaroq-cli.exe"))
+                    ? Path.Combine(exeDir, "kelvaroq-cli.exe")
+                    : exe;
+                launchExe = cli;
+                cwd = exeDir;
+                string kGame = Path.Combine(game, "game_scarlett_master.exe");
+                command = normMode == "full"
+                    ? new StringBuilder("\"" + cli + "\" warmup \"" + kGame + "\" --console " + consoleArg + " --json")
+                    : new StringBuilder("\"" + cli + "\" prepare \"" + kGame + "\" --level essential --console " + consoleArg + " --json");
+            }
+            else if (usePrepareCli)
+            {
+                command = new StringBuilder("\"" + exe + "\" prepare-shaders --prepare-mode " + normMode + " --jobs " + workers.ToString(System.Globalization.CultureInfo.InvariantCulture) + " \"" + prepareTarget + "\"");
+            }
+            else
+            {
+                command = new StringBuilder("\"" + exe + "\" run \"" + Path.Combine(game, "game_scarlett_master.exe") + "\" --execute --console " + consoleArg);
+            }
             IntPtr ptr=Marshal.StringToHGlobalUni(block.ToString());
             try {
                 p.desktop=CreateDesktop(name,IntPtr.Zero,IntPtr.Zero,0,0x01ff,IntPtr.Zero);
@@ -195,7 +286,7 @@ namespace HaruLauncher
                     si.output=si.error=log.SafeFileHandle.DangerousGetHandle();
                     si.input=input.SafeFileHandle.DangerousGetHandle();
                     Handles pi;
-                    if(!CreateProcess(exe,command,IntPtr.Zero,IntPtr.Zero,true,0x08000400,ptr,cwd,ref si,out pi))
+                    if(!CreateProcess(launchExe,command,IntPtr.Zero,IntPtr.Zero,true,0x08000400,ptr,cwd,ref si,out pi))
                         throw new Win32Exception();
                     p.process=pi.process;
                     p.Pid=pi.pid;

@@ -1288,6 +1288,63 @@ class ProfileTests
             try { listener2.Stop(); listener2.Close(); } catch { }
         }
 
+        // Regression test 18: SafePreloadThreads, Bogdy/Kelvaroq protocol detection, cross-port discovery seeding & progress parsing
+        Check(PipelineProcess.SafePreloadThreads("amd", 12, 32768, false) == 8 &&
+              PipelineProcess.SafePreloadThreads("amd", 12, 32768, true) == 11 &&
+              PipelineProcess.SafePreloadThreads("nvidia", 16, 32768, false) == 14 &&
+              PipelineProcess.SafePreloadThreads("amd", 12, 8192, false) == 4,
+              "SafePreloadThreads caps AMD host PSO compile at 8, allows translateOnly 11, caps NVIDIA <= 16, and guards <16GB RAM");
+
+        string fakeBogdy = Path.Combine(Paths.Cache, "fake-bogdy.exe");
+        File.WriteAllText(fakeBogdy, "PADDING\0BOGDY_PRELOAD\0prepare-shaders\0every queued pipeline was made\0END");
+        object[] bArgs = new object[] { fakeBogdy, false, false };
+        string bProto = (string)protoMethod.Invoke(null, bArgs);
+        Check(bProto == "BOGDY_" && (bool)bArgs[2], "PipelineProcess.Protocol detects BOGDY_ and prepare-shaders");
+
+        string fakeKelDir = Path.Combine(Paths.Cache, "fake-kel-dir");
+        Directory.CreateDirectory(fakeKelDir);
+        string fakeKelCli = Path.Combine(fakeKelDir, "kelvaroq-cli.exe");
+        File.WriteAllText(fakeKelCli, "MZ");
+        object[] kArgs = new object[] { fakeKelCli, false, false };
+        string kProto = (string)protoMethod.Invoke(null, kArgs);
+        Check(kProto == "KELVAROQ_" && (bool)kArgs[1] && (bool)kArgs[2], "PipelineProcess.Protocol detects KELVAROQ_ CLI warmup support");
+
+        string donorDir = Path.Combine(Paths.Builds, "seed-donor", "cache", "pipelines");
+        string badDonorDir = Path.Combine(Paths.Builds, "seed-bad", "cache", "pipelines");
+        string recvDir = Path.Combine(Paths.Builds, "seed-target");
+        Directory.CreateDirectory(donorDir);
+        Directory.CreateDirectory(badDonorDir);
+        Directory.CreateDirectory(recvDir);
+        byte[] shdPayload = new byte[2048];
+        System.Text.Encoding.ASCII.GetBytes("VICPSHD1").CopyTo(shdPayload, 0);
+        byte[] psoPayload = new byte[2048];
+        System.Text.Encoding.ASCII.GetBytes("VICPSOS1").CopyTo(psoPayload, 0);
+        byte[] badPayload = new byte[4096];
+        System.Text.Encoding.ASCII.GetBytes("BADMAGIC").CopyTo(badPayload, 0);
+        File.WriteAllBytes(Path.Combine(donorDir, "created-shaders.bin"), shdPayload);
+        File.WriteAllBytes(Path.Combine(donorDir, "created-pipelines.bin"), psoPayload);
+        File.WriteAllText(Path.Combine(donorDir, "drawn-pipelines.txt"),
+            "1b1a66a9f74087d3e80be848d64cb94e\r\nc3d97bacccf970b61be9a46d23db5118\r\n" +
+            "d8c8ea259932802cdaf6b0cb4685050b\r\n141b3a075f85a0471dd722ec55842e22\r\n");
+        File.WriteAllBytes(Path.Combine(badDonorDir, "created-shaders.bin"), badPayload);
+        int seededFirst = Optimizer.SeedPipelineDiscoveryLists("seed-target");
+        int seededSecond = Optimizer.SeedPipelineDiscoveryLists("seed-target");
+        Check(seededFirst == 3 && seededSecond == 0 &&
+              File.Exists(Path.Combine(recvDir, "cache", "pipelines", "created-shaders.bin")) &&
+              File.Exists(Path.Combine(recvDir, "cache", "pipelines", "created-pipelines.bin")) &&
+              File.Exists(Path.Combine(recvDir, "cache", "pipelines", "drawn-pipelines.txt")),
+              "SeedPipelineDiscoveryLists copies valid VICPSHD1/VICPSOS1/hex lists cleanly once without overwriting");
+
+        pipeLine.Invoke(null, new object[] { "PROGRESS 500/1000" });
+        var wsMid = Optimizer.WarmupState();
+        pipeLine.Invoke(null, new object[] { "{\"event\":\"progress\",\"done\":750,\"total\":1000}" });
+        var wsJson = Optimizer.WarmupState();
+        pipeLine.Invoke(null, new object[] { "{\"event\":\"result\",\"ok\":true}" });
+        Check(Json.Int(Json.Opt(wsMid, "queued"), 0) == 1000 &&
+              Json.Int(Json.Opt(wsMid, "pending"), -1) == 500 &&
+              Json.Int(Json.Opt(wsJson, "pending"), -1) == 250,
+              "Optimizer.PipelineLine parses prepare-shaders PROGRESS and kelvaroq JSON progress lines");
+
         Console.WriteLine("All HaruLauncher regression tests including external mod updates & VISE deployments passed");
     }
 }

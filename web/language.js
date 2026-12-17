@@ -512,7 +512,11 @@
     'Página oficial': 'Official page',
     'Ver no site': 'Open official page',
     'Baixar e instalar (GTA6-Mods.fr)': 'Download & install (GTA6-Mods.fr)',
-    'Instruções e notas do mod': 'Instructions & mod notes'
+    'Instruções e notas do mod': 'Instructions & mod notes',
+    'Essencial (Rápido)': 'Essential (Fast)',
+    'Completo (Todos)': 'Full (All)',
+    'Só shaders (Turbo)': 'Shaders only (Turbo)',
+    'Modo de pré-compilação': 'Precompilation mode'
   })) labels.set(k, v);
   const lookup = new Map([...labels].map(([k,v])=>[normalized(k),v]));
   function english(value) {

@@ -1058,6 +1058,7 @@ namespace HaruLauncher
                 File.WriteAllText(manifest, Json.Serialize(meta));
 
                 string dependencyWarning = PreparePortDependencies(id, dir, discovered);
+                try { Optimizer.SeedPipelineDiscoveryLists(id); } catch { }
                 LiveSync.ProvisionBuild(id, "new-install");
 
                 result["ok"] = true;

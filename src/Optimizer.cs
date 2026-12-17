@@ -1668,8 +1668,8 @@ namespace HaruLauncher
         private static readonly object WarmSync = new object();
         private static PipelineProcess compiler;
         private static Timer warmWatchTimer;
-        private static string warmupBuild = "", warmStatus = "aguardando";
-        private static int planned, pending, madeCount;
+        private static string warmupBuild = "", warmStatus = "aguardando", warmMode = "balanced", warmUnit = "pipelines";
+        private static int planned, pending, madeCount, warmSeededCount;
         private static long offset;
         private static bool canceled, flushed, stopAfterFlush, queuedHasTotal;
         private static readonly Stopwatch timer = new Stopwatch();
@@ -1681,11 +1681,171 @@ namespace HaruLauncher
         private static readonly Regex ShaderScan = new Regex(@"unique shaders:\s*(\d+),\s*processed:\s*(\d+)");
         private static readonly Regex ShaderProgress = new Regex(@"\bPROGRESS\s+(\d+)/(\d+)");
         private static readonly Regex ShaderPrepared = new Regex(@"prepared\s+(\d+)/(\d+)\s+shaders");
+        private static readonly Regex ShaderWarmed = new Regex(@"\bwarmed\s+(\d+)\s+pipelines", RegexOptions.IgnoreCase);
+        private static readonly Regex HexListLine = new Regex(@"^[0-9a-fA-F]{16,64}$");
+
+        private static bool HasExactMagic(string filePath, string asciiMagic, int minBytes)
+        {
+            try
+            {
+                if (!File.Exists(filePath)) return false;
+                FileInfo fi = new FileInfo(filePath);
+                if (fi.Length < minBytes) return false;
+                byte[] expected = System.Text.Encoding.ASCII.GetBytes(asciiMagic);
+                byte[] buf = new byte[expected.Length];
+                using (FileStream fs = File.OpenRead(filePath))
+                {
+                    if (fs.Read(buf, 0, buf.Length) < buf.Length) return false;
+                }
+                for (int i = 0; i < expected.Length; i++)
+                    if (buf[i] != expected[i]) return false;
+                return true;
+            }
+            catch { return false; }
+        }
+
+        private static bool IsValidHexPipelineList(string filePath, int minBytes)
+        {
+            try
+            {
+                if (!File.Exists(filePath)) return false;
+                FileInfo fi = new FileInfo(filePath);
+                if (fi.Length < minBytes) return false;
+                int linesChecked = 0;
+                foreach (string raw in File.ReadLines(filePath))
+                {
+                    string s = (raw ?? "").Trim();
+                    if (s.Length == 0) continue;
+                    if (!HexListLine.IsMatch(s)) return false;
+                    linesChecked++;
+                    if (linesChecked >= 5) return true;
+                }
+                return linesChecked > 0;
+            }
+            catch { return false; }
+        }
+
+        private static bool IsValidSeedCandidate(string fileName, string fullPath)
+        {
+            if (string.Equals(fileName, "created-shaders.bin", StringComparison.OrdinalIgnoreCase))
+                return HasExactMagic(fullPath, "VICPSHD1", 1024);
+            if (string.Equals(fileName, "created-pipelines.bin", StringComparison.OrdinalIgnoreCase))
+                return HasExactMagic(fullPath, "VICPSOS1", 1024);
+            return IsValidHexPipelineList(fullPath, 64);
+        }
+
+        public static int SeedPipelineDiscoveryLists(string targetBuildId)
+        {
+            if (string.IsNullOrEmpty(targetBuildId) || targetBuildId != Catalog.Slug(targetBuildId))
+                return 0;
+            if (Builds.IsKelvaroqBuild(targetBuildId, ""))
+                return 0;
+
+            string targetBuildDir = Path.Combine(Paths.Builds, targetBuildId);
+            if (!Directory.Exists(targetBuildDir) || !Directory.Exists(Paths.Builds))
+                return 0;
+
+            string targetPipeDir = Path.Combine(targetBuildDir, "cache", "pipelines");
+            string[] fileNames =
+            {
+                "created-shaders.bin",
+                "created-pipelines.bin",
+                "drawn-pipelines.txt",
+                "dispatched-pipelines.txt",
+                "quad-pipelines.txt"
+            };
+
+            int seeded = 0;
+            foreach (string fname in fileNames)
+            {
+                string destPath = Path.Combine(targetPipeDir, fname);
+                if (IsValidSeedCandidate(fname, destPath))
+                    continue;
+
+                string bestDonor = null;
+                long bestSize = 0;
+                try
+                {
+                    foreach (string otherDir in Directory.GetDirectories(Paths.Builds))
+                    {
+                        string otherId = Path.GetFileName(otherDir);
+                        if (string.Equals(otherId, targetBuildId, StringComparison.OrdinalIgnoreCase) ||
+                            otherId.StartsWith("_", StringComparison.Ordinal))
+                            continue;
+                        string candPath = Path.Combine(otherDir, "cache", "pipelines", fname);
+                        if (!IsValidSeedCandidate(fname, candPath)) continue;
+                        long len = new FileInfo(candPath).Length;
+                        if (len > bestSize)
+                        {
+                            bestSize = len;
+                            bestDonor = candPath;
+                        }
+                    }
+                }
+                catch { }
+
+                if (bestDonor == null) continue;
+                try
+                {
+                    Paths.Ensure(targetPipeDir);
+                    string tmp = destPath + ".seed.tmp";
+                    File.Copy(bestDonor, tmp, true);
+                    if (File.Exists(destPath)) File.Delete(destPath);
+                    File.Move(tmp, destPath);
+                    seeded++;
+                }
+                catch (Exception ex)
+                {
+                    Log.Write("pipelines.seed", targetBuildId + " <- " + fname + ": " + ex.Message);
+                }
+            }
+
+            if (seeded > 0)
+                Log.Write("pipelines.seed", targetBuildId + ": " + seeded + " catalog(s) seeded across ports");
+            return seeded;
+        }
 
         internal static void PipelineLine(string rawLine)
         {
             if (string.IsNullOrEmpty(rawLine)) return;
-            string line = AnsiCodes.Replace(rawLine, "");
+            string line = AnsiCodes.Replace(rawLine, "").Trim();
+            if (line.StartsWith("{", StringComparison.Ordinal) && line.EndsWith("}", StringComparison.Ordinal))
+            {
+                try
+                {
+                    Dictionary<string, object> obj = Json.Obj(Json.Parse(line));
+                    if (obj.Count > 0)
+                    {
+                        string ev = Json.Str(Json.Opt(obj, "event"), "").ToLowerInvariant();
+                        int jDone = Json.Int(Json.Opt(obj, "done"), Json.Int(Json.Opt(obj, "completed"), Json.Int(Json.Opt(obj, "current"), -1)));
+                        if (jDone < 0) jDone = Json.Int(Json.Opt(obj, "processed"), Json.Int(Json.Opt(obj, "made"), -1));
+                        int jTotal = Json.Int(Json.Opt(obj, "total"), Json.Int(Json.Opt(obj, "count"), 0));
+                        if (jDone >= 0 && jTotal > 0)
+                        {
+                            planned = jTotal;
+                            madeCount = jDone;
+                            pending = Math.Max(0, jTotal - jDone);
+                            warmStatus = pending > 0 ? "compilando" : "finalizando";
+                            if (pending == 0) flushed = true;
+                        }
+                        if (ev == "result")
+                        {
+                            string err = Json.Str(Json.Opt(obj, "error"), "");
+                            int code = Json.Int(Json.Opt(obj, "code"), Json.Bool(Json.Opt(obj, "ok"), err.Length == 0) ? 0 : 1);
+                            if (code == 0 && err.Length == 0)
+                            {
+                                flushed = true;
+                                pending = 0;
+                                if (planned == 0 && madeCount > 0) planned = madeCount;
+                                warmStatus = "finalizando";
+                            }
+                        }
+                        return;
+                    }
+                }
+                catch { }
+            }
+
             Match queue = QueueCount.Match(line);
             if (queue.Success && int.TryParse(queue.Groups[1].Value, out planned))
             {
@@ -1720,6 +1880,7 @@ namespace HaruLauncher
             if (scan.Success && int.TryParse(scan.Groups[1].Value, out uniq) && int.TryParse(scan.Groups[2].Value, out proc) && uniq > 0)
             {
                 planned = uniq;
+                madeCount = proc;
                 pending = Math.Max(0, uniq - proc);
                 warmStatus = "compilando";
             }
@@ -1728,6 +1889,7 @@ namespace HaruLauncher
             if (prog.Success && int.TryParse(prog.Groups[1].Value, out progDone) && int.TryParse(prog.Groups[2].Value, out progTotal) && progTotal > 0)
             {
                 planned = progTotal;
+                madeCount = progDone;
                 pending = Math.Max(0, progTotal - progDone);
                 warmStatus = pending > 0 ? "compilando" : "finalizando";
                 if (pending == 0) flushed = true;
@@ -1737,7 +1899,18 @@ namespace HaruLauncher
             if (prep.Success && int.TryParse(prep.Groups[1].Value, out prepDone) && int.TryParse(prep.Groups[2].Value, out prepTotal))
             {
                 planned = prepTotal;
+                madeCount = prepDone;
                 pending = Math.Max(0, prepTotal - prepDone);
+                flushed = true;
+                warmStatus = "finalizando";
+            }
+            Match warmed = ShaderWarmed.Match(line);
+            int warmedCount;
+            if (warmed.Success && int.TryParse(warmed.Groups[1].Value, out warmedCount))
+            {
+                if (warmedCount > planned) planned = warmedCount;
+                madeCount = warmedCount;
+                pending = 0;
                 flushed = true;
                 warmStatus = "finalizando";
             }
@@ -1819,16 +1992,27 @@ namespace HaruLauncher
             lock (WarmSync)
             {
                 PollCompiler();
+                double elapsed = timer.Elapsed.TotalSeconds;
+                int done = planned > 0 && pending <= planned ? (planned - pending) : 0;
+                double eta = 0;
+                if (compiler != null && planned > 0 && done > 0 && pending > 0 && elapsed >= 4.0)
+                    eta = Math.Round(elapsed * ((double)pending / done), 0);
                 return new Dictionary<string, object> {
                     { "running", compiler != null }, { "build", warmupBuild }, { "status", warmStatus },
-                    { "elapsedSeconds", timer.Elapsed.TotalSeconds }, { "queued", planned },
-                    { "pending", pending },
+                    { "mode", warmMode }, { "unit", warmUnit }, { "seededCount", warmSeededCount },
+                    { "elapsedSeconds", elapsed }, { "etaSeconds", eta },
+                    { "queued", planned }, { "pending", pending },
                     { "confirmed", flushed && compiler == null && warmStatus == "concluído" }
                 };
             }
         }
 
         public static Dictionary<string, object> StartWarmup(string buildId)
+        {
+            return StartWarmup(buildId, "balanced");
+        }
+
+        public static Dictionary<string, object> StartWarmup(string buildId, string mode)
         {
             lock (Updates.FilesLock)
             lock (WarmSync)
@@ -1840,8 +2024,14 @@ namespace HaruLauncher
                     if (string.IsNullOrEmpty(buildId) || buildId != Catalog.Slug(buildId) || buildId == "." || buildId == "..")
                         throw new IOException("Selecione uma build instalada.");
                     Builds.RequireGameClosed();
-                    string root = Path.Combine(Paths.Builds,buildId);
-                    string exe = FindGameExecutable(buildId);
+
+                    string normMode = (mode ?? "balanced").Trim().ToLowerInvariant();
+                    if (normMode != "fast" && normMode != "balanced" && normMode != "full") normMode = "balanced";
+
+                    bool isKelvaroq = Builds.IsKelvaroqBuild(buildId, "");
+                    string root = isKelvaroq ? (Kelvaroq.InstallDir() ?? "") : Path.Combine(Paths.Builds, buildId);
+                    if (string.IsNullOrEmpty(root) || !Directory.Exists(root)) root = Path.Combine(Paths.Builds, buildId);
+                    string exe = isKelvaroq ? FindExecutableInDirectory(root) : FindGameExecutable(buildId);
                     if (string.IsNullOrEmpty(exe) || !File.Exists(exe)) exe = Path.Combine(root,"bin","clancy.exe");
                     if (!File.Exists(exe)) exe = Path.Combine(root,"bin","larp.exe");
                     if (!File.Exists(exe))
@@ -1854,23 +2044,25 @@ namespace HaruLauncher
                     string game = Builds.GameFolder();
                     if (string.IsNullOrEmpty(game) || !File.Exists(Path.Combine(game,"game_scarlett_master.exe")))
                         throw new IOException("Verifique a instalação e a pasta do jogo.");
+
+                    int seededCount = isKelvaroq ? 0 : SeedPipelineDiscoveryLists(buildId);
                     string list = Path.Combine(root,"cache","pipelines","created-pipelines.bin");
                     bool hasList = File.Exists(list) && new FileInfo(list).Length > 0;
-                    bool usePrepareCli = false;
-                    if (!hasList)
+                    bool usePrepareCli = prefix == "KELVAROQ_" || hasPrepare || prefix == "PREPARE_";
+                    if (!usePrepareCli && !hasList)
+                        throw new IOException("A build ainda não registrou pipelines. Inicie o jogo uma vez para gerar a lista.");
+
+                    if (!isKelvaroq)
                     {
-                        if (hasPrepare) usePrepareCli = true;
-                        else throw new IOException("A build ainda não registrou pipelines. Inicie o jogo uma vez para gerar a lista.");
+                        Builds.PreparePortDependencies(buildId, root, exe);
+                        Graphics.SyncForLaunch(buildId);
                     }
-                    else if (prefix == "PREPARE_")
-                    {
-                        usePrepareCli = true;
-                    }
-                    Builds.PreparePortDependencies(buildId, root, exe);
-                    Graphics.SyncForLaunch(buildId);
                     offset = planned = pending = madeCount = 0;
                     canceled = flushed = stopAfterFlush = queuedHasTotal = false;
-                    compiler = PipelineProcess.Start(exe, buildId, root, game, prefix, selfExits, usePrepareCli);
+                    warmMode = normMode;
+                    warmUnit = (usePrepareCli || prefix == "KELVAROQ_") ? "shaders" : "pipelines";
+                    warmSeededCount = seededCount;
+                    compiler = PipelineProcess.Start(exe, buildId, root, game, prefix, selfExits, usePrepareCli, normMode);
                     warmupBuild = buildId;
                     timer.Restart();
                     warmStatus = "iniciando";
@@ -1886,11 +2078,15 @@ namespace HaruLauncher
                             try { PollCompiler(); } catch { }
                         }
                     }, null, 1000, 1000);
+                    string seedNote = seededCount > 0 ? " (lista reaproveitada de outro port)" : "";
                     return new Dictionary<string, object> {
                         { "ok", true },
-                        { "message", usePrepareCli
-                            ? "Pré-compilação offline de shaders iniciada em segundo plano (sem abrir o jogo)."
-                            : "Pré-compilação de pipelines iniciada em segundo plano (sem abrir janela)." }
+                        { "seededCount", seededCount },
+                        { "mode", normMode },
+                        { "unit", warmUnit },
+                        { "message", (usePrepareCli
+                            ? "Pré-compilação offline de shaders iniciada em segundo plano (sem abrir o jogo)"
+                            : "Pré-compilação de pipelines iniciada em segundo plano (sem abrir janela)") + seedNote + "." }
                     };
                 }
                 catch (Exception ex) { return new Dictionary<string, object> { { "ok", false }, { "error", ex.Message } }; }

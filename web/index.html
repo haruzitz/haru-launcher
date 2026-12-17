@@ -134,7 +134,12 @@
             </div>
             <div class="hero-meta-strip" id="heroMetaStrip"></div>
             <div class="hero-actions">
-              <button class="primary-btn" id="btnWarmupHome" title="Compila os pipelines registrados em segundo plano. Mantenha o Six Apples aberto.">Pré-compilar pipelines</button>
+              <button class="primary-btn" id="btnWarmupHome" title="Compila os shaders/pipelines registrados em segundo plano. Mantenha o Six Apples aberto.">Pré-compilar pipelines</button>
+              <select id="warmupModeHome" class="select" aria-label="Modo de pré-compilação" title="Escolha a abrangência da pré-compilação">
+                <option value="balanced" selected>Essencial (Rápido)</option>
+                <option value="full">Completo (Todos)</option>
+                <option value="fast">Só shaders (Turbo)</option>
+              </select>
               <button class="outline-btn" id="btnPlayOnline">Jogar online</button>
               <button class="ghost-btn" id="btnOpenBuilds">Ver builds</button>
               <button class="ghost-btn" id="btnHeroSwitchPort" type="button">Trocar port</button>

@@ -940,7 +940,10 @@ function updatePlayButtons() {
   playBtn.hidden = !ready || missingDump;
   if (chooseHeroBtn) chooseHeroBtn.classList.toggle('hidden', !missingDump);
 
-  document.getElementById('btnWarmupHome').hidden = !ready || !state.installedBuilds.some(b => b.id === state.selectedBuild && b.saveTransfer);
+  const warmupVisible = ready && state.installedBuilds.some(b => b.id === state.selectedBuild && (b.saveTransfer || b.isKelvaroq));
+  document.getElementById('btnWarmupHome').hidden = !warmupVisible;
+  const warmModeSel = document.getElementById('warmupModeHome');
+  if (warmModeSel) warmModeSel.hidden = !warmupVisible;
   document.getElementById('btnOpenBuilds').hidden = ready;
   if (compatible.length) {
     online.disabled = warmRunning;
@@ -2894,16 +2897,19 @@ async function refreshWarmup() {
       button.disabled = warmBusy || warmRunning || !id;
       button.textContent = warmRunning ? 'Compilando…' : 'Pré-compilar pipelines';
     });
+    const warmModeSel = document.getElementById('warmupModeHome');
+    if (warmModeSel) warmModeSel.disabled = warmBusy || warmRunning || !id;
   } catch (e) { console.error(e); }
   finally { warmStatusRequest = false; clearTimeout(warmTimer); if (warmRunning) warmTimer = setTimeout(refreshWarmup, 1500); }
 }
 async function startWarmup() {
   const id = currentPlayableBuild();
   if (!id || warmBusy || warmRunning) return;
+  const mode = document.getElementById('warmupModeHome')?.value || 'balanced';
   warmBusy = true;
   warmButtons.forEach(button => { button.disabled = true; });
   try {
-    const result = await api('/api/optimizer/warmup', { method: 'POST', body: { buildId: id } });
+    const result = await api('/api/optimizer/warmup', { method: 'POST', body: { buildId: id, mode } });
     toast(result.ok ? result.message : result.error, result.ok ? 'ok' : 'err');
     if (result.ok) {
       warmRunning = true;
