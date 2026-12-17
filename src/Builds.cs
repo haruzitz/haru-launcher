@@ -57,7 +57,7 @@ namespace HaruLauncher
             }
             if (Kelvaroq.IsIsolatedTestRoot() && Environment.GetEnvironmentVariable("HARU_TEST_ALLOW_HOST_GAME") == "1")
                 return;
-            foreach (string name in new[] { "clancy", "larp", "vodka", "kovak", "tequila", "MiniXS", "whiskey-hybrid", "whiskey-hybrid-compat", "Kelvaroq", "kelvaroq", "kelvaroq-cli", "kelvaroq-engine", "victory-amd", "victory", VodkaId })
+            foreach (string name in new[] { "clancy", "larp", "vodka", "kovak", "tequila", "MiniXS", "whiskey-hybrid", "whiskey-hybrid-compat", "Kelvaroq", "kelvaroq", "kelvaroq-cli", "kelvaroq-engine", "victory-amd", "victory", "darner", "mothercore", "leila", "miranda", "luna", "mandy", "oceandrive", "jaxe", "vesper", "shadder", "bandaid", "dagorhir", "vividia", "kaixabank", VodkaId })
                 foreach (var game in Process.GetProcessesByName(name))
                     using (game)
                         if (!game.HasExited) throw new IOException("Feche o jogo antes de continuar.");
@@ -113,6 +113,286 @@ namespace HaruLauncher
                 }
             }
         }
+        public class BuildPackagePlan
+        {
+            public string DisplayName = "";
+            public string Kind = "zip";
+            public List<Dictionary<string, object>> Assets = new List<Dictionary<string, object>>();
+            public int Priority = int.MaxValue;
+            public long TotalSize;
+        }
+
+        private class SplitGroupItem
+        {
+            public int PartNumber;
+            public Dictionary<string, object> Asset;
+        }
+
+        private static readonly Regex SplitArchiveRegex = new Regex(@"^(.+\.(zip|7z|rar))\.(\d{3})$", RegexOptions.IgnoreCase);
+
+        private static bool IsNonBuildAssetName(string lower)
+        {
+            if (string.IsNullOrEmpty(lower)) return true;
+            if (lower.Contains("source") || lower.Contains("-src.") || lower.Contains("_src.") ||
+                lower.Contains("linux") || lower.Contains("macos") || lower.Contains("darwin") || lower.Contains("osx") ||
+                lower.Contains("symbols") || lower.Contains(".pdb") || lower.Contains("sha256") ||
+                lower.Contains(".sig") || lower.Contains(".asc") || lower.Contains("license") ||
+                lower.Contains("notice") || lower.Contains("readme") || lower.Contains("catalog"))
+                return true;
+            return lower.EndsWith(".txt", StringComparison.Ordinal) ||
+                   lower.EndsWith(".md", StringComparison.Ordinal) ||
+                   lower.EndsWith(".json", StringComparison.Ordinal) ||
+                   lower.EndsWith(".apk", StringComparison.Ordinal) ||
+                   lower.EndsWith(".deb", StringComparison.Ordinal) ||
+                   lower.EndsWith(".rpm", StringComparison.Ordinal) ||
+                   lower.EndsWith(".AppImage", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool IsHelperBinaryName(string lower)
+        {
+            return lower.Contains("launcher") || lower.Contains("setup") || lower.Contains("installer") ||
+                   lower.Contains("unins") || lower.Contains("crash") || lower.Contains("updater") ||
+                   lower.Contains("vc_redist") || lower.Contains("dxsetup");
+        }
+
+        private static int ScoreArchiveCandidate(string baseName, int baseTier, int tieOffset, string vendor, bool forUpdate, bool isLarpCity)
+        {
+            string lower = (baseName ?? "").ToLowerInvariant();
+            bool helper = IsHelperBinaryName(lower);
+            if (baseTier >= 20 && helper) return int.MaxValue;
+
+            int score = baseTier + tieOffset;
+            if (helper) score += 25;
+
+            if (isLarpCity)
+            {
+                if (lower.IndexOf("windows", StringComparison.Ordinal) < 0) return int.MaxValue;
+                bool isFull = lower.EndsWith("-full.zip", StringComparison.Ordinal);
+                bool isUpd = lower.EndsWith("-update.zip", StringComparison.Ordinal);
+                if (!forUpdate && isUpd) score += 6;
+                if (forUpdate && !isUpd) score += (isFull ? 2 : 5);
+
+                bool isAmdPkg = lower.IndexOf("-amd-", StringComparison.Ordinal) >= 0;
+                bool isArcPkg = lower.IndexOf("-arc-", StringComparison.Ordinal) >= 0;
+                if (vendor == "amd") score += isAmdPkg ? 0 : (isArcPkg ? 8 : 3);
+                else if (vendor == "intel") score += isArcPkg ? 0 : (isAmdPkg ? 8 : 3);
+                else score += (!isAmdPkg && !isArcPkg) ? 0 : 8;
+                return score;
+            }
+
+            bool isUpdateOnly = lower.Contains("-update") || lower.Contains("_update");
+            if (isUpdateOnly) score += forUpdate ? -1 : 6;
+
+            bool vendorMatch = (vendor == "amd" && (lower.Contains("amd") || lower.Contains("radeon"))) ||
+                               (vendor == "nvidia" && (lower.Contains("nvidia") || lower.Contains("-nv") || lower.Contains("_nv"))) ||
+                               (vendor == "intel" && lower.Contains("arc"));
+            bool vendorConflict = (vendor == "amd" && (lower.Contains("nvidia") || lower.Contains("-nv") || lower.Contains("_nv") || lower.Contains("-arc"))) ||
+                                  (vendor == "nvidia" && (lower.Contains("-amd") || lower.Contains("_amd") || lower.Contains("-arc"))) ||
+                                  (vendor == "intel" && (lower.Contains("-amd") || lower.Contains("_amd") || lower.Contains("nvidia")));
+
+            if (vendorConflict) score += 8;
+            else if (vendorMatch) score += 0;
+            else if (lower.Contains("universal") || lower.Contains("win64") || lower.Contains("windows") || lower.Contains("x64") || lower.Contains("full")) score += 2;
+            else score += 4;
+
+            if (lower.Contains("zen5") || lower.Contains("avx512")) score += 3;
+            return score;
+        }
+
+        public static BuildPackagePlan SelectBuildPackage(List<Dictionary<string, object>> assets, string vendor, bool forUpdate, bool isLarpCity)
+        {
+            if (assets == null || assets.Count == 0) return null;
+            string v = (vendor ?? "").ToLowerInvariant();
+            Dictionary<string, List<SplitGroupItem>> splits = new Dictionary<string, List<SplitGroupItem>>(StringComparer.OrdinalIgnoreCase);
+            Dictionary<string, string> splitExts = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+            BuildPackagePlan best = null;
+
+            foreach (Dictionary<string, object> asset in assets)
+            {
+                string name = Json.Str(Json.Opt(asset, "name"), "").Trim();
+                if (name.Length == 0) continue;
+                string lower = name.ToLowerInvariant();
+                if (IsNonBuildAssetName(lower)) continue;
+
+                Match splitMatch = SplitArchiveRegex.Match(name);
+                if (splitMatch.Success)
+                {
+                    string baseArchive = splitMatch.Groups[1].Value;
+                    string innerExt = splitMatch.Groups[2].Value.ToLowerInvariant();
+                    int partNum;
+                    if (int.TryParse(splitMatch.Groups[3].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out partNum) && partNum >= 1)
+                    {
+                        List<SplitGroupItem> grp;
+                        if (!splits.TryGetValue(baseArchive, out grp))
+                        {
+                            grp = new List<SplitGroupItem>();
+                            splits[baseArchive] = grp;
+                            splitExts[baseArchive] = innerExt;
+                        }
+                        grp.Add(new SplitGroupItem { PartNumber = partNum, Asset = asset });
+                    }
+                    continue;
+                }
+
+                string ext = Path.GetExtension(name).ToLowerInvariant();
+                string kind = null;
+                int baseTier = int.MaxValue;
+                if (ext == ".zip") { kind = "zip"; baseTier = 0; }
+                else if (ext == ".7z") { kind = "7z"; baseTier = 10; }
+                else if (ext == ".rar") { kind = "rar"; baseTier = 10; }
+                else if (lower.EndsWith(".tar.gz", StringComparison.Ordinal) || ext == ".tgz") { kind = "tar.gz"; baseTier = 12; }
+                else if (ext == ".exe") { kind = "exe"; baseTier = 20; }
+                if (kind == null) continue;
+
+                int prio = ScoreArchiveCandidate(name, baseTier, 0, v, forUpdate, isLarpCity);
+                if (prio == int.MaxValue) continue;
+                if (best == null || prio < best.Priority)
+                {
+                    best = new BuildPackagePlan();
+                    best.DisplayName = name;
+                    best.Kind = kind;
+                    best.Priority = prio;
+                    best.Assets = new List<Dictionary<string, object>> { asset };
+                    best.TotalSize = Json.Lng(Json.Opt(asset, "size"), 0);
+                }
+            }
+
+            foreach (KeyValuePair<string, List<SplitGroupItem>> kv in splits)
+            {
+                List<SplitGroupItem> parts = kv.Value;
+                if (parts.Count < 2) continue;
+                parts.Sort(delegate (SplitGroupItem a, SplitGroupItem b) { return a.PartNumber.CompareTo(b.PartNumber); });
+                bool contiguous = parts[0].PartNumber == 1;
+                for (int i = 1; i < parts.Count && contiguous; i++)
+                {
+                    if (parts[i].PartNumber != parts[i - 1].PartNumber + 1) contiguous = false;
+                }
+                if (!contiguous) continue;
+
+                string innerExt = splitExts[kv.Key];
+                int baseTier = innerExt == "zip" ? 0 : 10;
+                int prio = ScoreArchiveCandidate(kv.Key, baseTier, 1, v, forUpdate, isLarpCity);
+                if (prio == int.MaxValue) continue;
+                if (best == null || prio < best.Priority)
+                {
+                    best = new BuildPackagePlan();
+                    best.DisplayName = kv.Key;
+                    best.Kind = "split-" + innerExt;
+                    best.Priority = prio;
+                    best.Assets = new List<Dictionary<string, object>>();
+                    long total = 0;
+                    foreach (SplitGroupItem item in parts)
+                    {
+                        best.Assets.Add(item.Asset);
+                        total += Json.Lng(Json.Opt(item.Asset, "size"), 0);
+                    }
+                    best.TotalSize = total;
+                }
+            }
+
+            return best;
+        }
+
+        internal static void ResolvePackageChecksums(
+            List<Dictionary<string, object>> allAssets,
+            BuildPackagePlan plan,
+            string[] allowedPrefixes,
+            out string combinedSha256,
+            out List<string> partSha256s)
+        {
+            combinedSha256 = "";
+            partSha256s = new List<string>();
+            if (plan == null || plan.Assets.Count == 0) return;
+
+            for (int i = 0; i < plan.Assets.Count; i++) partSha256s.Add("");
+
+            if (plan.Assets.Count == 1)
+            {
+                Match digest = Regex.Match(Json.Str(Json.Opt(plan.Assets[0], "digest"), ""), @"^sha256:([0-9a-fA-F]{64})$");
+                if (digest.Success) combinedSha256 = digest.Groups[1].Value.ToLowerInvariant();
+            }
+
+            List<string> sumTexts = new List<string>();
+            foreach (Dictionary<string, object> asset in allAssets)
+            {
+                string aName = Json.Str(Json.Opt(asset, "name"), "");
+                string lowName = aName.ToLowerInvariant();
+                bool exactSidecar = string.Equals(aName, plan.DisplayName + ".sha256", StringComparison.OrdinalIgnoreCase);
+                bool sumsFile = lowName.Contains("sha256sums") || lowName == "checksums.txt" || lowName == "sha256.txt";
+                if (!exactSidecar && !sumsFile) continue;
+
+                string checksumUrl = Json.Str(Json.Opt(asset, "browser_download_url"), "");
+                bool urlOk = false;
+                if (allowedPrefixes != null)
+                {
+                    foreach (string pfx in allowedPrefixes)
+                    {
+                        if (!string.IsNullOrEmpty(pfx) && checksumUrl.StartsWith(pfx, StringComparison.OrdinalIgnoreCase))
+                        {
+                            urlOk = true;
+                            break;
+                        }
+                    }
+                }
+                if (!urlOk) continue;
+
+                string checksumText = Net.Get(checksumUrl, 20000) ?? "";
+                if (checksumText.Length == 0) continue;
+
+                if (exactSidecar)
+                {
+                    Match m = Regex.Match(checksumText, @"\b([0-9a-fA-F]{64})\b");
+                    if (m.Success && combinedSha256.Length == 0)
+                        combinedSha256 = m.Groups[1].Value.ToLowerInvariant();
+                }
+                else
+                {
+                    sumTexts.Add(checksumText);
+                }
+            }
+
+            foreach (string text in sumTexts)
+            {
+                if (combinedSha256.Length == 0)
+                {
+                    Match m = Regex.Match(text, @"([0-9a-fA-F]{64})\s+\*?" + Regex.Escape(plan.DisplayName) + @"(?=$|\s)", RegexOptions.IgnoreCase | RegexOptions.Multiline);
+                    if (m.Success) combinedSha256 = m.Groups[1].Value.ToLowerInvariant();
+                }
+                for (int i = 0; i < plan.Assets.Count; i++)
+                {
+                    if (partSha256s[i].Length > 0) continue;
+                    string partName = Json.Str(Json.Opt(plan.Assets[i], "name"), "");
+                    if (partName.Length == 0) continue;
+                    Match mp = Regex.Match(text, @"([0-9a-fA-F]{64})\s+\*?" + Regex.Escape(partName) + @"(?=$|\s)", RegexOptions.IgnoreCase | RegexOptions.Multiline);
+                    if (mp.Success) partSha256s[i] = mp.Groups[1].Value.ToLowerInvariant();
+                }
+            }
+        }
+
+        private static bool IsAllowedReleaseUrl(string url, string[] allowedHosts, string[] allowedPrefixes)
+        {
+            Uri parsedUrl;
+            if (!Uri.TryCreate(url, UriKind.Absolute, out parsedUrl) || parsedUrl.Scheme != Uri.UriSchemeHttps)
+                return false;
+            bool hostOk = false;
+            foreach (string h in allowedHosts)
+            {
+                if (!string.IsNullOrEmpty(h) && string.Equals(parsedUrl.Host, h, StringComparison.OrdinalIgnoreCase))
+                {
+                    hostOk = true;
+                    break;
+                }
+            }
+            if (!hostOk) return false;
+            foreach (string pfx in allowedPrefixes)
+            {
+                if (!string.IsNullOrEmpty(pfx) && url.StartsWith(pfx, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+            return false;
+        }
+
         public static Dictionary<string, object> DownloadRelease(string id, bool install)
         {
             Dictionary<string, object> build = null;
@@ -122,133 +402,119 @@ namespace HaruLauncher
 
             string repo = Json.Str(Json.Opt(build, "repo"), "");
             string repoUrl = Json.Str(Json.Opt(build, "repoUrl"), "");
+            string releasesUrl = Json.Str(Json.Opt(build, "releasesUrl"), "");
             string gh, gHost, gRepo;
             LocalMods.NormalizeRepoSpec(repo, repoUrl, out gh, out gHost, out gRepo);
+            if (string.IsNullOrEmpty(gh) && string.IsNullOrEmpty(gHost) && !string.IsNullOrEmpty(releasesUrl))
+                LocalMods.NormalizeRepoSpec("", releasesUrl, out gh, out gHost, out gRepo);
+
+            // Support direct downloadable archive/binary links (e.g. direct .zip/.7z/.rar/.exe URL)
+            if (string.IsNullOrEmpty(gh) && (string.IsNullOrEmpty(gHost) || string.IsNullOrEmpty(gRepo)))
+            {
+                string directUrl = Regex.IsMatch(releasesUrl, @"\.(zip|7z|rar|exe)(?:[?#].*)?$", RegexOptions.IgnoreCase)
+                    ? releasesUrl
+                    : (Regex.IsMatch(repoUrl, @"\.(zip|7z|rar|exe)(?:[?#].*)?$", RegexOptions.IgnoreCase) ? repoUrl : "");
+                Uri dUri;
+                if (Uri.TryCreate(directUrl, UriKind.Absolute, out dUri) && dUri.Scheme == Uri.UriSchemeHttps)
+                {
+                    string dName = Path.GetFileName(dUri.AbsolutePath);
+                    dName = Regex.Replace(dName ?? "", @"[^A-Za-z0-9._-]", "_");
+                    if (dName.Length == 0) dName = Catalog.Slug(id) + ".zip";
+                    string dFolder = install ? Paths.Cache : Path.Combine(Paths.Builds, "_downloads", Catalog.Slug(id));
+                    Paths.Ensure(dFolder);
+                    string dDest = Path.Combine(dFolder, install ? Guid.NewGuid().ToString("N") + "-" + dName : dName);
+                    DownloadJob dJob = Downloads.Start(Json.Str(Json.Opt(build, "name"), id), directUrl, dDest, "build-release");
+                    return new Dictionary<string, object>
+                    {
+                        { "ok", true }, { "job", dJob.ToDict() }, { "filename", dName },
+                        { "version", Json.Str(Json.Opt(build, "version"), "direct") },
+                        { "archive", dDest }, { "repoUrl", repoUrl }, { "sha256", "" }
+                    };
+                }
+                return new Dictionary<string, object> { { "ok", false }, { "error", "Este build nao informa um repositorio GitHub/Gitea ou pacote direto valido." } };
+            }
+
             bool isGitea = string.IsNullOrEmpty(gh) && !string.IsNullOrEmpty(gHost) && !string.IsNullOrEmpty(gRepo);
             if (!isGitea)
             {
-                if (!string.IsNullOrEmpty(gh)) repo = gh;
-                if (!System.Text.RegularExpressions.Regex.IsMatch(repo, @"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"))
+                repo = gh;
+                if (!Regex.IsMatch(repo, @"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"))
                     return new Dictionary<string, object> { { "ok", false }, { "error", "Este build nao informa um repositorio GitHub ou Gitea valido para buscar releases." } };
             }
 
-            bool larp = !isGitea && IsLarpCity(repo, repoUrl);
-            if (larp) repo = "larpcity/larp";
+            bool larp = IsLarpCity(repo, repoUrl);
             string vendor = Json.Str(Json.PathGetRaw(Hardware.Report(), "gpu.vendor"), "").ToLowerInvariant();
-            Dictionary<string, object> release = isGitea
-                ? Mods.LatestBuildReleaseAny("", repoUrl, true)
-                : Mods.LatestRelease(repo, true);
+            string canonicalLookupUrl = isGitea ? ("https://" + gHost + "/" + gRepo) : ("https://github.com/" + repo);
+            Dictionary<string, object> release = Mods.LatestBuildReleaseAny(isGitea ? "" : repo, canonicalLookupUrl, true);
             if (release == null) return new Dictionary<string, object> { { "ok", false }, { "error", "Nao foi possivel consultar a ultima release deste projeto." } };
 
-            string expectedHost = isGitea ? gHost : "github.com";
-            string expectedPrefix = isGitea
-                ? ("https://" + gHost + "/" + gRepo + "/releases/download/")
-                : ("https://github.com/" + repo + "/releases/download/");
+            string resolvedHost = Json.Str(Json.Opt(release, "resolvedHost"), isGitea ? gHost : "github.com");
+            string[] allowedHosts = isGitea ? new[] { gHost, resolvedHost } : new[] { "github.com", resolvedHost };
+            string[] allowedPrefixes = isGitea
+                ? new[] { "https://" + gHost + "/" + gRepo + "/releases/download/", "https://" + resolvedHost + "/" + gRepo + "/releases/download/" }
+                : new[] { "https://github.com/" + repo + "/releases/download/" };
 
-            Dictionary<string, object> selected = null;
-            int selectedPriority = int.MaxValue;
-            foreach (Dictionary<string, object> asset in Json.List(Json.Opt(release, "assets")))
-            {
-                string name = Json.Str(Json.Opt(asset, "name"), "");
-                string lower = name.ToLowerInvariant();
-                string ext = Path.GetExtension(name).ToLowerInvariant();
-                if (lower.Contains("source") || lower.Contains("linux") || lower.Contains("macos") ||
-                    lower.Contains("darwin") || lower.Contains("symbols") || lower.Contains(".pdb")) continue;
-                if (install && larp &&
-                    ((vendor != "amd" && vendor != "nvidia") || !name.EndsWith("-FULL.zip", StringComparison.OrdinalIgnoreCase) ||
-                    name.IndexOf("windows", StringComparison.OrdinalIgnoreCase) < 0 ||
-                    (name.IndexOf("-amd-", StringComparison.OrdinalIgnoreCase) >= 0) != (vendor == "amd"))) continue;
-
-                int priority;
-                if (ext == ".zip")
-                {
-                    bool vendorMatch = (vendor == "amd" && lower.Contains("amd")) || (vendor == "nvidia" && (lower.Contains("nvidia") || lower.Contains("nv")));
-                    bool vendorConflict = (vendor == "amd" && (lower.Contains("nvidia") || lower.Contains("-nv"))) || (vendor == "nvidia" && lower.Contains("-amd"));
-                    if (vendorConflict) priority = 8;
-                    else if (vendorMatch) priority = 0;
-                    else if (lower.Contains("win64") || lower.Contains("windows") || lower.Contains("x64")) priority = 1;
-                    else priority = 2;
-                }
-                else
-                {
-                    priority = install ? int.MaxValue : (ext == ".7z" ? 10 : ext == ".exe" ? 11 : ext == ".msi" ? 12 : ext == ".msix" ? 13 : int.MaxValue);
-                }
-                if (priority < selectedPriority && name.Length > 0)
-                {
-                    selected = asset;
-                    selectedPriority = priority;
-                }
-            }
-            if (selected == null) return new Dictionary<string, object> { { "ok", false }, { "error", "A ultima release deste port nao oferece um pacote .zip portatil para instalacao automatica." } };
+            List<Dictionary<string, object>> allAssets = Json.List(Json.Opt(release, "assets"));
+            BuildPackagePlan plan = SelectBuildPackage(allAssets, vendor, false, larp);
+            if (plan == null)
+                return new Dictionary<string, object> { { "ok", false }, { "error", "A ultima release deste port nao oferece um pacote executavel compativel com Windows." } };
 
             string expectedSha256 = "";
+            List<string> partSha256s = new List<string>();
             if (install)
             {
-                string zipName = Json.Str(Json.Opt(selected, "name"), "");
-                Match digest = Regex.Match(Json.Str(Json.Opt(selected, "digest"), ""), @"^sha256:([0-9a-fA-F]{64})$");
-                if (digest.Success) expectedSha256 = digest.Groups[1].Value;
+                ResolvePackageChecksums(allAssets, plan, allowedPrefixes, out expectedSha256, out partSha256s);
                 if (larp && expectedSha256.Length == 0)
                 {
-                    if (zipName == "larp-v1.3.0-amd-windows-amd-FULL.zip") expectedSha256 = "e767d83f171e1fbbe5526382f6fc766b973d24fcb01e4c45d59fa1bdea256f73";
-                    if (zipName == "larp-v1.3.0-windows-FULL.zip") expectedSha256 = "4b8e5aa91feb90ff199679624efef402dc9864d11773533fc7d075d734873be7";
-                }
-                foreach (Dictionary<string, object> asset in Json.List(Json.Opt(release, "assets")))
-                {
-                    if (expectedSha256.Length > 0) break;
-                    string aName = Json.Str(Json.Opt(asset, "name"), "");
-                    bool exactSidecar = string.Equals(aName, zipName + ".sha256", StringComparison.OrdinalIgnoreCase);
-                    bool sumsFile = string.Equals(aName, "SHA256SUMS.txt", StringComparison.OrdinalIgnoreCase) ||
-                                    string.Equals(aName, "SHA256SUMS", StringComparison.OrdinalIgnoreCase) ||
-                                    string.Equals(aName, "checksums.txt", StringComparison.OrdinalIgnoreCase);
-                    if (!exactSidecar && !sumsFile) continue;
-                    string checksumUrl = Json.Str(Json.Opt(asset, "browser_download_url"), "");
-                    if (!checksumUrl.StartsWith(expectedPrefix, StringComparison.OrdinalIgnoreCase)) continue;
-                    string checksumText = Net.Get(checksumUrl, 20000) ?? "";
-                    if (exactSidecar)
-                    {
-                        Match checksum = Regex.Match(checksumText, @"\b([0-9a-fA-F]{64})\b");
-                        if (checksum.Success) expectedSha256 = checksum.Groups[1].Value.ToLowerInvariant();
-                    }
-                    else
-                    {
-                        Match lineMatch = Regex.Match(checksumText, @"([0-9a-fA-F]{64})\s+\*?" + Regex.Escape(zipName) + @"\b", RegexOptions.IgnoreCase);
-                        if (lineMatch.Success) expectedSha256 = lineMatch.Groups[1].Value.ToLowerInvariant();
-                    }
+                    if (plan.DisplayName == "larp-v1.3.0-amd-windows-amd-FULL.zip") expectedSha256 = "e767d83f171e1fbbe5526382f6fc766b973d24fcb01e4c45d59fa1bdea256f73";
+                    if (plan.DisplayName == "larp-v1.3.0-windows-FULL.zip") expectedSha256 = "4b8e5aa91feb90ff199679624efef402dc9864d11773533fc7d075d734873be7";
                 }
                 if (expectedSha256.Length == 0 && (id == "clancy" || larp))
                     return new Dictionary<string, object> { { "ok", false }, { "error", "A release não publicou um SHA-256 verificável para o pacote." } };
             }
 
-            string url = Json.Str(Json.Opt(selected, "browser_download_url"), "");
-            Uri parsedUrl;
-            if (!Uri.TryCreate(url, UriKind.Absolute, out parsedUrl) || parsedUrl.Scheme != Uri.UriSchemeHttps ||
-                !string.Equals(parsedUrl.Host, expectedHost, StringComparison.OrdinalIgnoreCase) ||
-                !url.StartsWith(expectedPrefix, StringComparison.OrdinalIgnoreCase))
-                return new Dictionary<string, object> { { "ok", false }, { "error", "O link do arquivo da release nao e valido." } };
+            List<string> partUrls = new List<string>();
+            foreach (Dictionary<string, object> partAsset in plan.Assets)
+            {
+                string u = Json.Str(Json.Opt(partAsset, "browser_download_url"), "");
+                if (!IsAllowedReleaseUrl(u, allowedHosts, allowedPrefixes))
+                    return new Dictionary<string, object> { { "ok", false }, { "error", "O link do arquivo da release nao e valido." } };
+                partUrls.Add(u);
+            }
 
-            string filename = Path.GetFileName(Json.Str(Json.Opt(selected, "name"), ""));
-            filename = System.Text.RegularExpressions.Regex.Replace(filename, @"[^A-Za-z0-9._-]", "_");
+            string filename = Path.GetFileName(plan.DisplayName);
+            filename = Regex.Replace(filename ?? "", @"[^A-Za-z0-9._-]", "_");
             if (filename.Length == 0) return new Dictionary<string, object> { { "ok", false }, { "error", "Nome de arquivo invalido na release." } };
             string folder = install
                 ? Paths.Cache
                 : Path.Combine(Paths.Builds, "_downloads", Catalog.Slug(id));
             Paths.Ensure(folder);
             string destination = Path.Combine(folder, install ? Guid.NewGuid().ToString("N") + "-" + filename : filename);
-            DownloadJob job = Downloads.Start(Json.Str(Json.Opt(build, "name"), id) + " " + Json.Str(Json.Opt(release, "tag_name"), "release"), url, destination, "build-release");
+            string jobLabel = Json.Str(Json.Opt(build, "name"), id) + " " + Json.Str(Json.Opt(release, "tag_name"), "release");
+            DownloadJob job = partUrls.Count > 1
+                ? Downloads.StartMultiPart(jobLabel, partUrls, destination, "build-release", plan.TotalSize, install ? partSha256s : null)
+                : Downloads.Start(jobLabel, partUrls[0], destination, "build-release");
+
             return new Dictionary<string, object>
             {
                 { "ok", true }, { "job", job.ToDict() }, { "filename", filename },
                 { "version", Json.Str(Json.Opt(release, "tag_name"), "latest") },
-                { "archive", destination }, { "repoUrl", larp ? "https://github.com/larpcity/larp" : Json.Str(Json.Opt(build, "repoUrl"), "") },
+                { "archive", destination },
+                { "repoUrl", canonicalLookupUrl },
                 { "sha256", expectedSha256 }
             };
         }
 
         internal static bool IsLarpCity(string repo, string url)
         {
+            string u = (url ?? "").Trim().TrimEnd('/');
+            string owner = Updates.OwnerRepo(url);
             return string.Equals(repo, "larpcity/larp", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(Updates.OwnerRepo(url), "larpcity/larp", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(url.TrimEnd('/'), "https://git.larpcity.xyz/larpcity/larp", StringComparison.OrdinalIgnoreCase);
+                string.Equals(repo, "gamingwithhomie/larp", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(owner, "larpcity/larp", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(owner, "gamingwithhomie/larp", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(u, "https://git.larpcity.xyz", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(u, "https://git.larpcity.xyz/larpcity/larp", StringComparison.OrdinalIgnoreCase);
         }
 
         internal static bool IsVodkaBuild(string buildId)
@@ -701,7 +967,7 @@ namespace HaruLauncher
                 Paths.Ensure(stage);
                 try
                 {
-                    Net.ExtractZip(archivePath, stage, null);
+                    StageBuildPackage(archivePath, stage);
                     string unpacked = stage;
                     while (true)
                     {
@@ -806,6 +1072,32 @@ namespace HaruLauncher
             return result;
         }
 
+        internal static void StageBuildPackage(string packagePath, string destDir)
+        {
+            if (string.IsNullOrEmpty(packagePath) || !File.Exists(packagePath))
+                throw new FileNotFoundException("Pacote da build nao encontrado.", packagePath ?? "");
+            string lower = packagePath.ToLowerInvariant();
+            if (lower.EndsWith(".exe", StringComparison.Ordinal))
+            {
+                Paths.Ensure(destDir);
+                string leaf = Path.GetFileName(packagePath);
+                leaf = Regex.Replace(leaf ?? "", @"^(?:[0-9a-fA-F]{32}-|update-[0-9a-fA-F]{32}-)", "");
+                if (string.IsNullOrEmpty(leaf)) leaf = "game.exe";
+                File.Copy(packagePath, Path.Combine(destDir, leaf), true);
+                return;
+            }
+            if (lower.EndsWith(".zip", StringComparison.Ordinal) ||
+                lower.EndsWith(".7z", StringComparison.Ordinal) ||
+                lower.EndsWith(".rar", StringComparison.Ordinal) ||
+                lower.EndsWith(".tar.gz", StringComparison.Ordinal) ||
+                lower.EndsWith(".tgz", StringComparison.Ordinal))
+            {
+                Net.ExtractArchive(packagePath, destDir);
+                return;
+            }
+            throw new IOException("Formato de pacote nao suportado para instalacao: " + Path.GetExtension(packagePath));
+        }
+
         public static string PreparePortDependencies(string id, string buildDir, string exePath)
         {
             if (id == "clancy") return PrepareClancyDependencies(buildDir);
@@ -837,6 +1129,28 @@ namespace HaruLauncher
                         foreach (string dll in Directory.GetFiles(clancyFsrDir, "*.dll"))
                         {
                             File.Copy(dll, Path.Combine(exeDir, "fsr", Path.GetFileName(dll)), true);
+                        }
+                    }
+                    string sdlDest = Path.Combine(exeDir, "SDL3.dll");
+                    if (!File.Exists(sdlDest))
+                    {
+                        string clancySdl = Path.Combine(clancyBin, "SDL3.dll");
+                        if (File.Exists(clancySdl))
+                        {
+                            File.Copy(clancySdl, sdlDest, true);
+                        }
+                        else if (Directory.Exists(Paths.Builds))
+                        {
+                            foreach (string sub in Directory.GetDirectories(Paths.Builds))
+                            {
+                                string candSdl = Path.Combine(sub, "bin", "SDL3.dll");
+                                if (!File.Exists(candSdl)) candSdl = Path.Combine(sub, "SDL3.dll");
+                                if (File.Exists(candSdl))
+                                {
+                                    File.Copy(candSdl, sdlDest, true);
+                                    break;
+                                }
+                            }
                         }
                     }
                 }

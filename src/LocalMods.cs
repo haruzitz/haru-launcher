@@ -87,6 +87,12 @@ namespace HaruLauncher
 
                 int smId = Json.Int(Json.Opt(manifest, "sixmodsId"), 0);
                 string siteUrlVal = Json.Str(Json.Opt(manifest, "siteUrl"), "");
+                if (smId > 0)
+                    siteUrlVal = SixMods.NormalizeSiteUrl(siteUrlVal, Json.Str(Json.Opt(manifest, "slug"), cleanId));
+                else if (siteUrlVal.IndexOf("/mods/?mod=", StringComparison.OrdinalIgnoreCase) >= 0)
+                    siteUrlVal = Regex.Replace(siteUrlVal, @"/mods/\?mod=", "/mods/#", RegexOptions.IgnoreCase);
+                else if (origin == "catalogo" && string.IsNullOrEmpty(siteUrlVal))
+                    siteUrlVal = HaruLauncher.Catalog.PortWatchBase + "/mods/#" + Uri.EscapeDataString(cleanId);
                 Dictionary<string, object> entry = new Dictionary<string, object>();
                 entry["id"] = cleanId;
                 entry["name"] = Json.Str(Json.Opt(manifest, "name"), Json.Str(Json.Opt(stateRec, "name"), CleanName(cleanId)));
@@ -442,12 +448,14 @@ namespace HaruLauncher
                     if (segs.Length == 2 && !segs[0].Contains("."))
                     {
                         ghRepo = StripDotGit(segs[0]) + "/" + StripDotGit(segs[1]);
+                        ApplyCanonicalMigrations(ref ghRepo, ref giteaHost, ref giteaOwnerRepo);
                         return;
                     }
                     if (segs.Length >= 3 && segs[0].Contains("."))
                     {
                         giteaHost = segs[0].ToLowerInvariant();
                         giteaOwnerRepo = StripDotGit(segs[1]) + "/" + StripDotGit(segs[2]);
+                        ApplyCanonicalMigrations(ref ghRepo, ref giteaHost, ref giteaOwnerRepo);
                         return;
                     }
                 }
@@ -462,10 +470,20 @@ namespace HaruLauncher
                 string host = uri.Host.ToLowerInvariant();
                 string[] parts = uri.AbsolutePath.Split(new[] { '/' }, StringSplitOptions.RemoveEmptyEntries);
 
+                if (host == "git.larpcity.xyz")
+                {
+                    giteaHost = "git.larpcity.xyz";
+                    giteaOwnerRepo = parts.Length >= 2 ? (StripDotGit(parts[0]) + "/" + StripDotGit(parts[1])) : "larpcity/larp";
+                    return;
+                }
+
                 if (host == "github.com" || host == "www.github.com")
                 {
                     if (parts.Length >= 2)
+                    {
                         ghRepo = StripDotGit(parts[0]) + "/" + StripDotGit(parts[1]);
+                        ApplyCanonicalMigrations(ref ghRepo, ref giteaHost, ref giteaOwnerRepo);
+                    }
                     return;
                 }
 
@@ -481,9 +499,29 @@ namespace HaruLauncher
                 {
                     giteaHost = host;
                     giteaOwnerRepo = StripDotGit(parts[0]) + "/" + StripDotGit(parts[1]);
+                    ApplyCanonicalMigrations(ref ghRepo, ref giteaHost, ref giteaOwnerRepo);
                 }
             }
             catch { }
+        }
+
+        private static void ApplyCanonicalMigrations(ref string ghRepo, ref string giteaHost, ref string giteaOwnerRepo)
+        {
+            if (string.Equals(ghRepo, "larpcity/larp", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(ghRepo, "gamingwithhomie/larp", StringComparison.OrdinalIgnoreCase))
+            {
+                ghRepo = "";
+                giteaHost = "git.larpcity.xyz";
+                giteaOwnerRepo = "larpcity/larp";
+                return;
+            }
+            if (string.Equals(ghRepo, "ByBogdy/victory-bogdy", StringComparison.OrdinalIgnoreCase) ||
+                (giteaHost == "git.gtahub.st" && string.Equals(giteaOwnerRepo, "ByBogdy/victory-bogdy", StringComparison.OrdinalIgnoreCase)))
+            {
+                ghRepo = "";
+                giteaHost = "git.victorybogdy.com";
+                giteaOwnerRepo = "victory-bogdy/victory-bogdy";
+            }
         }
 
         private static string StripDotGit(string s)

@@ -142,7 +142,7 @@ namespace HaruLauncher
                         entry["banner"] = "";
                         entry["gallery"] = new List<Dictionary<string, object>>();
                         entry["devs"] = new List<Dictionary<string, object>>();
-                        entry["siteUrl"] = HaruLauncher.Catalog.PortWatchBase + "/mods/";
+                        entry["siteUrl"] = HaruLauncher.Catalog.PortWatchBase + "/mods/#" + Uri.EscapeDataString(Json.Str(Json.Opt(entry, "id"), ""));
                         mods.Add(entry);
                     }
                 }
@@ -280,7 +280,7 @@ namespace HaruLauncher
             entry["releaseTag"] = releases.Count > 0 ? Json.Str(Json.Opt(releases[0], "tag"), "") : "";
 
             entry["repoUrl"] = Json.Str(Json.Opt(mod, "repoUrl"), "");
-            entry["siteUrl"] = HaruLauncher.Catalog.PortWatchBase + "/mods/?mod=" + id;
+            entry["siteUrl"] = HaruLauncher.Catalog.PortWatchBase + "/mods/#" + Uri.EscapeDataString(id);
             return entry;
         }
 
@@ -657,6 +657,53 @@ namespace HaruLauncher
             return assets;
         }
 
+        private static bool IsSkippedBuildTag(string tag)
+        {
+            string low = (tag ?? "").Trim().ToLowerInvariant();
+            if (low.Length == 0) return true;
+            return low.StartsWith("launcher-") ||
+                   low.StartsWith("deps-") ||
+                   low.StartsWith("engine-catalog") ||
+                   low.StartsWith("catalog");
+        }
+
+        private static bool HasInstallableBuildAsset(List<Dictionary<string, object>> assets)
+        {
+            return Builds.SelectBuildPackage(assets, "", false, false) != null;
+        }
+
+        private static Dictionary<string, object> ReleaseFromGitHubHtmlTag(string repo, string tag)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(repo) || string.IsNullOrEmpty(tag)) return null;
+                string assetsHtml = Net.Get("https://github.com/" + repo + "/releases/expanded_assets/" + Uri.EscapeDataString(tag), 20000);
+                if (string.IsNullOrEmpty(assetsHtml)) return null;
+                List<Dictionary<string, object>> assets = new List<Dictionary<string, object>>();
+                HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                MatchCollection links = Regex.Matches(assetsHtml, "href=\"(/" + Regex.Escape(repo) + "/releases/download/[^\"]+)\"");
+                foreach (Match link in links)
+                {
+                    string path = link.Groups[1].Value;
+                    if (!seen.Add(path)) continue;
+                    assets.Add(new Dictionary<string, object>
+                    {
+                        { "name", Path.GetFileName(path) },
+                        { "size", 0 },
+                        { "browser_download_url", "https://github.com" + path },
+                        { "download_count", 0 }
+                    });
+                }
+                if (assets.Count == 0) return null;
+                return new Dictionary<string, object>
+                {
+                    { "tag_name", tag },
+                    { "assets", assets }
+                };
+            }
+            catch { return null; }
+        }
+
         internal static Dictionary<string, object> LatestBuildReleaseAny(string repo, string repoUrl, bool forceRefresh)
         {
             string ghRepo;
@@ -667,7 +714,73 @@ namespace HaruLauncher
             if (!string.IsNullOrEmpty(ghRepo))
             {
                 Dictionary<string, object> ghRel = LatestRelease(ghRepo, forceRefresh);
-                if (ghRel != null) ghRel["resolvedRepo"] = ghRepo;
+                if (ghRel != null)
+                {
+                    string lTag = Json.Str(Json.Opt(ghRel, "tag_name"), "");
+                    List<Dictionary<string, object>> lAssets = Json.List(Json.Opt(ghRel, "assets"));
+                    if (!IsSkippedBuildTag(lTag) && HasInstallableBuildAsset(lAssets))
+                    {
+                        ghRel["resolvedRepo"] = ghRepo;
+                        ghRel["resolvedHost"] = "github.com";
+                        return ghRel;
+                    }
+                }
+
+                Dictionary<string, object> preFallback = null;
+                string listRaw = Net.Get("https://api.github.com/repos/" + ghRepo + "/releases?per_page=10", 20000);
+                if (!string.IsNullOrEmpty(listRaw))
+                {
+                    foreach (Dictionary<string, object> cand in Json.List(Json.Parse(listRaw)))
+                    {
+                        if (Json.Bool(Json.Opt(cand, "draft"), false)) continue;
+                        string tag = Json.Str(Json.Opt(cand, "tag_name"), "");
+                        if (IsSkippedBuildTag(tag)) continue;
+                        List<Dictionary<string, object>> assets = Json.List(Json.Opt(cand, "assets"));
+                        if (!HasInstallableBuildAsset(assets)) continue;
+                        if (!Json.Bool(Json.Opt(cand, "prerelease"), false))
+                        {
+                            cand["resolvedRepo"] = ghRepo;
+                            cand["resolvedHost"] = "github.com";
+                            return cand;
+                        }
+                        if (preFallback == null) preFallback = cand;
+                    }
+                    if (preFallback != null)
+                    {
+                        preFallback["resolvedRepo"] = ghRepo;
+                        preFallback["resolvedHost"] = "github.com";
+                        return preFallback;
+                    }
+                }
+
+                // HTML fallback across recent releases (e.g. prereleases or API rate-limit 403)
+                string html = Net.Get("https://github.com/" + ghRepo + "/releases", 20000);
+                if (!string.IsNullOrEmpty(html))
+                {
+                    MatchCollection tags = Regex.Matches(html, "/" + Regex.Escape(ghRepo) + "/releases/tag/([^\"?#<>\\s]+)", RegexOptions.IgnoreCase);
+                    HashSet<string> tried = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    int probed = 0;
+                    foreach (Match m in tags)
+                    {
+                        string tag = Uri.UnescapeDataString(m.Groups[1].Value);
+                        if (!tried.Add(tag) || IsSkippedBuildTag(tag)) continue;
+                        probed++;
+                        Dictionary<string, object> htmlCand = ReleaseFromGitHubHtmlTag(ghRepo, tag);
+                        if (htmlCand != null && HasInstallableBuildAsset(Json.List(Json.Opt(htmlCand, "assets"))))
+                        {
+                            htmlCand["resolvedRepo"] = ghRepo;
+                            htmlCand["resolvedHost"] = "github.com";
+                            return htmlCand;
+                        }
+                        if (probed >= 5) break;
+                    }
+                }
+
+                if (ghRel != null)
+                {
+                    ghRel["resolvedRepo"] = ghRepo;
+                    ghRel["resolvedHost"] = "github.com";
+                }
                 return ghRel;
             }
 
@@ -690,21 +803,27 @@ namespace HaruLauncher
                     }
                 }
 
-                string apiUrl = "https://" + giteaHost + "/api/v1/repos/" + giteaOwnerRepo + "/releases?limit=10";
-                string raw = Net.Get(apiUrl, 20000);
+                string apiUrl = "https://" + giteaHost + "/api/v1/repos/" + giteaOwnerRepo + "/releases?limit=15";
+                string finalUri;
+                string raw = Net.GetWithUri(apiUrl, 20000, out finalUri);
+                string resolvedHost = giteaHost;
+                try
+                {
+                    Uri fu;
+                    if (!string.IsNullOrEmpty(finalUri) && Uri.TryCreate(finalUri, UriKind.Absolute, out fu) && !string.IsNullOrEmpty(fu.Host))
+                        resolvedHost = fu.Host.ToLowerInvariant();
+                }
+                catch { }
+
                 if (!string.IsNullOrEmpty(raw))
                 {
+                    Dictionary<string, object> preFallback = null;
+                    Dictionary<string, object> anyFallback = null;
                     foreach (Dictionary<string, object> cand in Json.List(Json.Parse(raw)))
                     {
                         if (Json.Bool(Json.Opt(cand, "draft"), false)) continue;
                         string tag = Json.Str(Json.Opt(cand, "tag_name"), "");
-                        string low = tag.ToLowerInvariant();
-                        if (low.Length == 0 ||
-                            low.StartsWith("launcher-") ||
-                            low.StartsWith("deps-") ||
-                            low.StartsWith("engine-catalog") ||
-                            low.StartsWith("catalog"))
-                            continue;
+                        if (IsSkippedBuildTag(tag)) continue;
 
                         List<Dictionary<string, object>> assets = new List<Dictionary<string, object>>();
                         foreach (Dictionary<string, object> a in Json.List(Json.Opt(cand, "assets")))
@@ -719,12 +838,33 @@ namespace HaruLauncher
                                 { "download_count", Json.Int(Json.Opt(a, "download_count"), 0) }
                             });
                         }
+
                         Dictionary<string, object> rel = new Dictionary<string, object>();
                         rel["tag_name"] = tag;
                         rel["assets"] = assets;
-                        rel["resolvedRepo"] = giteaHost + "/" + giteaOwnerRepo;
-                        try { File.WriteAllText(cachePath, Json.Serialize(rel)); } catch { }
-                        return rel;
+                        rel["resolvedHost"] = resolvedHost;
+                        rel["resolvedRepo"] = resolvedHost + "/" + giteaOwnerRepo;
+
+                        if (HasInstallableBuildAsset(assets))
+                        {
+                            if (!Json.Bool(Json.Opt(cand, "prerelease"), false))
+                            {
+                                try { File.WriteAllText(cachePath, Json.Serialize(rel)); } catch { }
+                                return rel;
+                            }
+                            if (preFallback == null) preFallback = rel;
+                        }
+                        else if (anyFallback == null && assets.Count > 0)
+                        {
+                            anyFallback = rel;
+                        }
+                    }
+
+                    Dictionary<string, object> chosen = preFallback ?? anyFallback;
+                    if (chosen != null)
+                    {
+                        try { File.WriteAllText(cachePath, Json.Serialize(chosen)); } catch { }
+                        return chosen;
                     }
                 }
             }
@@ -858,7 +998,20 @@ namespace HaruLauncher
             {
                 string path = Path.Combine(Paths.Cache, "mods-snapshot.json");
                 if (!File.Exists(path)) return new List<Dictionary<string, object>>();
-                return Json.List(Json.Parse(File.ReadAllText(path)));
+                List<Dictionary<string, object>> list = Json.List(Json.Parse(File.ReadAllText(path)));
+                foreach (Dictionary<string, object> entry in list)
+                {
+                    string id = Json.Str(Json.Opt(entry, "id"), "");
+                    string site = Json.Str(Json.Opt(entry, "siteUrl"), "");
+                    if (id.Length > 0 &&
+                        (site.Length == 0 ||
+                         site.IndexOf("/mods/?mod=", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                         site.TrimEnd('/').Equals(HaruLauncher.Catalog.PortWatchBase + "/mods", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        entry["siteUrl"] = HaruLauncher.Catalog.PortWatchBase + "/mods/#" + Uri.EscapeDataString(id);
+                    }
+                }
+                return list;
             }
             catch { return new List<Dictionary<string, object>>(); }
         }

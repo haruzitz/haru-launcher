@@ -100,6 +100,25 @@ namespace HaruLauncher
             }
         }
 
+        private static void CanonicalizeBuildRepo(Dictionary<string, object> entry)
+        {
+            if (entry == null) return;
+            string repo = Json.Str(Json.Opt(entry, "repo"), "").Trim();
+            string url = Json.Str(Json.Opt(entry, "repoUrl"), "").Trim();
+            string gh, gHost, gRepo;
+            LocalMods.NormalizeRepoSpec(repo, url, out gh, out gHost, out gRepo);
+            if (!string.IsNullOrEmpty(gHost) && !string.IsNullOrEmpty(gRepo))
+            {
+                entry["repo"] = "";
+                entry["repoUrl"] = "https://" + gHost + "/" + gRepo;
+            }
+            else if (!string.IsNullOrEmpty(gh))
+            {
+                entry["repo"] = gh;
+                if (string.IsNullOrEmpty(url)) entry["repoUrl"] = "https://github.com/" + gh;
+            }
+        }
+
         private static Dictionary<string, object> ParseBuildWatch(string raw)
         {
             try
@@ -188,6 +207,7 @@ namespace HaruLauncher
                     entry["comingSoon"] = comingSoon || string.Equals(status, "private", StringComparison.OrdinalIgnoreCase);
                     entry["kelvaroqLocal"] = Kelvaroq.DetectStatus(false);
                 }
+                CanonicalizeBuildRepo(entry);
                 result.Add(entry);
             }
 
@@ -243,6 +263,7 @@ namespace HaruLauncher
                     entry["cons"] = new List<string>();
                     entry["nuked"] = false;
                     entry["sourceOrder"] = result.Count;
+                    CanonicalizeBuildRepo(entry);
                     result.Add(entry);
                 }
 
@@ -353,6 +374,7 @@ namespace HaruLauncher
                         entry["kelvaroqLocal"] = Kelvaroq.DetectStatus(false);
                     }
 
+                    CanonicalizeBuildRepo(entry);
                     result.Add(entry);
                 }
 

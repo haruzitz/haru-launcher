@@ -137,7 +137,8 @@ namespace HaruLauncher
                         if (dateGmt.Length == 19 && !dateGmt.EndsWith("Z")) dateGmt += "Z";
                         if (modGmt.Length == 19 && !modGmt.EndsWith("Z")) modGmt += "Z";
 
-                        string siteUrl = SiteBase + "/pt/" + slug + "/";
+                        string wpLink = Json.Str(Json.Opt(item, "link"), "").Trim();
+                        string siteUrl = NormalizeSiteUrl(wpLink, slug);
 
                         Dictionary<string, object> entry = new Dictionary<string, object>();
                         entry["id"] = "gm-" + HaruLauncher.Catalog.Slug(slug);
@@ -200,10 +201,33 @@ namespace HaruLauncher
             try
             {
                 if (File.Exists(OfflineCachePath))
-                    return Json.List(Json.Parse(File.ReadAllText(OfflineCachePath, Encoding.UTF8)));
+                {
+                    List<Dictionary<string, object>> list = Json.List(Json.Parse(File.ReadAllText(OfflineCachePath, Encoding.UTF8)));
+                    foreach (Dictionary<string, object> entry in list)
+                    {
+                        string slug = Json.Str(Json.Opt(entry, "slug"), "");
+                        string cur = Json.Str(Json.Opt(entry, "siteUrl"), "");
+                        entry["siteUrl"] = NormalizeSiteUrl(cur, slug);
+                    }
+                    return list;
+                }
             }
             catch { }
             return new List<Dictionary<string, object>>();
+        }
+
+        public static string NormalizeSiteUrl(string url, string slug)
+        {
+            string u = (url ?? "").Trim();
+            if (u.Length > 0)
+            {
+                u = Regex.Replace(u, @"^(https?://(?:www\.)?gta6-mods\.fr)/pt/([^/?#]+/?)$", "$1/$2", RegexOptions.IgnoreCase);
+                if (u.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+                    u.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+                    return u;
+            }
+            string s = (slug ?? "").Trim().Trim('/');
+            return s.Length > 0 ? (SiteBase + "/" + Uri.EscapeDataString(s) + "/") : (SiteBase + "/");
         }
 
         // ------------------------------------------------------------------ On-demand Mod Detail
@@ -230,6 +254,8 @@ namespace HaruLauncher
                 Dictionary<string, object> data = Json.Obj(Json.Parse(raw));
                 if (data.Count > 0)
                 {
+                    string detUrl = Json.Str(Json.Opt(data, "url"), "");
+                    if (detUrl.Length > 0) data["url"] = NormalizeSiteUrl(detUrl, Json.Str(Json.Opt(data, "slug"), ""));
                     lock (DetailLock)
                     {
                         _detailCache[sixmodsId] = new KeyValuePair<DateTime, Dictionary<string, object>>(DateTime.Now, data);
@@ -385,7 +411,7 @@ namespace HaruLauncher
                     string thumb = Json.Str(Json.Opt(detail, "thumb"), Json.Str(Json.Opt(catEntry, "banner"), ""));
                     string loader = Json.Str(Json.Opt(detail, "loader"), "");
                     string installText = Json.Str(Json.Opt(detail, "install_text"), "");
-                    string siteUrl = Json.Str(Json.Opt(detail, "url"), Json.Str(Json.Opt(catEntry, "siteUrl"), fallbackUrl ?? ""));
+                    string siteUrl = NormalizeSiteUrl(Json.Str(Json.Opt(detail, "url"), Json.Str(Json.Opt(catEntry, "siteUrl"), fallbackUrl ?? "")), Json.Str(Json.Opt(catEntry, "slug"), ""));
                     string category = Json.Str(Json.Opt(catEntry, "category"), "scripts");
                     string remoteModified = Json.Str(Json.Opt(detail, "modified"), Json.Str(Json.Opt(catEntry, "modifiedAt"), ""));
 

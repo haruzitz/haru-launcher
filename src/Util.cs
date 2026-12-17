@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.IO.Compression;
@@ -112,6 +113,19 @@ namespace HaruLauncher
                 if (o is double) return (int)(double)o;
                 if (o is long) return (int)(long)o;
                 return int.Parse(Convert.ToString(o, CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
+            }
+            catch { return fallback; }
+        }
+
+        public static long Lng(object o, long fallback)
+        {
+            if (o == null) return fallback;
+            try
+            {
+                if (o is long) return (long)o;
+                if (o is int) return (long)(int)o;
+                if (o is double) return (long)(double)o;
+                return long.Parse(Convert.ToString(o, CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
             }
             catch { return fallback; }
         }
@@ -259,15 +273,41 @@ namespace HaruLauncher
             catch { }
         }
 
+        private static bool TryGetRedirectUrl(WebException wex, string currentUrl, out string nextUrl)
+        {
+            nextUrl = null;
+            if (wex == null) return false;
+            HttpWebResponse resp = wex.Response as HttpWebResponse;
+            if (resp == null) return false;
+            int code = (int)resp.StatusCode;
+            if (code != 301 && code != 302 && code != 303 && code != 307 && code != 308) return false;
+            string location = resp.Headers["Location"];
+            if (string.IsNullOrEmpty(location)) return false;
+            try
+            {
+                Uri baseUri = new Uri(currentUrl);
+                Uri resolved = new Uri(baseUri, location.Trim());
+                if (baseUri.Scheme == Uri.UriSchemeHttps && resolved.Scheme != Uri.UriSchemeHttps)
+                    return false;
+                if (resolved.Scheme != Uri.UriSchemeHttps && resolved.Scheme != Uri.UriSchemeHttp)
+                    return false;
+                nextUrl = resolved.AbsoluteUri;
+                return true;
+            }
+            catch { return false; }
+        }
+
         public static string Get(string url, int timeoutMs)
         {
-            for (int attempt = 0; attempt < 2; attempt++)
+            string currentUrl = url;
+            int redirects = 0;
+            for (int attempt = 0; attempt < 2;)
             {
                 HttpWebRequest req = null;
                 try
                 {
                     EnsureTls();
-                    req = (HttpWebRequest)WebRequest.Create(url);
+                    req = (HttpWebRequest)WebRequest.Create(currentUrl);
                     req.UserAgent = UserAgent;
                     req.Timeout = timeoutMs;
                     req.ReadWriteTimeout = timeoutMs;
@@ -284,19 +324,28 @@ namespace HaruLauncher
                 }
                 catch (WebException wex)
                 {
+                    string nextUrl = null;
+                    bool isRedirect = redirects < 5 && TryGetRedirectUrl(wex, currentUrl, out nextUrl);
                     if (wex.Response != null) { try { wex.Response.Close(); } catch { } }
-                    if (attempt == 0 && IsTransientWebException(wex))
+                    if (isRedirect)
                     {
-                        if (wex.Status == WebExceptionStatus.NameResolutionFailure) WarmDns(url);
-                        Thread.Sleep(500);
+                        currentUrl = nextUrl;
+                        redirects++;
                         continue;
                     }
-                    Log.Write("net.get", url + " -> " + wex.Message);
+                    if (attempt == 0 && IsTransientWebException(wex))
+                    {
+                        if (wex.Status == WebExceptionStatus.NameResolutionFailure) WarmDns(currentUrl);
+                        Thread.Sleep(500);
+                        attempt++;
+                        continue;
+                    }
+                    Log.Write("net.get", currentUrl + " -> " + wex.Message);
                     return null;
                 }
                 catch (Exception ex)
                 {
-                    Log.Write("net.get", url + " -> " + ex.Message);
+                    Log.Write("net.get", currentUrl + " -> " + ex.Message);
                     return null;
                 }
                 finally
@@ -309,14 +358,16 @@ namespace HaruLauncher
 
         public static string GetWithUri(string url, int timeoutMs, out string finalUri)
         {
+            string currentUrl = url;
+            int redirects = 0;
             finalUri = url;
-            for (int attempt = 0; attempt < 2; attempt++)
+            for (int attempt = 0; attempt < 2;)
             {
                 HttpWebRequest req = null;
                 try
                 {
                     EnsureTls();
-                    req = (HttpWebRequest)WebRequest.Create(url);
+                    req = (HttpWebRequest)WebRequest.Create(currentUrl);
                     req.UserAgent = UserAgent;
                     req.Timeout = timeoutMs;
                     req.ReadWriteTimeout = timeoutMs;
@@ -327,7 +378,7 @@ namespace HaruLauncher
                     req.Headers[HttpRequestHeader.Pragma] = "no-cache";
                     using (HttpWebResponse res = (HttpWebResponse)req.GetResponse())
                     {
-                        finalUri = res.ResponseUri == null ? url : res.ResponseUri.ToString();
+                        finalUri = res.ResponseUri == null ? currentUrl : res.ResponseUri.ToString();
                         using (Stream s = res.GetResponseStream())
                         using (StreamReader r = new StreamReader(s, Encoding.UTF8))
                         {
@@ -337,19 +388,29 @@ namespace HaruLauncher
                 }
                 catch (WebException wex)
                 {
+                    string nextUrl = null;
+                    bool isRedirect = redirects < 5 && TryGetRedirectUrl(wex, currentUrl, out nextUrl);
                     if (wex.Response != null) { try { wex.Response.Close(); } catch { } }
-                    if (attempt == 0 && IsTransientWebException(wex))
+                    if (isRedirect)
                     {
-                        if (wex.Status == WebExceptionStatus.NameResolutionFailure) WarmDns(url);
-                        Thread.Sleep(500);
+                        currentUrl = nextUrl;
+                        finalUri = nextUrl;
+                        redirects++;
                         continue;
                     }
-                    Log.Write("net.geturi", url + " -> " + wex.Message);
+                    if (attempt == 0 && IsTransientWebException(wex))
+                    {
+                        if (wex.Status == WebExceptionStatus.NameResolutionFailure) WarmDns(currentUrl);
+                        Thread.Sleep(500);
+                        attempt++;
+                        continue;
+                    }
+                    Log.Write("net.geturi", currentUrl + " -> " + wex.Message);
                     return null;
                 }
                 catch (Exception ex)
                 {
-                    Log.Write("net.geturi", url + " -> " + ex.Message);
+                    Log.Write("net.geturi", currentUrl + " -> " + ex.Message);
                     return null;
                 }
                 finally
@@ -377,6 +438,8 @@ namespace HaruLauncher
             int maxAttempts = 4;
             int attempt = 0;
             bool rangeRecovered = false;
+            string currentUrl = url;
+            int redirects = 0;
 
             while (attempt < maxAttempts)
             {
@@ -397,7 +460,7 @@ namespace HaruLauncher
                         try { existing = new FileInfo(destPath).Length; } catch { existing = 0; }
                     }
 
-                    req = (HttpWebRequest)WebRequest.Create(url);
+                    req = (HttpWebRequest)WebRequest.Create(currentUrl);
                     req.UserAgent = UserAgent;
                     req.Timeout = 30000;
                     req.ReadWriteTimeout = 120000;
@@ -449,29 +512,38 @@ namespace HaruLauncher
                 }
                 catch (WebException wex)
                 {
+                    string nextUrl = null;
+                    bool isRedirect = redirects < 5 && TryGetRedirectUrl(wex, currentUrl, out nextUrl);
                     HttpWebResponse errResp = wex.Response as HttpWebResponse;
                     bool is416 = existing > 0 && errResp != null && errResp.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable;
                     if (errResp != null) { try { errResp.Close(); } catch { } }
+
+                    if (isRedirect)
+                    {
+                        currentUrl = nextUrl;
+                        redirects++;
+                        continue;
+                    }
 
                     if (is416 && !rangeRecovered)
                     {
                         rangeRecovered = true;
                         try { if (File.Exists(destPath)) File.Delete(destPath); } catch { }
-                        Log.Write("net.download", url + " -> 416 Range Not Satisfiable, reiniciando do byte 0");
+                        Log.Write("net.download", currentUrl + " -> 416 Range Not Satisfiable, reiniciando do byte 0");
                         continue;
                     }
 
-                    errorMessage = DescribeWebError(url, wex);
+                    errorMessage = DescribeWebError(currentUrl, wex);
                     if (attempt + 1 < maxAttempts && IsTransientWebException(wex))
                     {
-                        Log.Write("net.download", url + " -> tentativa " + (attempt + 1) + "/" + maxAttempts + ": " + wex.Message);
-                        if (wex.Status == WebExceptionStatus.NameResolutionFailure) WarmDns(url);
+                        Log.Write("net.download", currentUrl + " -> tentativa " + (attempt + 1) + "/" + maxAttempts + ": " + wex.Message);
+                        if (wex.Status == WebExceptionStatus.NameResolutionFailure) WarmDns(currentUrl);
                         Thread.Sleep(backoffs[attempt]);
                         attempt++;
                         continue;
                     }
 
-                    Log.Write("net.download", url + " -> " + wex.Message);
+                    Log.Write("net.download", currentUrl + " -> " + wex.Message);
                     return false;
                 }
                 catch (Exception ex)
@@ -513,6 +585,81 @@ namespace HaruLauncher
                     if (onFile != null) onFile(entry.FullName, target);
                     entry.ExtractToFile(target, true);
                 }
+            }
+        }
+
+        public static void ExtractArchive(string archivePath, string destDir)
+        {
+            if (string.IsNullOrEmpty(archivePath) || !File.Exists(archivePath))
+                throw new FileNotFoundException("Arquivo compactado nao encontrado.", archivePath ?? "");
+
+            string lower = archivePath.ToLowerInvariant();
+            if (lower.EndsWith(".zip", StringComparison.Ordinal))
+            {
+                ExtractZip(archivePath, destDir, null);
+                return;
+            }
+
+            Paths.Ensure(destDir);
+            string exe = null;
+            string args = null;
+            if (lower.EndsWith(".rar", StringComparison.Ordinal))
+            {
+                foreach (string cand in new[]
+                {
+                    @"C:\Program Files\WinRAR\UnRAR.exe",
+                    @"C:\Program Files (x86)\WinRAR\UnRAR.exe",
+                    @"C:\Program Files\7-Zip\7z.exe",
+                    @"C:\Program Files (x86)\7-Zip\7z.exe"
+                })
+                {
+                    if (!File.Exists(cand)) continue;
+                    exe = cand;
+                    args = cand.EndsWith("UnRAR.exe", StringComparison.OrdinalIgnoreCase)
+                        ? "x -o+ -y \"" + archivePath + "\" \"" + destDir.TrimEnd('\\') + "\\\""
+                        : "x -y -o\"" + destDir.TrimEnd('\\') + "\" \"" + archivePath + "\"";
+                    break;
+                }
+            }
+            else if (lower.EndsWith(".7z", StringComparison.Ordinal))
+            {
+                foreach (string cand in new[]
+                {
+                    @"C:\Program Files\7-Zip\7z.exe",
+                    @"C:\Program Files (x86)\7-Zip\7z.exe"
+                })
+                {
+                    if (!File.Exists(cand)) continue;
+                    exe = cand;
+                    args = "x -y -o\"" + destDir.TrimEnd('\\') + "\" \"" + archivePath + "\"";
+                    break;
+                }
+            }
+
+            if (exe == null)
+            {
+                exe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "tar.exe");
+                args = "-xf \"" + archivePath + "\" -C \"" + destDir + "\"";
+            }
+
+            if (string.IsNullOrEmpty(exe) || !File.Exists(exe))
+                throw new IOException("Nenhum extrator disponivel para o formato de arquivo selecionado.");
+
+            ProcessStartInfo psi = new ProcessStartInfo(exe, args);
+            psi.CreateNoWindow = true;
+            psi.UseShellExecute = false;
+            psi.RedirectStandardError = true;
+            psi.RedirectStandardOutput = true;
+            using (Process p = Process.Start(psi))
+            {
+                string stderr = p.StandardError.ReadToEnd();
+                if (!p.WaitForExit(180000))
+                {
+                    try { p.Kill(); } catch { }
+                    throw new IOException("A extracao do pacote excedeu o tempo limite.");
+                }
+                if (p.ExitCode != 0)
+                    throw new IOException("Falha ao extrair arquivo (codigo " + p.ExitCode + "): " + stderr.Trim());
             }
         }
 

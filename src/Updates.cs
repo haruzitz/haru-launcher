@@ -90,9 +90,10 @@ namespace HaruLauncher
                 }
 
                 status["repo"] = isGitea ? (gHost + "/" + gRepo) : repo;
-                Dictionary<string, object> release = isGitea
-                    ? Mods.LatestBuildReleaseAny("", repoUrl, force)
-                    : Mods.LatestRelease(repo, force);
+                status["isGitea"] = isGitea;
+                status["giteaHost"] = gHost;
+                status["giteaRepo"] = gRepo;
+                Dictionary<string, object> release = Mods.LatestBuildReleaseAny(isGitea ? "" : repo, repoUrl, force);
                 if (release == null)
                 {
                     status["state"] = "error";
@@ -103,10 +104,14 @@ namespace HaruLauncher
                 }
 
                 string tag = Json.Str(Json.Opt(release, "tag_name"), "");
+                string resolvedHost = Json.Str(Json.Opt(release, "resolvedHost"), isGitea ? gHost : "github.com");
                 status["latest"] = tag;
+                status["resolvedHost"] = resolvedHost;
 
+                List<Dictionary<string, object>> rawAssets = Json.List(Json.Opt(release, "assets"));
+                status["rawAssets"] = rawAssets;
                 List<Dictionary<string, object>> assets = new List<Dictionary<string, object>>();
-                foreach (Dictionary<string, object> asset in Json.List(Json.Opt(release, "assets")))
+                foreach (Dictionary<string, object> asset in rawAssets)
                 {
                     string url = Json.Str(Json.Opt(asset, "browser_download_url"), "");
                     if (url.Length == 0) continue;
@@ -114,16 +119,15 @@ namespace HaruLauncher
                     {
                         { "name", Json.Str(Json.Opt(asset, "name"), Path.GetFileName(url)) },
                         { "url", url },
-                        { "size", Json.Int(Json.Opt(asset, "size"), 0) },
+                        { "size", Json.Lng(Json.Opt(asset, "size"), 0) },
                         { "digest", Json.Str(Json.Opt(asset, "digest"), "") }
                     });
                 }
                 status["assets"] = assets;
 
-                // Um "asset principal" evita que o usuario tente instalar um .sha256 ou um
-                // pacote de outra plataforma por engano.
-                Dictionary<string, object> main = SelectUpdateAsset(repo, assets);
-                if (main != null) status["mainAsset"] = Json.Str(Json.Opt(main, "name"), "");
+                string vendor = Json.Str(Json.PathGetRaw(Hardware.Report(), "gpu.vendor"), "").ToLowerInvariant();
+                Builds.BuildPackagePlan mainPlan = Builds.SelectBuildPackage(rawAssets, vendor, true, Builds.IsLarpCity(repo, repoUrl));
+                if (mainPlan != null) status["mainAsset"] = mainPlan.DisplayName;
 
                 string current = Json.Str(Json.Opt(status, "version"), "");
                 bool available = tag.Length > 0 && (current.Length == 0 || CompareTags(tag, current) > 0);
@@ -200,8 +204,14 @@ namespace HaruLauncher
         private static string NormalizeRepoUrl(string url)
         {
             string u = (url ?? "").Trim();
-            if (u.TrimEnd('/').Equals("https://git.gtahub.st/ByBogdy/victory-bogdy", StringComparison.OrdinalIgnoreCase))
+            string low = u.TrimEnd('/').ToLowerInvariant();
+            if (low == "https://git.gtahub.st/bybogdy/victory-bogdy" ||
+                low == "https://github.com/bybogdy/victory-bogdy")
                 return "https://git.victorybogdy.com/victory-bogdy/victory-bogdy";
+            if (low == "https://git.larpcity.xyz" ||
+                low == "https://github.com/larpcity/larp" ||
+                low == "https://github.com/gamingwithhomie/larp")
+                return "https://git.larpcity.xyz/larpcity/larp";
             return u;
         }
 
@@ -225,35 +235,80 @@ namespace HaruLauncher
             try { Builds.RequireGameClosed(); }
             catch (IOException ex) { result["error"] = ex.Message; return result; }
 
-            List<Dictionary<string, object>> assets = new List<Dictionary<string, object>>();
-            foreach (Dictionary<string, object> asset in Json.List(Json.Opt(status, "assets")))
-                assets.Add(asset);
-
-            string expectedName = Json.Str(Json.Opt(status, "mainAsset"), "");
-            if (assetName.Length == 0) assetName = expectedName;
-            Dictionary<string, object> chosen = null;
-            foreach (Dictionary<string, object> asset in assets)
+            List<Dictionary<string, object>> rawAssets = Json.List(Json.Opt(status, "rawAssets"));
+            if (rawAssets.Count == 0)
             {
-                if (assetName.Length > 0 && Json.Str(Json.Opt(asset, "name"), "") == assetName) { chosen = asset; break; }
+                foreach (Dictionary<string, object> a in Json.List(Json.Opt(status, "assets")))
+                {
+                    rawAssets.Add(new Dictionary<string, object>
+                    {
+                        { "name", Json.Str(Json.Opt(a, "name"), "") },
+                        { "browser_download_url", Json.Str(Json.Opt(a, "url"), "") },
+                        { "size", Json.Lng(Json.Opt(a, "size"), 0) },
+                        { "digest", Json.Str(Json.Opt(a, "digest"), "") }
+                    });
+                }
             }
-            string repo = Json.Str(Json.Opt(status, "repo"), "");
-            if (Builds.IsLarpCity(repo, "") || chosen == null) chosen = SelectUpdateAsset(repo, assets);
 
-            if (chosen == null)
+            string repo = Json.Str(Json.Opt(status, "repo"), "");
+            string repoUrl = Json.Str(Json.Opt(status, "repoUrl"), "");
+            bool isGitea = Json.Bool(Json.Opt(status, "isGitea"), false);
+            string gHost = Json.Str(Json.Opt(status, "giteaHost"), "");
+            string gRepo = Json.Str(Json.Opt(status, "giteaRepo"), "");
+            string resolvedHost = Json.Str(Json.Opt(status, "resolvedHost"), isGitea ? gHost : "github.com");
+            string vendor = Json.Str(Json.PathGetRaw(Hardware.Report(), "gpu.vendor"), "").ToLowerInvariant();
+            bool isLarp = Builds.IsLarpCity(repo, repoUrl);
+
+            Builds.BuildPackagePlan plan = Builds.SelectBuildPackage(rawAssets, vendor, true, isLarp);
+            if (!isLarp && !string.IsNullOrEmpty(assetName) && (plan == null || !string.Equals(plan.DisplayName, assetName, StringComparison.OrdinalIgnoreCase)))
+            {
+                foreach (Dictionary<string, object> a in rawAssets)
+                {
+                    if (string.Equals(Json.Str(Json.Opt(a, "name"), ""), assetName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        Builds.BuildPackagePlan overridePlan = Builds.SelectBuildPackage(new List<Dictionary<string, object>> { a }, vendor, true, false);
+                        if (overridePlan != null) plan = overridePlan;
+                        break;
+                    }
+                }
+            }
+
+            if (plan == null || plan.Assets.Count == 0)
             {
                 result["error"] = "A release nao tem arquivo para baixar.";
                 return result;
             }
 
-            string url = Json.Str(Json.Opt(chosen, "url"), "");
-            string tag = Json.Str(Json.Opt(status, "latest"), "latest");
-            string name = Json.Str(Json.Opt(chosen, "name"), "build.zip");
-            if (!name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ||
-                !url.StartsWith("https://github.com/" + repo + "/releases/download/", StringComparison.OrdinalIgnoreCase))
+            string[] allowedPrefixes = isGitea
+                ? new[] { "https://" + gHost + "/" + gRepo + "/releases/download/", "https://" + resolvedHost + "/" + gRepo + "/releases/download/" }
+                : new[] { "https://github.com/" + repo + "/releases/download/" };
+
+            List<string> partUrls = new List<string>();
+            foreach (Dictionary<string, object> part in plan.Assets)
             {
-                result["error"] = "A atualização precisa ser um ZIP de release do repositório vinculado.";
-                return result;
+                string u = Json.Str(Json.Opt(part, "browser_download_url"), "");
+                bool urlValid = u.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
+                if (urlValid)
+                {
+                    bool pfxMatch = false;
+                    foreach (string pfx in allowedPrefixes)
+                    {
+                        if (!string.IsNullOrEmpty(pfx) && u.StartsWith(pfx, StringComparison.OrdinalIgnoreCase))
+                        {
+                            pfxMatch = true;
+                            break;
+                        }
+                    }
+                    urlValid = pfxMatch;
+                }
+                if (!urlValid)
+                {
+                    result["error"] = "A atualização precisa vir de uma release oficial do repositório vinculado.";
+                    return result;
+                }
+                partUrls.Add(u);
             }
+
             lock (Sync)
             {
                 Dictionary<string, object> curState;
@@ -271,11 +326,22 @@ namespace HaruLauncher
                 }
             }
 
-            string digest = Json.Str(Json.Opt(chosen, "digest"), "");
-            string dest = Path.Combine(Paths.Ensure(Paths.Cache), "update-" + Guid.NewGuid().ToString("N") + ".zip");
+            string tag = Json.Str(Json.Opt(status, "latest"), "latest");
+            string name = plan.DisplayName;
+            string safeName = Regex.Replace(Path.GetFileName(name) ?? "build.zip", @"[^A-Za-z0-9._-]", "_");
+            if (safeName.Length == 0) safeName = "build.zip";
 
-            DownloadJob job = Downloads.Start("Atualizar " + Json.Str(Json.Opt(status, "name"), buildId),
-                                               url, dest, "update");
+            string combinedSha256;
+            List<string> partSha256s;
+            Builds.ResolvePackageChecksums(rawAssets, plan, allowedPrefixes, out combinedSha256, out partSha256s);
+            string digest = combinedSha256.Length == 64 ? ("sha256:" + combinedSha256) : "";
+
+            string dest = Path.Combine(Paths.Ensure(Paths.Cache), "update-" + Guid.NewGuid().ToString("N") + "-" + safeName);
+
+            string dlLabel = "Atualizar " + Json.Str(Json.Opt(status, "name"), buildId);
+            DownloadJob job = partUrls.Count > 1
+                ? Downloads.StartMultiPart(dlLabel, partUrls, dest, "update", plan.TotalSize, partSha256s)
+                : Downloads.Start(dlLabel, partUrls[0], dest, "update");
             if (!string.Equals(job.DestPath, dest, StringComparison.OrdinalIgnoreCase))
             {
                 return new Dictionary<string, object>
@@ -427,7 +493,7 @@ namespace HaruLauncher
             Paths.Ensure(temp);
             try
             {
-                Net.ExtractZip(zipPath, temp, null);
+                Builds.StageBuildPackage(zipPath, temp);
             }
             catch (Exception ex)
             {

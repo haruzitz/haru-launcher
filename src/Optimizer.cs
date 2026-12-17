@@ -1935,6 +1935,7 @@ namespace HaruLauncher
                 "larp.exe", "larp-amd.exe", "larp-xmem.exe",
                 "minixs.exe", "victory.exe", "revictory.exe", "victory-xmem.exe", "victory-bogdy.exe",
                 "jaxe.exe", "miranda.exe", "vesper.exe", "justcity.exe", "darner.exe",
+                "mothercore.exe", "leila.exe", "luna.exe", "shadder.exe", "bandaid.exe", "dagorhir.exe", "vividia.exe", "kaixabank.exe",
                 "mandy.exe", "oceandrive.exe", "cnf.exe", "gta6.exe", "gta6-win64.exe", "game.exe"
             };
 

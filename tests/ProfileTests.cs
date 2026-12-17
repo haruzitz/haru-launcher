@@ -1083,6 +1083,211 @@ class ProfileTests
               Json.Str(Json.Opt(actList[1], "repoUrl"), "") == "https://git.victorybogdy.com/victory-bogdy/victory-bogdy",
               "Catalog.ParseActivity parses activity.wtf builds, skips removed entries, and maps installedId/Gitea safely");
 
+        // Regression test 17: Universal build packages (split-zip, exe, 7z/rar), repo canonicalization, mod deep-links & HTTP 308
+        var lmbAssets = new System.Collections.Generic.List<Map>
+        {
+            new Map { { "name", "larp-more-better-v0.6.3-SHA256SUMS.txt" }, { "size", 400 }, { "browser_download_url", "https://git.gtahub.st/larp-more-better/larp-more-better/releases/download/v0.6.3/larp-more-better-v0.6.3-SHA256SUMS.txt" } },
+            new Map { { "name", "larp-more-better-v0.6.3-universal.zip.002" }, { "size", 66800000 }, { "browser_download_url", "https://git.gtahub.st/larp-more-better/larp-more-better/releases/download/v0.6.3/larp-more-better-v0.6.3-universal.zip.002" } },
+            new Map { { "name", "larp-more-better-v0.6.3-universal.zip.001" }, { "size", 66800000 }, { "browser_download_url", "https://git.gtahub.st/larp-more-better/larp-more-better/releases/download/v0.6.3/larp-more-better-v0.6.3-universal.zip.001" } },
+            new Map { { "name", "larp-more-better-v0.6.3-universal.zip.003" }, { "size", 48400000 }, { "browser_download_url", "https://git.gtahub.st/larp-more-better/larp-more-better/releases/download/v0.6.3/larp-more-better-v0.6.3-universal.zip.003" } }
+        };
+        var lmbPlan = Builds.SelectBuildPackage(lmbAssets, "nvidia", false, false);
+        Check(lmbPlan != null && lmbPlan.Kind == "split-zip" && lmbPlan.DisplayName == "larp-more-better-v0.6.3-universal.zip" &&
+              lmbPlan.Assets.Count == 3 &&
+              Json.Str(Json.Opt(lmbPlan.Assets[0], "name"), "").EndsWith(".001") &&
+              Json.Str(Json.Opt(lmbPlan.Assets[2], "name"), "").EndsWith(".003"),
+              "SelectBuildPackage selects ordered split-zip for larp-more-better");
+
+        var vbAssets = new System.Collections.Generic.List<Map>
+        {
+            new Map { { "name", "victory-amd.exe" }, { "size", 28700000 }, { "browser_download_url", "https://x/victory-amd.exe" } },
+            new Map { { "name", "victory-bogdy-v2.5.0-windows-x64-x86-64-v3.zip.001" }, { "size", 48000000 }, { "browser_download_url", "https://x/1" } },
+            new Map { { "name", "victory-bogdy-v2.5.0-windows-x64-x86-64-v3.zip.002" }, { "size", 48000000 }, { "browser_download_url", "https://x/2" } },
+            new Map { { "name", "victory-bogdy-v2.5.0-windows-x64-x86-64-v3.zip.003" }, { "size", 48000000 }, { "browser_download_url", "https://x/3" } },
+            new Map { { "name", "victory-bogdy-v2.5.0-windows-x64-x86-64-v3.zip.004" }, { "size", 7600000 }, { "browser_download_url", "https://x/4" } }
+        };
+        var vbPlan = Builds.SelectBuildPackage(vbAssets, "amd", false, false);
+        Check(vbPlan != null && vbPlan.Kind == "split-zip" && vbPlan.Assets.Count == 4,
+              "SelectBuildPackage prefers split-zip bundle over bare executable for VIctory Bogdy");
+
+        var darnerPlan = Builds.SelectBuildPackage(new System.Collections.Generic.List<Map> {
+            new Map { { "name", "darner.exe" }, { "size", 315000000 }, { "browser_download_url", "https://x/darner.exe" } }
+        }, "nvidia", false, false);
+        Check(darnerPlan != null && darnerPlan.Kind == "exe" && darnerPlan.DisplayName == "darner.exe",
+              "SelectBuildPackage accepts standalone portable exe for Darner");
+
+        var motherPlan = Builds.SelectBuildPackage(new System.Collections.Generic.List<Map> {
+            new Map { { "name", "fathercore-launcher.exe" }, { "size", 100 }, { "browser_download_url", "https://x/1" } },
+            new Map { { "name", "mothercore-launcher.exe" }, { "size", 100 }, { "browser_download_url", "https://x/2" } },
+            new Map { { "name", "mothercore.exe" }, { "size", 50000000 }, { "browser_download_url", "https://x/3" } }
+        }, "amd", false, false);
+        Check(motherPlan != null && motherPlan.Kind == "exe" && motherPlan.DisplayName == "mothercore.exe",
+              "SelectBuildPackage skips launcher exes and picks mothercore.exe");
+
+        var vodkaPlan = Builds.SelectBuildPackage(new System.Collections.Generic.List<Map> {
+            new Map { { "name", "VODKA-Setup.exe" }, { "size", 100 }, { "browser_download_url", "https://x/1" } },
+            new Map { { "name", "vodka-linux-x86_64.tar.gz" }, { "size", 100 }, { "browser_download_url", "https://x/2" } },
+            new Map { { "name", "vodka-win64.zip" }, { "size", 100000000 }, { "browser_download_url", "https://x/3" } }
+        }, "nvidia", false, false);
+        Check(vodkaPlan != null && vodkaPlan.Kind == "zip" && vodkaPlan.DisplayName == "vodka-win64.zip",
+              "SelectBuildPackage picks vodka-win64.zip over Linux/Setup assets");
+
+        var rtxAssets = new System.Collections.Generic.List<Map> {
+            new Map { { "name", "larp-rtx-v0.3.3-windows-UPDATE.zip" }, { "size", 200 }, { "browser_download_url", "https://x/upd" } },
+            new Map { { "name", "larp-rtx-v0.3.3-windows-FULL.zip" }, { "size", 500 }, { "browser_download_url", "https://x/full" } }
+        };
+        Check(Builds.SelectBuildPackage(rtxAssets, "nvidia", false, false).DisplayName == "larp-rtx-v0.3.3-windows-FULL.zip" &&
+              Builds.SelectBuildPackage(rtxAssets, "nvidia", true, false).DisplayName == "larp-rtx-v0.3.3-windows-UPDATE.zip",
+              "SelectBuildPackage picks FULL on install and UPDATE on update");
+
+        var dagPlan = Builds.SelectBuildPackage(new System.Collections.Generic.List<Map> {
+            new Map { { "name", "Dagorhir-v0.4.1-Source.zip" }, { "size", 100 }, { "browser_download_url", "https://x/src" } },
+            new Map { { "name", "Dagorhir-v0.4.1-Zen5.zip" }, { "size", 200 }, { "browser_download_url", "https://x/z5" } },
+            new Map { { "name", "Dagorhir-v0.4.1-Universal.zip" }, { "size", 200 }, { "browser_download_url", "https://x/uni" } }
+        }, "amd", false, false);
+        Check(dagPlan != null && dagPlan.DisplayName == "Dagorhir-v0.4.1-Universal.zip",
+              "SelectBuildPackage picks Universal over Source and Zen5");
+
+        var sevenZPlan = Builds.SelectBuildPackage(new System.Collections.Generic.List<Map> {
+            new Map { { "name", "custom-port-win64.7z" }, { "size", 200 }, { "browser_download_url", "https://x/a.7z" } }
+        }, "amd", false, false);
+        var rarPlan = Builds.SelectBuildPackage(new System.Collections.Generic.List<Map> {
+            new Map { { "name", "custom-port-win64.rar" }, { "size", 200 }, { "browser_download_url", "https://x/a.rar" } }
+        }, "nvidia", false, false);
+        Check(sevenZPlan != null && sevenZPlan.Kind == "7z" && rarPlan != null && rarPlan.Kind == "rar",
+              "SelectBuildPackage supports .7z and .rar packages");
+
+        string ngGh, ngHost, ngRepo;
+        LocalMods.NormalizeRepoSpec("", "https://git.larpcity.xyz/", out ngGh, out ngHost, out ngRepo);
+        Check(ngGh == "" && ngHost == "git.larpcity.xyz" && ngRepo == "larpcity/larp",
+              "NormalizeRepoSpec maps root git.larpcity.xyz to larpcity/larp Gitea repo");
+        LocalMods.NormalizeRepoSpec("ByBogdy/victory-bogdy", "https://github.com/ByBogdy/victory-bogdy", out ngGh, out ngHost, out ngRepo);
+        Check(ngGh == "" && ngHost == "git.victorybogdy.com" && ngRepo == "victory-bogdy/victory-bogdy",
+              "NormalizeRepoSpec migrates ByBogdy/victory-bogdy to git.victorybogdy.com");
+        LocalMods.NormalizeRepoSpec("", "https://git.gtahub.st/larp-more-better/larp-more-better/releases", out ngGh, out ngHost, out ngRepo);
+        Check(ngGh == "" && ngHost == "git.gtahub.st" && ngRepo == "larp-more-better/larp-more-better",
+              "NormalizeRepoSpec parses larp-more-better Gitea releases URL cleanly");
+
+        Check(SixMods.NormalizeSiteUrl("https://gta6-mods.fr/pt/dexter-mod/", "dexter-mod") == "https://gta6-mods.fr/dexter-mod/",
+              "SixMods.NormalizeSiteUrl resolves exact mod page URL without broken /pt/ prefix");
+        var pwLabMethod = typeof(Mods).GetMethod("FromLab", BindingFlags.Static | BindingFlags.NonPublic);
+        var pwEntry = (Map)pwLabMethod.Invoke(null, new object[] { new Map { { "id", "my-cool-mod" }, { "name", "My Cool Mod" }, { "repo", "a/b" } } });
+        Check(Json.Str(Json.Opt(pwEntry, "siteUrl"), "") == "https://portwatch-vi.xyz/mods/#my-cool-mod",
+              "Mods.FromLab sets PortWatch hash deep-link #mod-id for exact mod page opening");
+
+        // End-to-end local HTTP 308 redirect + multipart split-zip download + SHA256 + Builds.Install + standalone .exe install
+        string sampleZip = Path.Combine(Paths.Cache, "sample-split-src.zip");
+        string sampleStage = Path.Combine(Paths.Cache, "sample-split-stage");
+        Touch(Path.Combine(sampleStage, "bin", "testport.exe"));
+        File.WriteAllText(Path.Combine(sampleStage, "bin", "testport.exe"), "MZ-TESTPORT-PAYLOAD-0123456789");
+        System.IO.Compression.ZipFile.CreateFromDirectory(sampleStage, sampleZip);
+        byte[] allZipBytes = File.ReadAllBytes(sampleZip);
+        int p1Len = allZipBytes.Length / 3;
+        int p2Len = allZipBytes.Length / 3;
+        int p3Len = allZipBytes.Length - p1Len - p2Len;
+        byte[] part1Bytes = new byte[p1Len]; Array.Copy(allZipBytes, 0, part1Bytes, 0, p1Len);
+        byte[] part2Bytes = new byte[p2Len]; Array.Copy(allZipBytes, p1Len, part2Bytes, 0, p2Len);
+        byte[] part3Bytes = new byte[p3Len]; Array.Copy(allZipBytes, p1Len + p2Len, part3Bytes, 0, p3Len);
+        System.Collections.Generic.List<string> partHashes = new System.Collections.Generic.List<string>();
+        string wholeZipHash;
+        using (var sha = System.Security.Cryptography.SHA256.Create())
+        {
+            wholeZipHash = BitConverter.ToString(sha.ComputeHash(allZipBytes)).Replace("-", "").ToLowerInvariant();
+            partHashes.Add(BitConverter.ToString(sha.ComputeHash(part1Bytes)).Replace("-", "").ToLowerInvariant());
+            partHashes.Add(BitConverter.ToString(sha.ComputeHash(part2Bytes)).Replace("-", "").ToLowerInvariant());
+            partHashes.Add(BitConverter.ToString(sha.ComputeHash(part3Bytes)).Replace("-", "").ToLowerInvariant());
+        }
+
+        var probeSock2 = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        probeSock2.Start();
+        int freePort2 = ((System.Net.IPEndPoint)probeSock2.LocalEndpoint).Port;
+        probeSock2.Stop();
+
+        var listener2 = new System.Net.HttpListener();
+        string baseUrl2 = "http://127.0.0.1:" + freePort2 + "/";
+        listener2.Prefixes.Add(baseUrl2);
+        listener2.Start();
+        var srvThread2 = new System.Threading.Thread(delegate()
+        {
+            while (listener2.IsListening)
+            {
+                System.Net.HttpListenerContext ctx = null;
+                try { ctx = listener2.GetContext(); }
+                catch { break; }
+                try
+                {
+                    string path = ctx.Request.Url.AbsolutePath;
+                    if (path == "/old-308")
+                    {
+                        ctx.Response.StatusCode = 308;
+                        ctx.Response.AddHeader("Location", baseUrl2 + "new-target");
+                        ctx.Response.Close();
+                    }
+                    else if (path == "/new-target")
+                    {
+                        byte[] payload = System.Text.Encoding.UTF8.GetBytes("{\"redirect\":\"ok\"}");
+                        ctx.Response.StatusCode = 200;
+                        ctx.Response.ContentLength64 = payload.Length;
+                        ctx.Response.OutputStream.Write(payload, 0, payload.Length);
+                        ctx.Response.Close();
+                    }
+                    else if (path == "/split.zip.001" || path == "/split.zip.002" || path == "/split.zip.003")
+                    {
+                        byte[] chunk = path.EndsWith(".001") ? part1Bytes : (path.EndsWith(".002") ? part2Bytes : part3Bytes);
+                        ctx.Response.StatusCode = 200;
+                        ctx.Response.ContentLength64 = chunk.Length;
+                        ctx.Response.OutputStream.Write(chunk, 0, chunk.Length);
+                        ctx.Response.Close();
+                    }
+                    else
+                    {
+                        ctx.Response.StatusCode = 404;
+                        ctx.Response.Close();
+                    }
+                }
+                catch { try { ctx.Response.Abort(); } catch { } }
+            }
+        });
+        srvThread2.IsBackground = true;
+        srvThread2.Start();
+
+        try
+        {
+            string redirUri;
+            string redirBody = Net.GetWithUri(baseUrl2 + "old-308", 5000, out redirUri);
+            Check(redirBody == "{\"redirect\":\"ok\"}" && redirUri == baseUrl2 + "new-target",
+                  "Net.GetWithUri follows HTTP 308 Permanent Redirect cleanly: " + redirUri);
+
+            string splitDest = Path.Combine(Paths.Cache, Guid.NewGuid().ToString("N") + "-test-split.zip");
+            var mpJob = Downloads.StartMultiPart(
+                "Split Test",
+                new System.Collections.Generic.List<string> { baseUrl2 + "split.zip.001", baseUrl2 + "split.zip.002", baseUrl2 + "split.zip.003" },
+                splitDest,
+                "build-release",
+                allZipBytes.Length,
+                partHashes);
+            for (int w = 0; w < 60 && (mpJob.Status == "queued" || mpJob.Status == "downloading"); w++)
+                System.Threading.Thread.Sleep(100);
+            Check(mpJob.Status == "done" && File.Exists(splitDest),
+                  "Downloads.StartMultiPart completes and assembles split archive: " + mpJob.Status + " / " + mpJob.Error);
+
+            var instSplit = Builds.Install("test-split", "Test Split", splitDest, baseUrl2, baseUrl2, "v1.0.0", wholeZipHash);
+            Check(Json.Bool(Json.Opt(instSplit, "ok"), false) &&
+                  File.Exists(Path.Combine(Paths.Builds, "test-split", "bin", "testport.exe")),
+                  "Builds.Install verifies combined split-zip SHA256 and extracts executable: " + Json.Str(Json.Opt(instSplit, "error"), ""));
+
+            string bareExeSrc = Path.Combine(Paths.Cache, Guid.NewGuid().ToString("N") + "-darner.exe");
+            File.WriteAllText(bareExeSrc, "MZ-DARNER-EXE");
+            var instExe = Builds.Install("test-exe", "Test Exe", bareExeSrc, baseUrl2, baseUrl2, "v2.0.0", "");
+            Check(Json.Bool(Json.Opt(instExe, "ok"), false) &&
+                  File.Exists(Path.Combine(Paths.Builds, "test-exe", "bin", "darner.exe")),
+                  "Builds.Install installs standalone .exe cleanly without GUID prefix: " + Json.Str(Json.Opt(instExe, "error"), ""));
+        }
+        finally
+        {
+            try { listener2.Stop(); listener2.Close(); } catch { }
+        }
+
         Console.WriteLine("All HaruLauncher regression tests including external mod updates & VISE deployments passed");
     }
 }

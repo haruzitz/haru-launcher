@@ -1160,8 +1160,11 @@ function canInstallAndPlay(build) {
   if (build.id === 'clancy') return true;
   const repo = String(build.repo || '').trim();
   const url = String(build.repoUrl || '').trim().replace(/\/$/, '');
+  const rel = String(build.releasesUrl || '').trim().replace(/\/$/, '');
   if (/^[a-z0-9_.-]+\/[a-z0-9_.-]+$/i.test(repo)) return true;
-  if (/^https:\/\/(?:github\.com|git\.larpcity\.xyz|git\.victorybogdy\.com|git\.gtahub\.st|git\.leonida\.now|oceanport\.site)\/[^/?#]+\/[^/?#]+/i.test(url)) return true;
+  const hostPattern = /^https:\/\/(?:github\.com|git\.larpcity\.xyz|git\.victorybogdy\.com|git\.gtahub\.st|git\.leonida\.now|clearfieldswimming\.com|oceanport\.site|gitgud\.io|codeberg\.org)(?:\/[^/?#]+\/[^/?#]+|\/?$)/i;
+  if (hostPattern.test(url) || hostPattern.test(rel)) return true;
+  if (/^https:\/\/.+\.(?:zip|7z|rar|exe)(?:[?#].*)?$/i.test(url) || /^https:\/\/.+\.(?:zip|7z|rar|exe)(?:[?#].*)?$/i.test(rel)) return true;
   return false;
 }
 
@@ -1241,19 +1244,21 @@ async function loadBenchmark() {
 
 async function installBuild(build) {
   if (state.pendingBuild) { toast('Aguarde a instalação em andamento.', 'warn'); return; }
-  const directZip = [build.releasesUrl, build.repoUrl].find(u => typeof u === 'string' && /\.zip(?:[?#].*)?$/i.test(u));
-  if (!directZip) {
+  const directPkg = [build.releasesUrl, build.repoUrl].find(u => typeof u === 'string' && /\.(?:zip|7z|rar|exe)(?:[?#].*)?$/i.test(u));
+  if (!directPkg) {
     const extUrl = build.releasesUrl || build.repoUrl || '';
     if (!extUrl) { toast('Esse build não tem link disponível.', 'warn'); return; }
-    toast('Este port não publica release direta no GitHub. Abrindo página oficial...', 'ok');
+    toast('Este port não publica release direta. Abrindo página oficial...', 'ok');
     window.open(extUrl, '_blank');
     return;
   }
 
-  const dest = 'cache/build-' + build.id + '.zip';
+  const extMatch = directPkg.match(/\.(zip|7z|rar|exe)(?:[?#].*)?$/i);
+  const ext = extMatch ? extMatch[1].toLowerCase() : 'zip';
+  const dest = 'cache/build-' + build.id + '.' + ext;
   const res = await api('/api/downloads/start', {
     method: 'POST',
-    body: { label: build.name + ' (' + (build.version || 'build') + ')', url: directZip, dest: dest, kind: 'build' }
+    body: { label: build.name + ' (' + (build.version || 'build') + ')', url: directPkg, dest: dest, kind: 'build' }
   });
 
   if (!res.ok) { toast(res.error || 'Falha ao iniciar o download.', 'err'); return; }
@@ -1892,6 +1897,11 @@ function openModDetail(id) {
       }
       const sumEl = document.getElementById('modDetailSummary');
       if (sumEl && d.install_text) sumEl.textContent = d.install_text;
+      if (d.url && /^https?:\/\//i.test(d.url)) {
+        currentMod.siteUrl = d.url;
+        mod.siteUrl = d.url;
+        document.getElementById('modSite').hidden = false;
+      }
     }).catch(() => {});
   }
 
@@ -2045,6 +2055,7 @@ function renderLocalMods() {
       <div class="inst-mod-foot">
         ${mod.updateAvailable ? `<button type="button" class="primary-btn small js-local-update" data-id="${esc(mod.id)}">⬆ ${esc(tr('Update', 'Atualizar'))}</button>` : ''}
         ${mod.hasAiHelper ? `<button type="button" class="outline-btn small js-local-aikeys" data-id="${esc(mod.id)}">🔑 ${esc(tr('Configure AI', 'Configurar IA'))}</button>` : ''}
+        ${(mod.siteUrl || catMatch?.siteUrl || mod.repoUrl) ? `<a class="ghost-btn small" href="${esc(mod.siteUrl || catMatch?.siteUrl || mod.repoUrl)}" target="_blank" style="text-decoration:none">${esc(tr('Official page', 'Página oficial'))}</a>` : ''}
         <button type="button" class="ghost-btn small js-local-open" data-path="${esc(mod.path)}">${esc(tr('Folder', 'Abrir pasta'))}</button>
         <button type="button" class="ghost-btn small danger js-local-remove" data-id="${esc(mod.id)}">${esc(tr('Remove', 'Remover'))}</button>
       </div>
