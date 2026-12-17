@@ -4,7 +4,7 @@ Set-Location (Split-Path $PSScriptRoot -Parent)
 if ($Version.Build -lt 0) {throw "Expected major.minor.patch"}
 $stage=Join-Path $PWD '.pack/payload'
 if(Test-Path $stage){Move-Item -LiteralPath $stage -Destination (Join-Path $PWD (".pack/previous-"+[guid]::NewGuid().ToString("N")))}
-New-Item -ItemType Directory -Force "$stage/web/assets",distribution | Out-Null
+New-Item -ItemType Directory -Force "$stage/web/assets" | Out-Null
 if(!(Test-Path .pack/obfuscar/tools/Obfuscar.Console.exe)){
  Invoke-WebRequest 'https://api.nuget.org/v3-flatcontainer/obfuscar/2.2.38/obfuscar.2.2.38.nupkg' -OutFile .pack/obfuscar.zip
  if((Get-FileHash .pack/obfuscar.zip).Hash -ne 'B4C90A7CBA01D2B86B85B2F3B285B63E09731B3030F7E9FE7CFC6297F9B720FA'){throw "Unexpected Obfuscar package"}
@@ -50,6 +50,6 @@ $Version.ToString() | Set-Content "$stage/haru.version" -Encoding ascii
 "[Build]`nVersion=$Version" | Set-Content .pack/version.ini -Encoding ascii
 & "$HOME\AppData\Local\Programs\Inno Setup 6\ISCC.exe" /Qp release/Haru.iss
 if($LASTEXITCODE){throw 'Installer failed'}
-Get-FileHash distribution/HaruLauncherSetup.exe
+Get-FileHash HaruLauncherSetup.exe
 
 

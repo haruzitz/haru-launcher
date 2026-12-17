@@ -25,4 +25,4 @@ jobs:
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           sha256sum --check SHA256SUMS
           test "$(sha256sum HaruLauncherSetup.exe | cut -d' ' -f1)" = "$(jq -r .sha256 update.json | tr A-F a-f)"
-          gh release create "v$version" HaruLauncherSetup.exe SHA256SUMS update.json --target "$GITHUB_SHA" --title "Haru Launcher $version" --notes-file RELEASE.md --latest
+          gh release create "v$version" HaruLauncherSetup.exe SHA256SUMS update.json --target "$GITHUB_SHA" --title "Six Apples Launcher $version" --notes-file RELEASE.md --latest

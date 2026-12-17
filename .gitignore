@@ -1,4 +1,4 @@
-# Only the private source tree is tracked. No machine or runtime state.
+# Unified Six Apples Launcher repository. No local machine or runtime state.
 /*
 !/.gitignore
 !/.gitattributes
@@ -38,3 +38,14 @@
 !/saves/presets/*.zip
 !/tests/
 !/tests/**
+!/.portwatch
+!/.github/
+!/.github/**
+!/screenshots/
+!/screenshots/**
+!/icon.png
+!/welcome.png
+!/RELEASE.md
+!/SHA256SUMS
+!/update.json
+!/HaruLauncherSetup.exe
