@@ -121,19 +121,29 @@ namespace HaruLauncher
             if (build == null) return new Dictionary<string, object> { { "ok", false }, { "error", "Build nao encontrada no catalogo." } };
 
             string repo = Json.Str(Json.Opt(build, "repo"), "");
-            if (repo.Length == 0)
+            string repoUrl = Json.Str(Json.Opt(build, "repoUrl"), "");
+            string gh, gHost, gRepo;
+            LocalMods.NormalizeRepoSpec(repo, repoUrl, out gh, out gHost, out gRepo);
+            bool isGitea = string.IsNullOrEmpty(gh) && !string.IsNullOrEmpty(gHost) && !string.IsNullOrEmpty(gRepo);
+            if (!isGitea)
             {
-                Match match = Regex.Match(Json.Str(Json.Opt(build, "repoUrl"), ""), @"github\.com/([^/?#]+/[^/?#]+)", RegexOptions.IgnoreCase);
-                if (match.Success) repo = match.Groups[1].Value.TrimEnd('.');
+                if (!string.IsNullOrEmpty(gh)) repo = gh;
+                if (!System.Text.RegularExpressions.Regex.IsMatch(repo, @"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"))
+                    return new Dictionary<string, object> { { "ok", false }, { "error", "Este build nao informa um repositorio GitHub ou Gitea valido para buscar releases." } };
             }
-            if (!System.Text.RegularExpressions.Regex.IsMatch(repo, @"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"))
-                return new Dictionary<string, object> { { "ok", false }, { "error", "Este build nao informa um repositorio GitHub para buscar releases." } };
 
-            bool larp = IsLarpCity(repo, Json.Str(Json.Opt(build, "repoUrl"), ""));
+            bool larp = !isGitea && IsLarpCity(repo, repoUrl);
             if (larp) repo = "larpcity/larp";
             string vendor = Json.Str(Json.PathGetRaw(Hardware.Report(), "gpu.vendor"), "").ToLowerInvariant();
-            Dictionary<string, object> release = Mods.LatestRelease(repo, true);
+            Dictionary<string, object> release = isGitea
+                ? Mods.LatestBuildReleaseAny("", repoUrl, true)
+                : Mods.LatestRelease(repo, true);
             if (release == null) return new Dictionary<string, object> { { "ok", false }, { "error", "Nao foi possivel consultar a ultima release deste projeto." } };
+
+            string expectedHost = isGitea ? gHost : "github.com";
+            string expectedPrefix = isGitea
+                ? ("https://" + gHost + "/" + gRepo + "/releases/download/")
+                : ("https://github.com/" + repo + "/releases/download/");
 
             Dictionary<string, object> selected = null;
             int selectedPriority = int.MaxValue;
@@ -192,7 +202,7 @@ namespace HaruLauncher
                                     string.Equals(aName, "checksums.txt", StringComparison.OrdinalIgnoreCase);
                     if (!exactSidecar && !sumsFile) continue;
                     string checksumUrl = Json.Str(Json.Opt(asset, "browser_download_url"), "");
-                    if (!checksumUrl.StartsWith("https://github.com/" + repo + "/releases/download/", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (!checksumUrl.StartsWith(expectedPrefix, StringComparison.OrdinalIgnoreCase)) continue;
                     string checksumText = Net.Get(checksumUrl, 20000) ?? "";
                     if (exactSidecar)
                     {
@@ -212,8 +222,8 @@ namespace HaruLauncher
             string url = Json.Str(Json.Opt(selected, "browser_download_url"), "");
             Uri parsedUrl;
             if (!Uri.TryCreate(url, UriKind.Absolute, out parsedUrl) || parsedUrl.Scheme != Uri.UriSchemeHttps ||
-                !string.Equals(parsedUrl.Host, "github.com", StringComparison.OrdinalIgnoreCase) ||
-                !url.StartsWith("https://github.com/" + repo + "/releases/download/", StringComparison.OrdinalIgnoreCase))
+                !string.Equals(parsedUrl.Host, expectedHost, StringComparison.OrdinalIgnoreCase) ||
+                !url.StartsWith(expectedPrefix, StringComparison.OrdinalIgnoreCase))
                 return new Dictionary<string, object> { { "ok", false }, { "error", "O link do arquivo da release nao e valido." } };
 
             string filename = Path.GetFileName(Json.Str(Json.Opt(selected, "name"), ""));

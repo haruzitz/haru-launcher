@@ -1063,6 +1063,26 @@ class ProfileTests
               Json.Bool(Json.Opt(smUpdEmpty, "ok"), false),
               "Mods.Seen persists both pw: and gm: IDs and SixMods archive/update guards work");
 
+        // Regression test 16: actiVIty (activity.wtf/api/builds) catalog parser
+        var parseActMethod = typeof(Catalog).GetMethod("ParseActivity", BindingFlags.Static | BindingFlags.NonPublic);
+        string actJson = @"{""builds"":[
+          {""id"":""clancy-larp"",""name"":""clancy-larp"",""author"":""ka1qux"",""rank"":2,""status"":""Playable"",""verified"":true,""vendors"":[""nvidia"",""amd""],""os"":""windows"",""repo"":""ka1qux/clancy-larp"",""repoHost"":""github"",""repoUrl"":""https://github.com/ka1qux/clancy-larp"",""summary"":""Clancy summary"",""metrics"":{""fps"":20.9,""stability"":82.0,""graphics"":79.0},""score"":{""value"":82,""exact"":81.6},""benchmark"":{""avgFps"":20.9,""gpu"":""RTX 5050 Laptop""}},
+          {""id"":""victory-bogdy"",""name"":""VIctory Bogdy"",""author"":""ByBogdy"",""rank"":3,""status"":""Playable"",""verified"":true,""vendors"":[""nvidia"",""amd""],""os"":""windows"",""repo"":""victory-bogdy/victory-bogdy"",""repoHost"":""gitea"",""repoUrl"":""https://git.victorybogdy.com/victory-bogdy/victory-bogdy"",""summary"":""Bogdy summary"",""metrics"":{""fps"":21.6,""stability"":76.0,""graphics"":78.0},""score"":{""value"":81,""exact"":81.4}},
+          {""id"":""removed-one"",""name"":""RemovedPort"",""removedAt"":""2026-12-10T00:00:00Z""}
+        ]}";
+        var actList = (System.Collections.Generic.List<Map>)parseActMethod.Invoke(null, new object[] { actJson });
+        Check(actList != null && actList.Count == 2 &&
+              Json.Str(Json.Opt(actList[0], "id"), "") == "act-clancy-larp" &&
+              Json.Str(Json.Opt(actList[0], "source"), "") == "activity" &&
+              Json.Int(Json.Opt(actList[0], "score"), 0) == 82 &&
+              Json.Str(Json.Opt(actList[0], "installedId"), "") == "clancy" &&
+              Json.Str(Json.Opt(actList[0], "repo"), "") == "ka1qux/clancy-larp" &&
+              Json.Str(Json.Opt(actList[1], "id"), "") == "act-victory-bogdy" &&
+              Json.Str(Json.Opt(actList[1], "installedId"), "") == "victory-bogdy" &&
+              Json.Str(Json.Opt(actList[1], "repo"), "") == "" &&
+              Json.Str(Json.Opt(actList[1], "repoUrl"), "") == "https://git.victorybogdy.com/victory-bogdy/victory-bogdy",
+              "Catalog.ParseActivity parses activity.wtf builds, skips removed entries, and maps installedId/Gitea safely");
+
         Console.WriteLine("All HaruLauncher regression tests including external mod updates & VISE deployments passed");
     }
 }

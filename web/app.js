@@ -1014,6 +1014,7 @@ function renderBuilds() {
   const sourceInfo = [
     { id: 'buildwatch', label: 'BuildWatch' },
     { id: 'portwatch', label: 'PortWatch' },
+    { id: 'activity', label: 'actiVIty' },
     { id: 'haru', label: 'Destaques Six Apples' }
   ];
   const sourceGroups = sourceInfo
@@ -1034,7 +1035,7 @@ function renderBuilds() {
   const downloadPick = state.builds.filter(b => b.recommendationEligible && !installedIds.includes(b.id))
     .sort((a, b) => b.matchScore - a.matchScore)[0];
   const renderBuildCard = build => {
-    const sourceLabel = build.source === 'buildwatch' ? 'BuildWatch' : (build.source === 'portwatch' ? 'PortWatch' : (build.source === 'haru' ? 'Destaque Six Apples' : build.source || ''));
+    const sourceLabel = build.source === 'buildwatch' ? 'BuildWatch' : (build.source === 'portwatch' ? 'PortWatch' : (build.source === 'activity' ? 'actiVIty' : (build.source === 'haru' ? 'Destaque Six Apples' : build.source || '')));
     const vendors = (build.vendor || []).map(v => `<span class="badge vendor-${esc(v)}">${esc(vendorLabel(v))}</span>`).join('');
     const fps = build.fps ? Number(build.fps) : null;
     const metrics = [
@@ -1089,6 +1090,7 @@ function renderBuilds() {
                 ? '<button class="primary-btn small js-install">Instalar</button>'
                 : '<button class="ghost-btn small js-install">Página oficial</button>')}
         ${build.repoUrl ? `<a class="ghost-btn small" href="${esc(build.repoUrl)}" target="_blank" style="text-decoration:none">Repositorio</a>` : ''}
+        ${build.siteUrl ? `<a class="ghost-btn small" href="${esc(build.siteUrl)}" target="_blank" style="text-decoration:none">actiVIty</a>` : ''}
         ${build.videoUrl ? `<a class="ghost-btn small" href="${esc(build.videoUrl)}" target="_blank" style="text-decoration:none">Video</a>` : ''}
         ${isInstalled ? `<button class="primary-btn small js-play">Jogar</button>` : ''}
         ${installed && installed.previousVersion ? `<button class="ghost-btn small js-rollback">Voltar para ${esc(installed.previousVersion)}</button>` : ''}
@@ -1159,7 +1161,7 @@ function canInstallAndPlay(build) {
   const repo = String(build.repo || '').trim();
   const url = String(build.repoUrl || '').trim().replace(/\/$/, '');
   if (/^[a-z0-9_.-]+\/[a-z0-9_.-]+$/i.test(repo)) return true;
-  if (/^https:\/\/(?:github\.com|git\.larpcity\.xyz)\/[^/?#]+\/[^/?#]+/i.test(url)) return true;
+  if (/^https:\/\/(?:github\.com|git\.larpcity\.xyz|git\.victorybogdy\.com|git\.gtahub\.st|git\.leonida\.now|oceanport\.site)\/[^/?#]+\/[^/?#]+/i.test(url)) return true;
   return false;
 }
 

@@ -15,6 +15,8 @@ namespace HaruLauncher
         public const string PortWatchLabModsUrl = "https://portwatch-vi.xyz/api/lab/mods";
         public const string PortWatchBase = "https://portwatch-vi.xyz";
         public const string BuildWatchBase = "https://buildwatch.online";
+        public const string ActivityUrl = "https://activity.wtf/api/builds";
+        public const string ActivityBase = "https://activity.wtf";
 
         private static Dictionary<string, object> _buildsCache;
         private static DateTime _buildsCacheTime;
@@ -56,6 +58,14 @@ namespace HaruLauncher
                     List<Dictionary<string, object>> efforts = Json.List(Json.PathGetRaw(tracker, "efforts"));
                     if (communityBuilds == null)
                         builds = MergePortWatch(builds, efforts);
+                    online = true;
+                }
+
+                string activityRaw = Net.Get(ActivityUrl, 25000);
+                List<Dictionary<string, object>> activityBuilds = ParseActivity(activityRaw);
+                if (activityBuilds != null && activityBuilds.Count > 0)
+                {
+                    builds.AddRange(activityBuilds);
                     online = true;
                 }
 
@@ -253,6 +263,117 @@ namespace HaruLauncher
             catch (Exception ex)
             {
                 Log.Write("catalog.portwatch-community", ex.Message);
+                return null;
+            }
+        }
+
+        internal static List<Dictionary<string, object>> ParseActivity(string raw)
+        {
+            if (string.IsNullOrEmpty(raw)) return null;
+            try
+            {
+                Dictionary<string, object> root = Json.Obj(Json.Parse(raw));
+                List<Dictionary<string, object>> items = Json.List(Json.Opt(root, "builds"));
+                List<Dictionary<string, object>> result = new List<Dictionary<string, object>>();
+
+                foreach (Dictionary<string, object> item in items)
+                {
+                    if (item == null || item.Count == 0) continue;
+                    string removedAt = Json.Str(Json.Opt(item, "removedAt"), "");
+                    if (!string.IsNullOrEmpty(removedAt)) continue;
+
+                    string origId = Json.Str(Json.Opt(item, "id"), "");
+                    string name = Json.Str(Json.Opt(item, "name"), origId);
+                    if (string.IsNullOrEmpty(name)) continue;
+                    string rawId = Slug(string.IsNullOrEmpty(origId) ? name : origId);
+
+                    Dictionary<string, object> metrics = Json.Obj(Json.Opt(item, "metrics"));
+                    Dictionary<string, object> bench = Json.Obj(Json.Opt(item, "benchmark"));
+                    Dictionary<string, object> scoreObj = Json.Obj(Json.Opt(item, "score"));
+
+                    int scoreVal = Json.Int(Json.Opt(scoreObj, "value"), 0);
+                    if (scoreVal <= 0)
+                    {
+                        double exact = Json.Dbl(Json.Opt(scoreObj, "exact"), 0);
+                        if (exact > 0) scoreVal = (int)Math.Round(exact);
+                    }
+
+                    string repoUrl = Json.Str(Json.Opt(item, "repoUrl"), "");
+                    string repoHost = Json.Str(Json.Opt(item, "repoHost"), "").ToLowerInvariant();
+                    bool isGithub = repoHost == "github" ||
+                        repoUrl.IndexOf("github.com/", StringComparison.OrdinalIgnoreCase) >= 0;
+                    string rawRepo = Json.Opt(item, "repo") as string ?? "";
+                    if (isGithub && string.IsNullOrEmpty(rawRepo))
+                    {
+                        Match gm = Regex.Match(repoUrl, @"github\.com/([^/?#]+/[^/?#]+)", RegexOptions.IgnoreCase);
+                        if (gm.Success) rawRepo = gm.Groups[1].Value.TrimEnd('.');
+                    }
+
+                    Dictionary<string, object> entry = new Dictionary<string, object>();
+                    entry["id"] = "act-" + rawId;
+                    entry["name"] = name;
+                    entry["author"] = Json.Str(Json.Opt(item, "author"), "");
+                    entry["avatar"] = Json.Str(Json.Opt(item, "avatarUrl"), "");
+                    entry["source"] = "activity";
+                    entry["score"] = scoreVal;
+                    entry["sourceRank"] = Json.Int(Json.Opt(item, "rank"), result.Count + 1);
+                    entry["status"] = Json.Str(Json.Opt(item, "status"), "Playable");
+                    entry["verified"] = Json.Bool(Json.Opt(item, "verified"), false);
+                    entry["vendor"] = VendorList(Json.Opt(item, "vendors"));
+                    entry["os"] = Json.Str(Json.Opt(item, "os"), "windows");
+                    entry["repo"] = isGithub ? rawRepo : "";
+                    entry["repoUrl"] = repoUrl;
+                    entry["releasesUrl"] = Json.Str(Json.Opt(item, "releasesUrl"), "");
+                    entry["siteUrl"] = ActivityBase + "/build/" + Uri.EscapeDataString(string.IsNullOrEmpty(origId) ? rawId : origId);
+                    entry["summary"] = Json.Str(Json.Opt(item, "summary"), "");
+                    entry["updated"] = Json.Str(Json.Opt(item, "updatedAt"), "");
+
+                    object fpsVal = ParseMetric(metrics, "fps");
+                    if (fpsVal == null) fpsVal = ParseMetric(bench, "avgFps");
+                    entry["fps"] = fpsVal;
+                    entry["stability"] = ParseMetric(metrics, "stability");
+                    entry["graphics"] = ParseMetric(metrics, "graphics");
+                    entry["story"] = ParseMetric(metrics, "story");
+                    entry["testGpu"] = Json.Str(Json.Opt(bench, "gpu"), "");
+                    entry["pros"] = new List<string>();
+                    entry["cons"] = new List<string>();
+                    entry["orderFallback"] = result.Count;
+
+                    if (rawId == "clancy-larp" || rawId == "clancy")
+                        entry["installedId"] = "clancy";
+                    else if (rawId == "victory-bogdy")
+                        entry["installedId"] = "victory-bogdy";
+                    else if (rawId == "kelvaroq" || rawId == "kelvaroq-private")
+                    {
+                        entry["isKelvaroq"] = true;
+                        entry["installedId"] = Kelvaroq.BuildId;
+                        entry["downloadUrl"] = Kelvaroq.DownloadUrl;
+                        entry["docsUrl"] = Kelvaroq.DocsUrl;
+                        entry["gitUrl"] = Kelvaroq.GitUrl;
+                        entry["kelvaroqLocal"] = Kelvaroq.DetectStatus(false);
+                    }
+
+                    result.Add(entry);
+                }
+
+                result.Sort(delegate(Dictionary<string, object> a, Dictionary<string, object> b)
+                {
+                    int rankCmp = Json.Int(Json.Opt(a, "sourceRank"), 9999).CompareTo(Json.Int(Json.Opt(b, "sourceRank"), 9999));
+                    if (rankCmp != 0) return rankCmp;
+                    int scoreCmp = Json.Int(Json.Opt(b, "score"), 0).CompareTo(Json.Int(Json.Opt(a, "score"), 0));
+                    if (scoreCmp != 0) return scoreCmp;
+                    return Json.Int(Json.Opt(a, "orderFallback"), 0).CompareTo(Json.Int(Json.Opt(b, "orderFallback"), 0));
+                });
+                for (int i = 0; i < result.Count; i++)
+                {
+                    result[i]["sourceRank"] = i + 1;
+                    result[i].Remove("orderFallback");
+                }
+                return result;
+            }
+            catch (Exception ex)
+            {
+                Log.Write("catalog.activity", ex.Message);
                 return null;
             }
         }
