@@ -435,6 +435,25 @@ namespace HaruLauncher
             string r = (repo ?? "").Trim().TrimEnd('/');
             string u = (repoUrl ?? "").Trim();
 
+            bool repoUrlPointsElsewhere = false;
+            if (u.Length > 0)
+            {
+                try
+                {
+                    Uri rUri;
+                    if (Uri.TryCreate(u, UriKind.Absolute, out rUri))
+                    {
+                        string rHost = (rUri.Host ?? "").ToLowerInvariant();
+                        if (rHost.Length > 0 && rHost != "github.com" && rHost != "www.github.com" &&
+                            !rHost.EndsWith(".github.io", StringComparison.OrdinalIgnoreCase))
+                        {
+                            repoUrlPointsElsewhere = true;
+                        }
+                    }
+                }
+                catch { }
+            }
+
             if (r.Length > 0)
             {
                 if (r.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
@@ -445,7 +464,7 @@ namespace HaruLauncher
                 else
                 {
                     string[] segs = r.Split(new[] { '/' }, StringSplitOptions.RemoveEmptyEntries);
-                    if (segs.Length == 2 && !segs[0].Contains("."))
+                    if (segs.Length == 2 && !segs[0].Contains(".") && !repoUrlPointsElsewhere)
                     {
                         ghRepo = StripDotGit(segs[0]) + "/" + StripDotGit(segs[1]);
                         ApplyCanonicalMigrations(ref ghRepo, ref giteaHost, ref giteaOwnerRepo);
@@ -560,6 +579,7 @@ namespace HaruLauncher
         {
             int checkedCount = 0;
             int updatesAvailable = 0;
+            HashSet<string> resolvedByRepo = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             foreach (Dictionary<string, object> mod in List())
             {
@@ -585,6 +605,7 @@ namespace HaruLauncher
                         continue;
                     }
 
+                    resolvedByRepo.Add(id);
                     string tag = Json.Str(Json.Opt(release, "tag_name"), "");
                     Dictionary<string, object> best = Mods.SelectBestModAsset(release);
                     bool available = tag.Length > 0 && best != null &&
@@ -627,6 +648,7 @@ namespace HaruLauncher
                     if (smId <= 0) continue;
                     string id = Json.Str(Json.Opt(mod, "id"), "");
                     if (string.IsNullOrEmpty(id)) continue;
+                    if (resolvedByRepo.Contains(id)) continue;
                     checkedCount++;
                     string curVer = Json.Str(Json.Opt(mod, "version"), "");
                     Dictionary<string, object> upd;
@@ -708,25 +730,30 @@ namespace HaruLauncher
             }
 
             int smId = Json.Int(Json.Opt(entry, "sixmodsId"), 0);
-            if (smId > 0)
-            {
-                string smTitle = Json.Str(Json.Opt(entry, "name"), id);
-                string siteUrl = Json.Str(Json.Opt(entry, "siteUrl"), "");
-                return SixMods.OpenInstallWindow(smId, smTitle, siteUrl);
-            }
-
+            string smTitle = Json.Str(Json.Opt(entry, "name"), id);
+            string siteUrl = Json.Str(Json.Opt(entry, "siteUrl"), "");
             string repo = Json.Str(Json.Opt(entry, "repo"), "");
             string repoUrl = Json.Str(Json.Opt(entry, "repoUrl"), "");
+
             if (string.IsNullOrEmpty(repo) && string.IsNullOrEmpty(repoUrl))
             {
+                if (smId > 0)
+                    return SixMods.OpenInstallWindow(smId, smTitle, siteUrl);
                 res["error"] = "Este mod local não possui repositório vinculado para atualização.";
                 return res;
             }
 
-            Dictionary<string, object> release = Mods.LatestReleaseAny(repo, repoUrl, true);
+            Dictionary<string, object> release = Mods.LatestReleaseAny(repo, repoUrl, false);
             Dictionary<string, object> best = Mods.SelectBestModAsset(release);
             if (release == null || best == null)
             {
+                release = Mods.LatestReleaseAny(repo, repoUrl, true);
+                best = Mods.SelectBestModAsset(release);
+            }
+            if (release == null || best == null)
+            {
+                if (smId > 0)
+                    return SixMods.OpenInstallWindow(smId, smTitle, siteUrl);
                 res["error"] = "Nenhum pacote compatível encontrado na release mais recente.";
                 return res;
             }
@@ -792,8 +819,10 @@ namespace HaruLauncher
                         }
                         Paths.Ensure(payload);
 
-                        if (assetName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
-                            Net.ExtractZip(archive, payload, null);
+                        string ext = (Path.GetExtension(archive) ?? "").ToLowerInvariant();
+                        if (ext == ".zip" || ext == ".7z" || ext == ".rar" || ext == ".tgz" ||
+                            archive.EndsWith(".tar.gz", StringComparison.OrdinalIgnoreCase))
+                            Net.ExtractArchive(archive, payload);
                         else
                             File.Copy(archive, Path.Combine(payload, safeAsset), true);
 
@@ -860,6 +889,83 @@ namespace HaruLauncher
             res["version"] = tag;
             res["jobId"] = job.Id;
             res["message"] = "Atualizando '" + modName + "' para " + tag + "…";
+            return res;
+        }
+
+        public static Dictionary<string, object> UpdateAll()
+        {
+            Dictionary<string, object> res = new Dictionary<string, object>();
+            res["ok"] = false;
+            try { Builds.RequireGameClosed(); }
+            catch (IOException ex) { res["error"] = ex.Message; return res; }
+
+            DateTime lastCheck;
+            lock (UpdateLock) { lastCheck = _lastUpdateCheck; }
+            if (lastCheck == DateTime.MinValue)
+                CheckUpdates(false);
+
+            List<Dictionary<string, object>> currentList = List();
+            int started = 0;
+            int failed = 0;
+            int manualOnly = 0;
+            List<string> updatedIds = new List<string>();
+            List<string> errors = new List<string>();
+
+            foreach (Dictionary<string, object> mod in currentList)
+            {
+                if (!Json.Bool(Json.Opt(mod, "updateAvailable"), false)) continue;
+                if (string.Equals(Json.Str(Json.Opt(mod, "updateState"), ""), "downloading", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                string id = Json.Str(Json.Opt(mod, "id"), "");
+                string name = Json.Str(Json.Opt(mod, "name"), id);
+                string repo = Json.Str(Json.Opt(mod, "repo"), "");
+                string repoUrl = Json.Str(Json.Opt(mod, "repoUrl"), "");
+                int smId = Json.Int(Json.Opt(mod, "sixmodsId"), 0);
+
+                if (string.IsNullOrEmpty(repo) && string.IsNullOrEmpty(repoUrl) && smId > 0)
+                {
+                    manualOnly++;
+                    continue;
+                }
+
+                Dictionary<string, object> r = UpdateMod(id);
+                if (Json.Bool(Json.Opt(r, "ok"), false))
+                {
+                    started++;
+                    updatedIds.Add(id);
+                }
+                else
+                {
+                    failed++;
+                    string err = Json.Str(Json.Opt(r, "error"), "Falha desconhecida");
+                    errors.Add(name + ": " + err);
+                }
+            }
+
+            string msg;
+            if (started == 0 && failed == 0 && manualOnly == 0)
+                msg = "Todos os mods já estão atualizados!";
+            else if (started == 0 && failed == 0 && manualOnly > 0)
+                msg = manualOnly + " mod(s) do GTA6-Mods.fr precisam ser atualizados individualmente pela página do mod.";
+            else if (started > 0)
+            {
+                msg = "Atualizando " + started + " mod(s) em segundo plano…";
+                if (failed > 0) msg += " (" + failed + " erro(s))";
+                if (manualOnly > 0) msg += " (" + manualOnly + " manual(is) do GTA6-Mods.fr)";
+            }
+            else
+                msg = "Falha ao iniciar atualização dos mods (" + string.Join("; ", errors.ToArray()) + ")";
+
+            res["ok"] = started > 0 || failed == 0;
+            res["started"] = started;
+            res["failed"] = failed;
+            res["manualOnly"] = manualOnly;
+            res["updatedIds"] = updatedIds.ToArray();
+            res["errors"] = errors.ToArray();
+            res["message"] = msg;
+            if (failed > 0 && started == 0) res["error"] = msg;
+            res["mods"] = List();
             return res;
         }
 

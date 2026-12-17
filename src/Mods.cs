@@ -11,6 +11,7 @@ namespace HaruLauncher
     {
         private static List<Dictionary<string, object>> _catalogCache;
         private static DateTime _catalogTime;
+        private static DateTime _ghApiCooldownUntil = DateTime.MinValue;
         private static readonly object Sync = new object();
 
         // ------------------------------------------------------------------ Seen / New Mods tracking (PortWatch VI + GTA6-Mods.fr)
@@ -539,25 +540,36 @@ namespace HaruLauncher
         {
             try
             {
-                string path = Path.Combine(Paths.Cache, "gh-" + repo.Replace('/', '_') + ".json");
-                if (!forceRefresh && File.Exists(path))
+                string path = Path.Combine(Paths.Ensure(Paths.Cache), "gh-" + repo.Replace('/', '_') + ".json");
+                if (File.Exists(path))
                 {
                     FileInfo info = new FileInfo(path);
-                    if (DateTime.Now - info.LastWriteTime < TimeSpan.FromHours(3))
-                        return Json.Obj(Json.Parse(File.ReadAllText(path)));
+                    TimeSpan age = DateTime.Now - info.LastWriteTime;
+                    if ((!forceRefresh && age < TimeSpan.FromHours(3)) ||
+                        (forceRefresh && age >= TimeSpan.Zero && age < TimeSpan.FromSeconds(60)))
+                    {
+                        Dictionary<string, object> cached = Json.Obj(Json.Parse(File.ReadAllText(path)));
+                        if (cached.Count > 0 && (!forceRefresh || Json.Str(Json.Opt(cached, "tag_name"), "").Length > 0))
+                            return cached;
+                    }
                 }
 
-                string raw = Net.Get("https://api.github.com/repos/" + repo + "/releases/latest", 20000);
-                if (!string.IsNullOrEmpty(raw))
+                bool triedApi = false;
+                if (DateTime.UtcNow >= _ghApiCooldownUntil)
                 {
-                    object parsed = Json.Parse(raw);
-                    if (parsed != null && parsed is Dictionary<string, object>)
+                    triedApi = true;
+                    string raw = Net.Get("https://api.github.com/repos/" + repo + "/releases/latest", 20000);
+                    if (!string.IsNullOrEmpty(raw))
                     {
-                        Dictionary<string, object> map = Json.Obj(parsed);
-                        if (map.ContainsKey("tag_name"))
+                        object parsed = Json.Parse(raw);
+                        if (parsed != null && parsed is Dictionary<string, object>)
                         {
-                            File.WriteAllText(path, raw);
-                            return map;
+                            Dictionary<string, object> map = Json.Obj(parsed);
+                            if (map.ContainsKey("tag_name"))
+                            {
+                                File.WriteAllText(path, raw);
+                                return map;
+                            }
                         }
                     }
                 }
@@ -565,9 +577,9 @@ namespace HaruLauncher
                 Dictionary<string, object> htmlRel = ReleaseFromHtml(repo);
                 if (htmlRel != null)
                 {
+                    if (triedApi) _ghApiCooldownUntil = DateTime.UtcNow.AddMinutes(20);
                     try
                     {
-                        Paths.Ensure(Paths.Cache);
                         File.WriteAllText(path, Json.Serialize(htmlRel));
                     }
                     catch { }
@@ -596,7 +608,7 @@ namespace HaruLauncher
                     string assetsHtml = Net.Get("https://github.com/" + repo + "/releases/expanded_assets/" + tag, 20000);
                     if (!string.IsNullOrEmpty(assetsHtml))
                     {
-                        MatchCollection links = Regex.Matches(assetsHtml, "href=\"(/" + Regex.Escape(repo) + "/releases/download/[^\"]+)\"");
+                        MatchCollection links = Regex.Matches(assetsHtml, "href=\"(/" + Regex.Escape(repo) + "/releases/download/[^\"]+)\"", RegexOptions.IgnoreCase);
                         foreach (Match link in links)
                         {
                             string path = link.Groups[1].Value;
@@ -614,7 +626,7 @@ namespace HaruLauncher
 
                 if (assets.Count == 0)
                 {
-                    MatchCollection links = Regex.Matches(html, "href=\"(/" + Regex.Escape(repo) + "/releases/download/[^\"]+)\"");
+                    MatchCollection links = Regex.Matches(html, "href=\"(/" + Regex.Escape(repo) + "/releases/download/[^\"]+)\"", RegexOptions.IgnoreCase);
                     foreach (Match link in links)
                     {
                         string path = link.Groups[1].Value;

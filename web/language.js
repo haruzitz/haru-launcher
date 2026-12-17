@@ -301,6 +301,8 @@
     ["cancelando","Canceling"],
     ["concluído","Completed"],
     ["Verificar updates","Check updates"],
+    ["Atualizar tudo","Update all"],
+    ["⬆ Atualizar tudo","⬆ Update all"],
     ["+ Importar mod / URL","+ Import mod / URL"],
     ["Atualizado","Up to date"],
     ["Selecionar pasta","Select folder"],

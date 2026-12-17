@@ -272,6 +272,35 @@ namespace HaruLauncher
 
         // ------------------------------------------------------------------ Batch Update Check
 
+        public static bool IsRemoteNewer(string remoteVer, string localVer, string remoteMod, string localMod)
+        {
+            string rVer = (remoteVer ?? "").Trim();
+            string lVer = (localVer ?? "").Trim();
+            string rMod = (remoteMod ?? "").Trim();
+            string lMod = (localMod ?? "").Trim();
+
+            if (rVer.Length > 0 && lVer.Length > 0)
+            {
+                int cmp = Updates.CompareTags(rVer, lVer);
+                if (cmp > 0) return true;
+                if (cmp < 0) return false;
+            }
+            else if (rVer.Length > 0 && lVer.Length == 0)
+            {
+                return true;
+            }
+
+            if (rMod.Length > 0 && lMod.Length > 0 && !string.Equals(rMod, lMod, StringComparison.OrdinalIgnoreCase))
+            {
+                DateTime rDt, lDt;
+                if (DateTime.TryParse(rMod, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AdjustToUniversal, out rDt) &&
+                    DateTime.TryParse(lMod, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AdjustToUniversal, out lDt))
+                    return rDt > lDt;
+                return true;
+            }
+            return false;
+        }
+
         public static Dictionary<string, object> CheckInstalledUpdates()
         {
             Dictionary<string, object> res = new Dictionary<string, object>();
@@ -321,8 +350,7 @@ namespace HaruLauncher
                             string rMod = Json.Str(Json.Opt(remote, "modified"), "");
                             string lMod = Json.Str(Json.Opt(local, "remoteModified"), "");
 
-                            bool changed = (!string.IsNullOrEmpty(rVer) && !string.Equals(rVer, lVer, StringComparison.OrdinalIgnoreCase)) ||
-                                           (!string.IsNullOrEmpty(rMod) && !string.Equals(rMod, lMod, StringComparison.OrdinalIgnoreCase));
+                            bool changed = IsRemoteNewer(rVer, lVer, rMod, lMod);
                             if (changed)
                             {
                                 Dictionary<string, object> u = new Dictionary<string, object>();

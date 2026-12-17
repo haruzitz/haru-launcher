@@ -1182,6 +1182,18 @@ class ProfileTests
         LocalMods.NormalizeRepoSpec("", "https://git.gtahub.st/larp-more-better/larp-more-better/releases", out ngGh, out ngHost, out ngRepo);
         Check(ngGh == "" && ngHost == "git.gtahub.st" && ngRepo == "larp-more-better/larp-more-better",
               "NormalizeRepoSpec parses larp-more-better Gitea releases URL cleanly");
+        LocalMods.NormalizeRepoSpec("seven/homestead", "https://git.gtahub.st/seven/homestead", out ngGh, out ngHost, out ngRepo);
+        Check(ngGh == "" && ngHost == "git.gtahub.st" && ngRepo == "seven/homestead",
+              "NormalizeRepoSpec prefers non-GitHub repoUrl host when repo is short owner/name");
+
+        Check(!SixMods.IsRemoteNewer("7.3", "v7.3.1", "2026-12-17T05:37:15+00:00", "") &&
+              !SixMods.IsRemoteNewer("0.4.0", "v0.4.0", "2026-12-17T12:39:37+00:00", "") &&
+              !SixMods.IsRemoteNewer("0.2.0-rc.13", "v0.2.0-rc.13", "2026-12-17T15:22:08+00:00", "") &&
+              SixMods.IsRemoteNewer("1.2.0", "v1.1.0", "", ""),
+              "SixMods.IsRemoteNewer compares semantic tags and avoids false-positive downgrades or empty modified dates");
+        var updAllEmpty = LocalMods.UpdateAll();
+        Check(Json.Bool(Json.Opt(updAllEmpty, "ok"), false) && Json.Int(Json.Opt(updAllEmpty, "started"), -1) == 0,
+              "LocalMods.UpdateAll returns ok with 0 started when no updates are pending");
 
         Check(SixMods.NormalizeSiteUrl("https://gta6-mods.fr/pt/dexter-mod/", "dexter-mod") == "https://gta6-mods.fr/dexter-mod/",
               "SixMods.NormalizeSiteUrl resolves exact mod page URL without broken /pt/ prefix");

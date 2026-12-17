@@ -1984,6 +1984,17 @@ function renderLocalMods() {
       : tr('No mods installed yet — pick any mod on the Mods tab for 1-click install.', 'Nenhum mod instalado ainda — escolha qualquer mod na aba Mods para instalar automaticamente.');
   }
 
+  const btnUpdateAllMods = document.getElementById('btnUpdateAllMods');
+  if (btnUpdateAllMods) {
+    const updatable = allMods.filter(m => !!m.updateAvailable);
+    const allDownloading = updatable.length > 0 && updatable.every(m => m.updateState === 'downloading');
+    btnUpdateAllMods.hidden = updatable.length === 0;
+    btnUpdateAllMods.disabled = allDownloading;
+    btnUpdateAllMods.textContent = allDownloading
+      ? tr('Updating all…', 'Atualizando tudo…')
+      : ('⬆ ' + tr('Update all', 'Atualizar tudo') + ' (' + updatable.length + ')');
+  }
+
   const q = normalizeModSearch(document.getElementById('installedModSearch')?.value || '');
   const flt = document.getElementById('installedModFilter')?.value || '';
   let mods = allMods.slice();
@@ -2072,6 +2083,7 @@ function renderLocalMods() {
       const res = await api('/api/local-mods/update', { method: 'POST', body: { id: id } });
       toast(res.ok ? (res.message || 'Atualizando mod...') : (res.error || 'Falha ao atualizar.'), res.ok ? 'ok' : 'err');
       if (res.ok) startPolling();
+      else btn.disabled = false;
       setTimeout(loadLocalMods, 1200);
     };
   });
@@ -2141,6 +2153,26 @@ if (btnCheckModUpdates) {
       toast(tr('Failed to check mod updates.', 'Falha ao verificar atualizações dos mods.'), 'err');
     } finally {
       btnCheckModUpdates.disabled = false;
+    }
+  };
+}
+
+const btnUpdateAllMods = document.getElementById('btnUpdateAllMods');
+if (btnUpdateAllMods) {
+  btnUpdateAllMods.onclick = async () => {
+    btnUpdateAllMods.disabled = true;
+    try {
+      const res = await api('/api/local-mods/update-all', { method: 'POST', body: {} });
+      if (res && Array.isArray(res.mods)) {
+        state.localMods = res.mods;
+        renderLocalMods();
+      }
+      toast(res && (res.message || res.error) ? (res.message || res.error) : tr('Updating mods…', 'Atualizando mods…'), res && res.ok ? 'ok' : 'err');
+      if (res && Number(res.started || 0) > 0) startPolling();
+      setTimeout(loadLocalMods, 1200);
+    } catch (e) {
+      toast(tr('Failed to update mods.', 'Falha ao atualizar os mods.'), 'err');
+      btnUpdateAllMods.disabled = false;
     }
   };
 }
