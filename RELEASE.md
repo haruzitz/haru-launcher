@@ -1,8 +1,10 @@
-## Six Apples Launcher v1.0.42
+## Six Apples Launcher v1.0.43
 
 **English**
 
-Six Apples Launcher is now unified into a single open-source public repository (`haruzitz/haru-launcher`) with full C# / WebView2 / UI source code, automated regression tests, and signed Windows x64 releases (`SixApplesLauncherSetup.exe`):
+Six Apples Launcher's official public repository is now [`haruzitz/six-apples-launcher`](https://github.com/haruzitz/six-apples-launcher) (with automatic GitHub redirects from previous releases and seamless auto-updates) containing the full C# / WebView2 / UI source code, automated regression tests, and signed Windows x64 releases (`SixApplesLauncherSetup.exe`):
+
+- **Official Repository Renamed (`haruzitz/six-apples-launcher`):** Updated all repository URLs, installer metadata, auto-updater endpoints, and community links to `haruzitz/six-apples-launcher`.
 
 - **Updated Branding & Official Installer:** Renamed the official Windows x64 installer to `SixApplesLauncherSetup.exe` and cleaned remaining legacy text across the app and docs (with seamless automatic updates from previous versions).
 
@@ -14,7 +16,9 @@ Six Apples Launcher is now unified into a single open-source public repository (
 
 **Português**
 
-O Six Apples Launcher agora está unificado em um único repositório público com código-fonte completo (`haruzitz/haru-launcher`), suíte de testes automatizados e instalador Windows x64 assinado (`SixApplesLauncherSetup.exe`):
+O repositório público oficial do Six Apples Launcher agora é [`haruzitz/six-apples-launcher`](https://github.com/haruzitz/six-apples-launcher) (com redirecionamento automático do GitHub e atualização contínua para versões anteriores), reunindo o código-fonte completo em C# / WebView2 / UI, suíte de testes automatizados e instalador Windows x64 assinado (`SixApplesLauncherSetup.exe`):
+
+- **Novo Endereço Oficial (`haruzitz/six-apples-launcher`):** atualizados todos os links do repositório, metadados do instalador, endpoints de atualização automática e documentação para `haruzitz/six-apples-launcher`.
 
 - **Instalador Oficial & Marca Atualizada:** o instalador Windows x64 oficial agora se chama `SixApplesLauncherSetup.exe` e todas as referências restantes ao nome antigo foram atualizadas, mantendo atualização automática contínua para versões anteriores.
 

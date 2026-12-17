@@ -5,7 +5,7 @@ $head=(git rev-parse HEAD).Trim()
 if($Commit -and $head -ne $Commit){throw 'HEAD does not match requested Commit.'}
 if(git status --porcelain --untracked-files=normal){throw 'Working tree is not clean. Commit or stash source changes before publishing.'}
 $remote=git remote get-url origin
-if($remote -ne 'https://github.com/haruzitz/haru-launcher.git'){throw 'Unexpected origin remote'}
+if($remote -ne 'https://github.com/haruzitz/six-apples-launcher.git'){throw 'Unexpected origin remote'}
 git pull --ff-only origin main
 if($LASTEXITCODE){throw 'Cannot synchronize origin/main'}
 $head=(git rev-parse HEAD).Trim()

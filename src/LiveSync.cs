@@ -47,8 +47,8 @@ namespace HaruLauncher
         private static List<Dictionary<string, object>> _topActivePorts = new List<Dictionary<string, object>>();
         private static DateTime _communityFetchedUtc = DateTime.MinValue;
 
-        public const string PublicRepoUrl = "https://github.com/haruzitz/haru-launcher";
-        public const string PublicRepoSlug = "haruzitz/haru-launcher";
+        public const string PublicRepoUrl = "https://github.com/haruzitz/six-apples-launcher";
+        public const string PublicRepoSlug = "haruzitz/six-apples-launcher";
 
         public static long Revision { get { return Interlocked.Read(ref _revision); } }
 

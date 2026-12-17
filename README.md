@@ -5,7 +5,7 @@
 **From Brazil to the World 🇧🇷🌎 · Real-Time Live Sync for Every GTA VI PC Port**  
 **Do Brasil para o Mundo 🇧🇷🌎 · Vínculo em tempo real para qualquer port de GTA VI no PC**
 
-[**Download for Windows x64 (v1.0.42)**](https://github.com/haruzitz/haru-launcher/releases/latest/download/SixApplesLauncherSetup.exe) · [Releases & SHA-256](https://github.com/haruzitz/haru-launcher/releases/latest) · [Discord Community](https://discord.gg/YRrU96Wbh9) · [Português](#português) · [Build from Source](#build-from-source) · [Report a problem](https://github.com/haruzitz/haru-launcher/issues)
+[**Download for Windows x64 (v1.0.43)**](https://github.com/haruzitz/six-apples-launcher/releases/latest/download/SixApplesLauncherSetup.exe) · [Releases & SHA-256](https://github.com/haruzitz/six-apples-launcher/releases/latest) · [Discord Community](https://discord.gg/YRrU96Wbh9) · [Português](#português) · [Build from Source](#build-from-source) · [Report a problem](https://github.com/haruzitz/six-apples-launcher/issues)
 
 ![Six Apples Launcher Banner](screenshots/banner.png)
 
@@ -49,7 +49,7 @@ Switching between GTA VI PC compatibility ports shouldn't mean reconfiguring con
 ### Quick Start
 
 1. Requirements: **Windows 10 / 11 (64-bit)**, **.NET Framework 4.8**, and [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/).
-2. Download and run [**SixApplesLauncherSetup.exe**](https://github.com/haruzitz/haru-launcher/releases/latest/download/SixApplesLauncherSetup.exe).
+2. Download and run [**SixApplesLauncherSetup.exe**](https://github.com/haruzitz/six-apples-launcher/releases/latest/download/SixApplesLauncherSetup.exe).
 3. Select your local game folder (`game_scarlett_master.exe`) when prompted.
 4. Open **Builds**, pick any port, click **Install**, and hit **Play**!
 5. Click the globe icon (**PT / EN**) in the top bar at any time to switch between **English** and **Português**.

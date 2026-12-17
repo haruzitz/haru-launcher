@@ -10,7 +10,7 @@ namespace HaruLauncher
 {
     internal static class AppUpdate
     {
-        const string Base = "https://github.com/haruzitz/haru-launcher/releases/";
+        const string Base = "https://github.com/haruzitz/six-apples-launcher/releases/";
         static System.Threading.Timer watcher;
         internal static volatile bool Failed;
         static Form owner;

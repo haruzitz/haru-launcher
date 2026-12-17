@@ -11,7 +11,7 @@ O usuário fala português. O produto é o **Six Apples Launcher**, um launcher 
 - `src/Builds.cs`, `Catalog.cs`, `Downloads.cs`, `Updates.cs` e `Kelvaroq.cs` gerenciam fontes (BuildWatch, PortWatch VI, actiVIty, Six Apples Picks), download/extração universal, rollback e execução.
 - `src/LocalMods.cs`, `Mods.cs`, `SixMods.cs`, `Saves.cs`, `Settings.cs`, `LiveSync.cs`, `Achievements.cs`, `Essentials.cs` e `TrueKeys.cs` mantêm o **Live Sync** em tempo real entre todos os ports compatíveis, gerenciam a loja dupla de mods, conquistas locais e o runtime VISE (`0.7.1`, com `SanitizeViseNativeMap`).
 - `src/Optimizer.cs`, `PipelineProcess.cs` e `Benchmark.cs` gerenciam pré-compilação nativa multi-thread de pipelines/shaders, VRAM Guard, limpeza segura de RAM e diagnósticos do Crash Doctor (ViceCrash / ViceMon).
-- `src/AppUpdate.cs` consulta `https://github.com/haruzitz/haru-launcher/releases/latest/download/update.json` e valida a assinatura RSA contra `release/public.xml` e SHA-256 do instalador.
+- `src/AppUpdate.cs` consulta `https://github.com/haruzitz/six-apples-launcher/releases/latest/download/update.json` e valida a assinatura RSA contra `release/public.xml` e SHA-256 do instalador.
 - `build.ps1` enumera explicitamente os arquivos C#. Adicione fontes novas à lista antes de compilar.
 
 ## Verificação
@@ -21,7 +21,7 @@ O usuário fala português. O produto é o **Six Apples Launcher**, um launcher 
 
 ## Repositório único & publicação
 
-- Repositório público único: `https://github.com/haruzitz/haru-launcher.git` (`branch main`). Nunca faça `force-push` nem apague `.portwatch` (`portwatch-verify-fmhvslitgj1c`).
+- Repositório público único: `https://github.com/haruzitz/six-apples-launcher.git` (`branch main`). Nunca faça `force-push` nem apague `.portwatch` (`portwatch-verify-fmhvslitgj1c`).
 - Nunca adicione arquivos de runtime/pessoais no Git (`builds/`, `mods/`, `tools/`, `cache/`, `logs/`, `state/`, `backups/`, `game/`, `saves/shared/`, `haru-launcher.json`, `Haru Launcher.exe`).
 - A chave privada RSA local de atualização automática fica no container CSP do Windows `HaruLauncher-Updates-v1` (apenas a chave pública `release/public.xml` vai para o Git).
 - Para publicar uma nova versão do instalador (sempre partindo de uma árvore limpa na `main`): execute `powershell -ExecutionPolicy Bypass -File .\release\publish.ps1`. O script lê a versão em `update.json`, incrementa o patch, compila/ofusca/empacota `SixApplesLauncherSetup.exe` (< 95 MB), assina `update.json` + `SHA256SUMS`, faz commit e envia para `origin main`, acionando `.github/workflows/windows.yml` para criar o GitHub Release.
