@@ -55,6 +55,8 @@ namespace HaruLauncher
                 }
                 catch (ArgumentException) { }
             }
+            if (Kelvaroq.IsIsolatedTestRoot() && Environment.GetEnvironmentVariable("HARU_TEST_ALLOW_HOST_GAME") == "1")
+                return;
             foreach (string name in new[] { "clancy", "larp", "vodka", "kovak", "tequila", "MiniXS", "whiskey-hybrid", "whiskey-hybrid-compat", "Kelvaroq", "kelvaroq", "kelvaroq-cli", "kelvaroq-engine", "victory-amd", "victory", VodkaId })
                 foreach (var game in Process.GetProcessesByName(name))
                     using (game)
@@ -2354,6 +2356,8 @@ namespace HaruLauncher
                         psi.EnvironmentVariables["CLANCY_CACHE_DIR"] = Path.Combine(Paths.Builds, "clancy", "cache");
                         psi.EnvironmentVariables["CLANCY_DISPLAY_SIZE"] = "host";
                         psi.EnvironmentVariables["CLANCY_FSR_PATH"] = Path.Combine(Paths.Builds, "clancy", "bin", "fsr");
+                        if (string.IsNullOrEmpty(psi.EnvironmentVariables["CLANCY_PIPELINE_HOLD"]))
+                            psi.EnvironmentVariables["CLANCY_PIPELINE_HOLD"] = "drawn";
                         if (metricsFile.Length > 0) psi.EnvironmentVariables["CLANCY_METRICS"] = metricsFile;
                     }
                 }

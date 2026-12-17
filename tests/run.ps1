@@ -18,5 +18,6 @@ foreach ($zip in 'gta6-discord-rpc-windows-x64.zip','VISE-Runner-Bundle-0.5.2-wi
 & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo "/out:$work\ProfileTests.exe" "/r:$exe" "/r:System.IO.Compression.FileSystem.dll" "$PSScriptRoot\ProfileTests.cs"
 if ($LASTEXITCODE) { throw "Smoke build failed" }
 if (Get-Process -Name 'vodka*','larp*' -ErrorAction SilentlyContinue) { throw "Close the game first" }
+$env:HARU_TEST_ALLOW_HOST_GAME = '1'
 & "$work\ProfileTests.exe"
 if ($LASTEXITCODE) { throw "Smoke failed ($work)" }
