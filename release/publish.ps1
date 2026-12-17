@@ -15,9 +15,9 @@ $v=[version]$last.version
 $next="$($v.Major).$($v.Minor).$($v.Build+1)"
 & ./release/package.ps1 -Version $next
 & ./release/sign.ps1 -Version $next
-git add -- HaruLauncherSetup.exe SHA256SUMS update.json icon.png
+git add -- SixApplesLauncherSetup.exe SHA256SUMS update.json icon.png
 if($LASTEXITCODE){throw 'Staging failed'}
-git commit -m "Six Apples Launcher v$next" -- HaruLauncherSetup.exe SHA256SUMS update.json icon.png
+git commit -m "Six Apples Launcher v$next" -- SixApplesLauncherSetup.exe SHA256SUMS update.json icon.png
 if($LASTEXITCODE){throw 'Release commit failed'}
 git push origin main
 if($LASTEXITCODE){throw 'Publication failed'}

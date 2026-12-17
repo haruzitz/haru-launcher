@@ -880,7 +880,7 @@ namespace HaruLauncher
                 ForeColor = Color.FromArgb(236, 236, 244),
                 Font = new Font("Segoe UI", 9.5f, FontStyle.Regular),
                 TextAlign = ContentAlignment.MiddleLeft,
-                Text = "Clique em Download na página abaixo (e confirme a verificação, se aparecer) para instalar '" + _modTitle + "' automaticamente no Haru Launcher."
+                Text = "Clique em Download na página abaixo (e confirme a verificação, se aparecer) para instalar '" + _modTitle + "' automaticamente no Six Apples Launcher."
             };
 
             _progress = new ProgressBar

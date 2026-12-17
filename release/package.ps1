@@ -50,6 +50,6 @@ $Version.ToString() | Set-Content "$stage/haru.version" -Encoding ascii
 "[Build]`nVersion=$Version" | Set-Content .pack/version.ini -Encoding ascii
 & "$HOME\AppData\Local\Programs\Inno Setup 6\ISCC.exe" /Qp release/Haru.iss
 if($LASTEXITCODE){throw 'Installer failed'}
-Get-FileHash HaruLauncherSetup.exe
+Get-FileHash SixApplesLauncherSetup.exe
 
 

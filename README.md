@@ -5,7 +5,7 @@
 **From Brazil to the World 🇧🇷🌎 · Real-Time Live Sync for Every GTA VI PC Port**  
 **Do Brasil para o Mundo 🇧🇷🌎 · Vínculo em tempo real para qualquer port de GTA VI no PC**
 
-[**Download for Windows x64 (v1.0.41)**](https://github.com/haruzitz/haru-launcher/releases/latest/download/HaruLauncherSetup.exe) · [Releases & SHA-256](https://github.com/haruzitz/haru-launcher/releases/latest) · [Discord Community](https://discord.gg/YRrU96Wbh9) · [Português](#português) · [Build from Source](#build-from-source) · [Report a problem](https://github.com/haruzitz/haru-launcher/issues)
+[**Download for Windows x64 (v1.0.42)**](https://github.com/haruzitz/haru-launcher/releases/latest/download/SixApplesLauncherSetup.exe) · [Releases & SHA-256](https://github.com/haruzitz/haru-launcher/releases/latest) · [Discord Community](https://discord.gg/YRrU96Wbh9) · [Português](#português) · [Build from Source](#build-from-source) · [Report a problem](https://github.com/haruzitz/haru-launcher/issues)
 
 ![Six Apples Launcher Banner](screenshots/banner.png)
 
@@ -49,7 +49,7 @@ Switching between GTA VI PC compatibility ports shouldn't mean reconfiguring con
 ### Quick Start
 
 1. Requirements: **Windows 10 / 11 (64-bit)**, **.NET Framework 4.8**, and [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/).
-2. Download and run [**HaruLauncherSetup.exe**](https://github.com/haruzitz/haru-launcher/releases/latest/download/HaruLauncherSetup.exe).
+2. Download and run [**SixApplesLauncherSetup.exe**](https://github.com/haruzitz/haru-launcher/releases/latest/download/SixApplesLauncherSetup.exe).
 3. Select your local game folder (`game_scarlett_master.exe`) when prompted.
 4. Open **Builds**, pick any port, click **Install**, and hit **Play**!
 5. Click the globe icon (**PT / EN**) in the top bar at any time to switch between **English** and **Português**.
@@ -57,7 +57,7 @@ Switching between GTA VI PC compatibility ports shouldn't mean reconfiguring con
 ### Build from Source
 
 ```powershell
-# Compile Haru Launcher.exe (.NET Framework 4.x csc.exe + WebView2 SDK)
+# Compile the launcher (.NET Framework 4.x csc.exe + WebView2 SDK)
 .\build.ps1
 
 # Run full isolated regression test suite

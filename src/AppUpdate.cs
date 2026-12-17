@@ -57,15 +57,15 @@ namespace HaruLauncher
                 bool en=Convert.ToString(Config.Get("ui.language","en"))=="en";
                 bool ok=(bool)form.Invoke(new Func<bool>(delegate {
                     return MessageBox.Show(form,(en?"Download and install Six Apples ":"Baixar e instalar o Six Apples ")+version+
-                        (en?"? Finish any downloads first. Haru will close.":"? Termine os downloads antes. O Haru será fechado."),
+                        (en?"? Finish any downloads first. Six Apples will close.":"? Termine os downloads antes. O Six Apples será fechado."),
                         "Six Apples",MessageBoxButtons.YesNo,MessageBoxIcon.Information)==DialogResult.Yes;
                 }));
                 if (!ok) return;
                 Builds.RequireGameClosed();
-                string dest=Path.Combine(Path.GetTempPath(),"Haru-"+Guid.NewGuid().ToString("N")+".exe");
+                string dest=Path.Combine(Path.GetTempPath(),"SixApples-"+Guid.NewGuid().ToString("N")+".exe");
                 using(var client=new WebClient()) {
-                    client.Headers["User-Agent"]="HaruLauncher";
-                    client.DownloadFile(Base+"download/v"+version+"/HaruLauncherSetup.exe",dest);
+                    client.Headers["User-Agent"]="SixApplesLauncher";
+                    client.DownloadFile(Base+"download/v"+version+"/SixApplesLauncherSetup.exe",dest);
                 }
                 using(var file=File.OpenRead(dest))
                 using(var sha=SHA256.Create()) {
