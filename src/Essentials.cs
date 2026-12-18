@@ -296,9 +296,10 @@ public static class Essentials {
             bool hasGtm=File.Exists(Path.Combine(bin,"mods","GTM_Host.dll"));
             bool hasViceMon=File.Exists(Path.Combine(pDir,"ViceMon.asi"));
             bool hasMenyoo=File.Exists(Path.Combine(bin,"mods","MenyooDX12.dll"));
-            bool needViceHookOverlay=!hasGtm&&!hasViceMon&&!hasMenyoo&&
+            bool needLuauOverlay=File.Exists(Path.Combine(bin,"scripts","vi_emotes.luau"));
+            bool needViceHookOverlay=needLuauOverlay||(!hasGtm&&!hasViceMon&&!hasMenyoo&&
                 (File.Exists(Path.Combine(pDir,"LeonidaVoices.asi"))||
-                 File.Exists(Path.Combine(pDir,"VicePhone.asi")));
+                 File.Exists(Path.Combine(pDir,"VicePhone.asi"))));
             bool disableOverlay=!needViceHookOverlay&&
                 (hasGtm||hasViceMon||hasMenyoo||!File.Exists(Path.Combine(pDir,"vise-menu.asi")));
             bool needLuauScripts=File.Exists(Path.Combine(pDir,"vise-luau.asi"))&&
