@@ -415,7 +415,7 @@ namespace HaruLauncher
                     {
                         Net.ExtractZip(archivePath, payload, null);
                     }
-                    else if (ext == ".asi" || ext == ".dll")
+                    else if (ext == ".asi" || ext == ".dll" || ext == ".luau")
                     {
                         File.Copy(archivePath, Path.Combine(payload, Path.GetFileName(archivePath)), true);
                     }
@@ -602,7 +602,7 @@ namespace HaruLauncher
             if (string.IsNullOrEmpty(name)) return false;
             string low = name.ToLowerInvariant();
             return low.EndsWith(".zip") || low.EndsWith(".rar") || low.EndsWith(".7z") ||
-                   low.EndsWith(".asi") || low.EndsWith(".dll");
+                   low.EndsWith(".asi") || low.EndsWith(".dll") || low.EndsWith(".luau");
         }
 
         private static string ExtractSubCategory(Dictionary<string, object> item)
@@ -904,6 +904,7 @@ namespace HaruLauncher
             Controls.Add(bar);
 
             Shown += delegate { InitWeb(); };
+            FormClosed += delegate { try { if (_web != null) _web.Dispose(); } catch { } };
         }
 
         private async void InitWeb()
@@ -912,10 +913,33 @@ namespace HaruLauncher
             _navStarted = true;
             try
             {
-                string userData = Path.Combine(Paths.State, "webview");
-                Paths.Ensure(userData);
-                CoreWebView2Environment env = await CoreWebView2Environment.CreateAsync(null, userData, new CoreWebView2EnvironmentOptions());
-                await _web.EnsureCoreWebView2Async(env);
+                CoreWebView2Environment env = LauncherForm.SharedWebViewEnv;
+                if (env != null)
+                {
+                    bool needIsolated = false;
+                    try
+                    {
+                        await _web.EnsureCoreWebView2Async(env);
+                    }
+                    catch
+                    {
+                        needIsolated = true;
+                    }
+                    if (needIsolated)
+                    {
+                        string isoDir = Path.Combine(Paths.State, "webview-sixmods");
+                        Paths.Ensure(isoDir);
+                        CoreWebView2Environment fallbackEnv = await CoreWebView2Environment.CreateAsync(null, isoDir, new CoreWebView2EnvironmentOptions());
+                        await _web.EnsureCoreWebView2Async(fallbackEnv);
+                    }
+                }
+                else
+                {
+                    string isoDir = Path.Combine(Paths.State, "webview-sixmods");
+                    Paths.Ensure(isoDir);
+                    env = await CoreWebView2Environment.CreateAsync(null, isoDir, new CoreWebView2EnvironmentOptions());
+                    await _web.EnsureCoreWebView2Async(env);
+                }
                 if (IsDisposed || _web.CoreWebView2 == null) return;
 
                 _web.CoreWebView2.DownloadStarting += OnDownloadStarting;
@@ -931,6 +955,7 @@ namespace HaruLauncher
             }
             catch (Exception ex)
             {
+                Log.Write("sixmods.webview", ex.ToString());
                 SetStatus("Erro ao abrir navegador embutido: " + ex.Message);
             }
         }

@@ -10,6 +10,7 @@ namespace HaruLauncher
     public class LauncherForm : Form
     {
         private static LauncherForm _instance;
+        internal static CoreWebView2Environment SharedWebViewEnv;
         private WebView2 _web;
         private PictureBox _loading;
         private Panel _gameModePanel;
@@ -176,6 +177,7 @@ namespace HaruLauncher
                 string userData = Path.Combine(Paths.State, "webview");
                 Paths.Ensure(userData);
                 CoreWebView2Environment env = await CoreWebView2Environment.CreateAsync(null, userData, new CoreWebView2EnvironmentOptions("--autoplay-policy=no-user-gesture-required"));
+                SharedWebViewEnv = env;
                 await _web.EnsureCoreWebView2Async(env);
                 ShowUi(port);
             }
