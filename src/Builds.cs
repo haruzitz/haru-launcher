@@ -2729,25 +2729,25 @@ namespace HaruLauncher
                             psi.EnvironmentVariables["BOGDY_HOST_MAX_WAVE"] = "32";
                             psi.EnvironmentVariables["BOGDY_DSTORAGE_STAGING_MB"] = "256";
                             psi.EnvironmentVariables["BOGDY_DSTORAGE_WORKERS"] = Math.Max(2, Math.Min(4, Environment.ProcessorCount / 3)).ToString();
-                            psi.EnvironmentVariables["BOGDY_DSTORAGE_PRIORITY"] = "normal";
+                            psi.EnvironmentVariables["BOGDY_DSTORAGE_PRIORITY"] = "above";
                             psi.EnvironmentVariables["BOGDY_DSTORAGE_YIELD_MS"] = "4";
                             psi.EnvironmentVariables["BOGDY_THIN_BOOST"] = "highest";
                             psi.EnvironmentVariables["BOGDY_THIN_REWRITE_BOOST"] = "1";
+                            psi.EnvironmentVariables["BOGDY_THIN_SLOW_MS"] = "30";
                             psi.EnvironmentVariables["BOGDY_OPT_VIEW_MIRROR"] = "1";
                             psi.EnvironmentVariables["BOGDY_OPT_RELEASE_HELD"] = "1";
                             psi.EnvironmentVariables["BOGDY_FEED_QUEUES"] = "1";
                             psi.EnvironmentVariables["BOGDY_CORE_THREADS"] = "main";
                             psi.EnvironmentVariables["BOGDY_COLD_SKIP"] = "1";
-                            psi.EnvironmentVariables["BOGDY_COPY_SLAB_REUSE"] = "0";
+                            psi.EnvironmentVariables.Remove("BOGDY_COPY_SLAB_REUSE");
                             psi.EnvironmentVariables["BOGDY_VRAM_TARGET_PCT"] = "88";
-                            psi.EnvironmentVariables["BOGDY_SUBRENDER_WORKERS"] = Environment.ProcessorCount >= 10 ? "5" : "4";
+                            psi.EnvironmentVariables["BOGDY_SUBRENDER_WORKERS"] = Environment.ProcessorCount >= 10 ? "6" : "4";
                             if (vramMb > 0 && vramMb <= 8704)
                             {
-                                psi.EnvironmentVariables["BOGDY_VRAM_TARGET_PCT"] = "80";
+                                psi.EnvironmentVariables["BOGDY_VRAM_TARGET_PCT"] = "85";
                                 psi.EnvironmentVariables["BOGDY_PIPELINE_FAMILY"] = "1";
                                 psi.EnvironmentVariables["BOGDY_PIPELINE_HOLD"] = "drawn";
                                 psi.EnvironmentVariables["VICTORY_VRAM_SAVING"] = "1";
-                                psi.EnvironmentVariables["VICTORY_QUAD_LEAN"] = "1";
                                 psi.EnvironmentVariables.Remove("BOGDY_KEPT_MIPS_MB");
                             }
                             else if (vramMb > 8704)

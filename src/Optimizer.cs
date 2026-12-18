@@ -942,6 +942,7 @@ namespace HaruLauncher
                     pressureSamples = 0;
                     SetHighResTimer(false);
                     SetLauncherEcoMode(false);
+                    LauncherForm.SetGameMode(false);
                 }
             }
         }
@@ -1034,6 +1035,7 @@ namespace HaruLauncher
                             BoostGameProcess(pid);
                             SetHighResTimer(true);
                             SetLauncherEcoMode(true);
+                            LauncherForm.SetGameMode(true);
                         }
                     }
                     else if (trackedPid != 0)
@@ -1286,9 +1288,9 @@ namespace HaruLauncher
                 else if (vramMb <= 8700)
                 {
                     cardBudgetMb = mode == "aggressive"
-                        ? Math.Max(5400, vramMb - 2142)
-                        : Math.Max(5800, vramMb - 1626);
-                    streamBudgetMb = mode == "aggressive" ? 2350 : 3050;
+                        ? Math.Max(5100, vramMb - 2600)
+                        : Math.Max(5500, vramMb - 2250);
+                    streamBudgetMb = mode == "aggressive" ? 2000 : 2400;
                 }
                 else if (vramMb <= 12800)
                 {

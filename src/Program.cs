@@ -176,7 +176,7 @@ namespace HaruLauncher
             {
                 string userData = Path.Combine(Paths.State, "webview");
                 Paths.Ensure(userData);
-                CoreWebView2Environment env = await CoreWebView2Environment.CreateAsync(null, userData, new CoreWebView2EnvironmentOptions("--autoplay-policy=no-user-gesture-required"));
+                CoreWebView2Environment env = await CoreWebView2Environment.CreateAsync(null, userData, new CoreWebView2EnvironmentOptions("--autoplay-policy=no-user-gesture-required --disable-gpu --disable-gpu-compositing"));
                 SharedWebViewEnv = env;
                 await _web.EnsureCoreWebView2Async(env);
                 ShowUi(port);
