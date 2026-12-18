@@ -1,8 +1,10 @@
-## Six Apples Launcher v1.0.44
+## Six Apples Launcher v1.0.45
 
 **English**
 
 Six Apples Launcher's official public repository is now [`haruzitz/six-apples-launcher`](https://github.com/haruzitz/six-apples-launcher) (with automatic GitHub redirects from previous releases and seamless auto-updates) containing the full C# / WebView2 / UI source code, automated regression tests, and signed Windows x64 releases (`SixApplesLauncherSetup.exe`):
+
+- **VIctory Bogdy 8 GB AMD VRAM & Streaming Fix:** Removed forced `BOGDY_MIP_BIAS=-0.5` (+40–60% texture VRAM bloat), aligned `BOGDY_VRAM_TARGET_PCT=88` and `BOGDY_SUBRENDER_WORKERS=6` with `v2.6.0`, and capped `BOGDY_DSTORAGE_WORKERS` (`Environment.ProcessorCount / 2`, 4–8) to stop main-thread CPU starvation and VRAM thrashing hitches.
 
 - **GTA6-Mods.fr Embedded Downloader Fix (`0x8007139F`):** Reuses the launcher's active WebView2 environment (with isolated fallback) so downloading mods directly from GTA6-Mods.fr opens and installs cleanly, plus direct `.luau` script download support.
 
@@ -19,6 +21,8 @@ Six Apples Launcher's official public repository is now [`haruzitz/six-apples-la
 **Português**
 
 O repositório público oficial do Six Apples Launcher agora é [`haruzitz/six-apples-launcher`](https://github.com/haruzitz/six-apples-launcher) (com redirecionamento automático do GitHub e atualização contínua para versões anteriores), reunindo o código-fonte completo em C# / WebView2 / UI, suíte de testes automatizados e instalador Windows x64 assinado (`SixApplesLauncherSetup.exe`):
+
+- **Correção de VRAM & Streaming AMD 8 GB no VIctory Bogdy:** removido `BOGDY_MIP_BIAS=-0.5` (que inflava texturas em +40–60%), alinhado `BOGDY_VRAM_TARGET_PCT=88` e `BOGDY_SUBRENDER_WORKERS=6` com a `v2.6.0`, e limitado `BOGDY_DSTORAGE_WORKERS` (`ProcessorCount / 2`, entre 4 e 8) para evitar sobrecarga de CPU e travamentos de streaming.
 
 - **Correção no Download do GTA6-Mods.fr (`0x8007139F`):** a janela embutida de download agora reutiliza o ambiente WebView2 principal (com fallback isolado) para evitar erro de estado ao baixar mods diretamente do site, além de suporte direto a arquivos `.luau`.
 

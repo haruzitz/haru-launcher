@@ -2716,7 +2716,7 @@ namespace HaruLauncher
                         ConfigureVodkaForProfileWithPrefix(psi, hwReport, buildRoot, bogdyPfx);
                         psi.EnvironmentVariables["BOGDY_CRASH_MINIDUMP"] = "1";
                         psi.EnvironmentVariables["BOGDY_PROMPTS"] = "auto";
-                        psi.EnvironmentVariables["BOGDY_MIP_BIAS"] = "-0.5";
+                        psi.EnvironmentVariables.Remove("BOGDY_MIP_BIAS");
                         psi.EnvironmentVariables["BOGDY_FSR_FG_PROXY"] = "0";
                         psi.EnvironmentVariables["BOGDY_FSR_FG_PACING_TUNING"] = "1";
                         psi.EnvironmentVariables["BOGDY_MOUSE_RAW_THREAD"] = "0";
@@ -2728,6 +2728,7 @@ namespace HaruLauncher
                         {
                             psi.EnvironmentVariables["BOGDY_HOST_MAX_WAVE"] = "32";
                             psi.EnvironmentVariables["BOGDY_DSTORAGE_STAGING_MB"] = "256";
+                            psi.EnvironmentVariables["BOGDY_DSTORAGE_WORKERS"] = Math.Max(4, Math.Min(8, Environment.ProcessorCount / 2)).ToString();
                             psi.EnvironmentVariables["BOGDY_DSTORAGE_PRIORITY"] = "above";
                             psi.EnvironmentVariables["BOGDY_DSTORAGE_YIELD_MS"] = "4";
                             psi.EnvironmentVariables["BOGDY_THIN_BOOST"] = "highest";
@@ -2737,8 +2738,8 @@ namespace HaruLauncher
                             psi.EnvironmentVariables["BOGDY_FEED_QUEUES"] = "1";
                             psi.EnvironmentVariables["BOGDY_CORE_THREADS"] = "main";
                             psi.EnvironmentVariables["BOGDY_COLD_SKIP"] = "1";
-                            psi.EnvironmentVariables["BOGDY_VRAM_TARGET_PCT"] = (vramMb > 0 && vramMb <= 8704) ? "80" : "88";
-                            psi.EnvironmentVariables["BOGDY_SUBRENDER_WORKERS"] = Environment.ProcessorCount >= 10 ? "5" : "4";
+                            psi.EnvironmentVariables["BOGDY_VRAM_TARGET_PCT"] = "88";
+                            psi.EnvironmentVariables["BOGDY_SUBRENDER_WORKERS"] = Environment.ProcessorCount >= 10 ? "6" : "4";
                             if (vramMb > 0 && vramMb <= 8704)
                             {
                                 psi.EnvironmentVariables["BOGDY_PIPELINE_FAMILY"] = "1";

@@ -5,7 +5,7 @@
 **From Brazil to the World 🇧🇷🌎 · Real-Time Live Sync for Every GTA VI PC Port**  
 **Do Brasil para o Mundo 🇧🇷🌎 · Vínculo em tempo real para qualquer port de GTA VI no PC**
 
-[**Download for Windows x64 (v1.0.44)**](https://github.com/haruzitz/six-apples-launcher/releases/latest/download/SixApplesLauncherSetup.exe) · [Releases & SHA-256](https://github.com/haruzitz/six-apples-launcher/releases/latest) · [Discord Community](https://discord.gg/YRrU96Wbh9) · [Português](#português) · [Build from Source](#build-from-source) · [Report a problem](https://github.com/haruzitz/six-apples-launcher/issues)
+[**Download for Windows x64 (v1.0.45)**](https://github.com/haruzitz/six-apples-launcher/releases/latest/download/SixApplesLauncherSetup.exe) · [Releases & SHA-256](https://github.com/haruzitz/six-apples-launcher/releases/latest) · [Discord Community](https://discord.gg/YRrU96Wbh9) · [Português](#português) · [Build from Source](#build-from-source) · [Report a problem](https://github.com/haruzitz/six-apples-launcher/issues)
 
 ![Six Apples Launcher Banner](screenshots/banner.png)
 
