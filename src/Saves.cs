@@ -629,6 +629,40 @@ namespace HaruLauncher
             catch { }
         }
 
+        internal static int EnsureConnectedStorageBlobs(string savesRoot)
+        {
+            if (string.IsNullOrEmpty(savesRoot) || !Directory.Exists(savesRoot)) return 0;
+            int repaired = 0;
+            try
+            {
+                foreach (string manifestPath in Directory.GetFiles(savesRoot, "manifest", SearchOption.AllDirectories))
+                {
+                    string vDir = Path.GetDirectoryName(manifestPath);
+                    if (string.IsNullOrEmpty(vDir)) continue;
+                    int blobCount = 0;
+                    while (File.Exists(Path.Combine(vDir, blobCount.ToString(CultureInfo.InvariantCulture))))
+                        blobCount++;
+                    if (blobCount <= 0) continue;
+
+                    string blobsPath = Path.Combine(vDir, "blobs");
+                    bool needsWrite = !File.Exists(blobsPath);
+                    if (!needsWrite)
+                    {
+                        try { needsWrite = new FileInfo(blobsPath).Length != 4; }
+                        catch { needsWrite = true; }
+                    }
+                    if (needsWrite)
+                    {
+                        byte[] rawCount = BitConverter.GetBytes((uint)blobCount);
+                        File.WriteAllBytes(blobsPath, rawCount);
+                        repaired++;
+                    }
+                }
+            }
+            catch (Exception ex) { Log.Write("saves.blobs", ex.Message); }
+            return repaired;
+        }
+
         private static void ClearSaveSlotsAcrossAllPorts()
         {
             List<string> roots = AllManagedDataRoots();
@@ -637,10 +671,70 @@ namespace HaruLauncher
                 string savesDir = Path.Combine(r, "saves");
                 if (Directory.Exists(savesDir))
                 {
-                    try { Directory.Delete(savesDir, true); } catch { }
+                    try
+                    {
+                        string preserved = Path.Combine(Paths.Ensure(Paths.Cache), "preserve-prof-" + Guid.NewGuid().ToString("N"));
+                        bool hasProf = SnapshotProfileSettings(savesDir, preserved);
+                        Directory.Delete(savesDir, true);
+                        Paths.Ensure(savesDir);
+                        if (hasProf) Net.CopyDirectory(preserved, savesDir);
+                        if (Directory.Exists(preserved)) { try { Directory.Delete(preserved, true); } catch { } }
+                    }
+                    catch { }
                 }
                 Paths.Ensure(savesDir);
             }
+        }
+
+        private static bool SnapshotProfileSettings(string savesDir, string destRoot)
+        {
+            if (string.IsNullOrEmpty(savesDir) || !Directory.Exists(savesDir)) return false;
+            try
+            {
+                string[] hits = Directory.GetDirectories(savesDir, "SettingsProfileSettings*", SearchOption.AllDirectories);
+                if (hits.Length == 0) return false;
+                bool copiedAny = false;
+                string normRoot = savesDir.TrimEnd('\\', '/');
+                foreach (string dir in hits)
+                {
+                    if (dir.Length <= normRoot.Length) continue;
+                    string rel = dir.Substring(normRoot.Length).TrimStart('\\', '/');
+                    if (rel.Length == 0) continue;
+                    Net.CopyDirectory(dir, Path.Combine(destRoot, rel));
+                    copiedAny = true;
+                }
+                return copiedAny;
+            }
+            catch { return false; }
+        }
+
+        private static bool SeedProfileSettingsFromPresetZip(string destRoot)
+        {
+            try
+            {
+                string seedZip = Path.Combine(PresetsDir, "prologo-reforma-casa.zip");
+                if (!File.Exists(seedZip)) seedZip = Path.Combine(PresetsDir, "prologo.zip");
+                if (!File.Exists(seedZip)) return false;
+                bool extractedAny = false;
+                using (ZipArchive archive = ZipFile.OpenRead(seedZip))
+                {
+                    foreach (ZipArchiveEntry entry in archive.Entries)
+                    {
+                        string rel = entry.FullName.Replace('\\', '/').TrimStart('/');
+                        if (rel.Length == 0 || rel.EndsWith("/") || rel.Contains("..")) continue;
+                        if (rel.IndexOf("SettingsProfileSettings", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                        if (rel.StartsWith("saves/", StringComparison.OrdinalIgnoreCase))
+                            rel = rel.Substring("saves/".Length);
+                        string outFile = Path.Combine(destRoot, rel.Replace('/', '\\'));
+                        Paths.Ensure(Path.GetDirectoryName(outFile));
+                        entry.ExtractToFile(outFile, true);
+                        extractedAny = true;
+                    }
+                }
+                if (extractedAny) EnsureConnectedStorageBlobs(destRoot);
+                return extractedAny;
+            }
+            catch { return false; }
         }
 
         private static List<string> AllManagedDataRoots()
@@ -701,23 +795,71 @@ namespace HaruLauncher
 
                 if (extracted == 0) throw new IOException("O arquivo ZIP não contém dados de save compatíveis.");
 
-                foreach (string targetRoot in AllManagedDataRoots())
+                string stageSaves = Path.Combine(stage, "saves");
+                EnsureConnectedStorageBlobs(stageSaves);
+
+                bool stageHasProfileSettings = Directory.Exists(stageSaves) &&
+                    Directory.GetDirectories(stageSaves, "SettingsProfileSettings*", SearchOption.AllDirectories).Length > 0;
+
+                string fallbackProfileDir = Path.Combine(stage, "_fallback_profile");
+                bool hasFallbackProfile = false;
+                List<string> allTargets = AllManagedDataRoots();
+                if (!stageHasProfileSettings)
+                {
+                    foreach (string root in allTargets)
+                    {
+                        if (SnapshotProfileSettings(Path.Combine(root, "saves"), fallbackProfileDir))
+                        {
+                            EnsureConnectedStorageBlobs(fallbackProfileDir);
+                            hasFallbackProfile = true;
+                            break;
+                        }
+                    }
+                    if (!hasFallbackProfile)
+                    {
+                        hasFallbackProfile = SeedProfileSettingsFromPresetZip(fallbackProfileDir);
+                    }
+                }
+
+                foreach (string targetRoot in allTargets)
                 {
                     foreach (string part in new[] { "saves", "storage" })
                     {
                         string stagePart = Path.Combine(stage, part);
                         if (!Directory.Exists(stagePart)) continue;
                         string dstPart = Path.Combine(targetRoot, part);
-                        if (part == "saves" && Directory.Exists(dstPart))
+                        if (part == "saves")
                         {
-                            Directory.Delete(dstPart, true);
+                            string localPreserved = Path.Combine(stage, "_local_prof_" + Guid.NewGuid().ToString("N"));
+                            bool hasLocalProf = !stageHasProfileSettings && SnapshotProfileSettings(dstPart, localPreserved);
+
+                            if (Directory.Exists(dstPart))
+                            {
+                                Directory.Delete(dstPart, true);
+                            }
+                            Paths.Ensure(dstPart);
+                            foreach (string f in Directory.GetFiles(stagePart, "*", SearchOption.AllDirectories))
+                            {
+                                string sub = f.Substring(stagePart.Length).TrimStart('\\');
+                                LiveSync.CopyFileShared(f, Path.Combine(dstPart, sub));
+                            }
+                            if (!stageHasProfileSettings)
+                            {
+                                if (hasLocalProf) Net.CopyDirectory(localPreserved, dstPart);
+                                else if (hasFallbackProfile) Net.CopyDirectory(fallbackProfileDir, dstPart);
+                            }
+                            EnsureConnectedStorageBlobs(dstPart);
+                            if (Directory.Exists(localPreserved)) { try { Directory.Delete(localPreserved, true); } catch { } }
                         }
-                        Paths.Ensure(dstPart);
-                        foreach (string f in Directory.GetFiles(stagePart, "*", SearchOption.AllDirectories))
+                        else
                         {
-                            string sub = f.Substring(stagePart.Length).TrimStart('\\');
-                            // Don't clobber graphics settings.xml if preset has empty settings
-                            LiveSync.CopyFileShared(f, Path.Combine(dstPart, sub));
+                            Paths.Ensure(dstPart);
+                            foreach (string f in Directory.GetFiles(stagePart, "*", SearchOption.AllDirectories))
+                            {
+                                string sub = f.Substring(stagePart.Length).TrimStart('\\');
+                                // Don't clobber graphics settings.xml if preset has empty settings
+                                LiveSync.CopyFileShared(f, Path.Combine(dstPart, sub));
+                            }
                         }
                     }
                 }

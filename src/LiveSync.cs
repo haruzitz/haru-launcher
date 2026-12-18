@@ -304,6 +304,7 @@ namespace HaruLauncher
                     {
                         savesMerged += HarvestSavesToVault(dataRoot, shared79);
                     }
+                    Saves.EnsureConnectedStorageBlobs(Path.Combine(shared79, "saves"));
 
                     // 3. Distribute Canonical Vault saves out to all non-running installed ports
                     bool gameRunning = Builds.GamePid != 0 || AnyRunnerProcessOpen();
