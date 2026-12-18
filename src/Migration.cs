@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Globalization;
 using System.IO;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -807,6 +808,22 @@ namespace HaruLauncher
                     return;
                 }
             }
+            if (string.Equals(family, "larp", StringComparison.OrdinalIgnoreCase))
+            {
+                foreach (Dictionary<string, object> b in installed)
+                {
+                    string bid = Json.Str(Json.Opt(b, "id"), "");
+                    string bexe = Json.Str(Json.Opt(b, "exe"), "");
+                    string bf = IdentifyPortFamily(bid, bexe);
+                    if (string.Equals(bf, "vodka", StringComparison.OrdinalIgnoreCase))
+                    {
+                        targetId = bid;
+                        displayName = Json.Str(Json.Opt(b, "name"), "VODKA");
+                        repoUrl = Json.Str(Json.Opt(b, "repoUrl"), "");
+                        return;
+                    }
+                }
+            }
 
             switch (family)
             {
@@ -871,26 +888,126 @@ namespace HaruLauncher
             catch { }
         }
 
+        private static string ComputeExeFingerprint(string exePath)
+        {
+            if (string.IsNullOrEmpty(exePath) || !File.Exists(exePath)) return "";
+            try
+            {
+                FileInfo fi = new FileInfo(exePath);
+                if (fi.Length <= 0) return "";
+                using (FileStream fs = new FileStream(exePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                using (SHA256 sha = SHA256.Create())
+                {
+                    byte[] hash = sha.ComputeHash(fs);
+                    StringBuilder sb = new StringBuilder(12);
+                    for (int i = 0; i < 6 && i < hash.Length; i++)
+                        sb.Append(hash[i].ToString("x2", CultureInfo.InvariantCulture));
+                    return fi.Length.ToString(CultureInfo.InvariantCulture) + "-" + sb.ToString();
+                }
+            }
+            catch { return ""; }
+        }
+
+        private static Dictionary<string, string> ReadVodkaLauncherConfig(string configPath)
+        {
+            if (string.IsNullOrEmpty(configPath) || !File.Exists(configPath)) return null;
+            try
+            {
+                Dictionary<string, object> raw = Json.Obj(Json.Parse(File.ReadAllText(configPath, Encoding.UTF8)));
+                if (raw == null || raw.Count == 0) return null;
+                string larpExe = Json.Str(Json.Opt(raw, "larpExe"), "");
+                string dataDir = Json.Str(Json.Opt(raw, "dataDir"), "");
+                string cacheDir = Json.Str(Json.Opt(raw, "cacheDir"), "");
+                if (string.IsNullOrEmpty(larpExe) && string.IsNullOrEmpty(dataDir) && string.IsNullOrEmpty(cacheDir))
+                    return null;
+
+                string rawConsole = Json.Str(Json.Opt(raw, "console"), "").Trim().ToLowerInvariant();
+                string consoleTarget = (rawConsole == "series-s" || rawConsole == "series-x") ? rawConsole : "";
+
+                Dictionary<string, string> cfg = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                cfg["configPath"] = NormalizeFullPath(configPath);
+                cfg["larpExe"] = larpExe.Length > 0 ? NormalizeFullPath(larpExe) : "";
+                cfg["dataDir"] = dataDir.Length > 0 ? NormalizeFullPath(dataDir) : "";
+                cfg["cacheDir"] = cacheDir.Length > 0 ? NormalizeFullPath(cacheDir) : "";
+                cfg["gameDir"] = NormalizeFullPath(Json.Str(Json.Opt(raw, "gameDir"), ""));
+                cfg["console"] = consoleTarget;
+                cfg["bindings"] = NormalizeFullPath(Json.Str(Json.Opt(raw, "bindings"), ""));
+                cfg["modsDir"] = NormalizeFullPath(Json.Str(Json.Opt(raw, "modsDir"), ""));
+                return cfg;
+            }
+            catch { return null; }
+        }
+
+        private static List<Dictionary<string, string>> FindVodkaLauncherConfigs()
+        {
+            List<Dictionary<string, string>> found = new List<Dictionary<string, string>>();
+            HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            List<string> roots = new List<string>();
+            string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+            string localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            if (!string.IsNullOrEmpty(appData)) roots.Add(appData);
+            if (!string.IsNullOrEmpty(localApp)) roots.Add(localApp);
+
+            List<string> candidates = new List<string>();
+            foreach (string r in roots)
+            {
+                if (!Directory.Exists(r)) continue;
+                foreach (string known in new[] { "vodka", "vodka-launcher", "com.vodka.launcher", "larp" })
+                    candidates.Add(Path.Combine(r, known, "launcher-config.json"));
+                try
+                {
+                    foreach (string sub in Directory.GetDirectories(r))
+                        candidates.Add(Path.Combine(sub, "launcher-config.json"));
+                }
+                catch { }
+            }
+
+            foreach (string c in candidates)
+            {
+                string norm = NormalizeFullPath(c);
+                if (norm.Length == 0 || !seen.Add(norm) || !File.Exists(norm)) continue;
+                Dictionary<string, string> cfg = ReadVodkaLauncherConfig(norm);
+                if (cfg != null) found.Add(cfg);
+            }
+            return found;
+        }
+
         private static string FindData79Root(string root, string family)
         {
-            string[] candidates =
+            return FindData79Root(root, family, "");
+        }
+
+        private static string FindData79Root(string root, string family, string dataDirHint)
+        {
+            List<string> candidates = new List<string>();
+            if (!string.IsNullOrEmpty(dataDirHint))
             {
-                Path.Combine(root, "data", "7952987A"),
-                Path.Combine(root, "7952987A"),
-                Path.Combine(root, "saves")
-            };
-            if (Directory.Exists(candidates[0]) && DirectoryHasSavesOrStorage(candidates[0]))
-                return candidates[0];
-            if (Directory.Exists(candidates[1]) && DirectoryHasSavesOrStorage(candidates[1]))
-                return candidates[1];
-            if (Directory.Exists(candidates[2]) && Directory.GetFiles(candidates[2], "*", SearchOption.AllDirectories).Length > 0)
-                return root;
+                string hint79 = Path.Combine(dataDirHint, "7952987A");
+                candidates.Add(hint79);
+                candidates.Add(dataDirHint);
+            }
+            candidates.Add(Path.Combine(root, "data", "7952987A"));
+            candidates.Add(Path.Combine(root, "7952987A"));
+
+            foreach (string cand in candidates)
+            {
+                if (Directory.Exists(cand) && DirectoryHasSavesOrStorage(cand))
+                    return cand;
+            }
+            string directSaves = Path.Combine(root, "saves");
+            try
+            {
+                if (Directory.Exists(directSaves) && Directory.GetFiles(directSaves, "*", SearchOption.AllDirectories).Length > 0)
+                    return root;
+            }
+            catch { }
 
             string localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             List<string> appDirs = new List<string>();
             if (!string.IsNullOrEmpty(family) && family != "other")
                 appDirs.Add(Path.Combine(localApp, family, "data", "7952987A"));
-            if (family == "vodka" || family == "larp" || family == "sixmoon" || family == "victory" || family == "darner" || family == "donnie")
+            if (family == "vodka" || family == "larp" || family == "sixmoon" || family == "victory" || family == "victory-bogdy" || family == "darner" || family == "donnie" || family == "whiskey" || family == "minixs")
                 appDirs.Add(Path.Combine(localApp, "larp", "data", "7952987A"));
 
             foreach (string ad in appDirs)
@@ -898,7 +1015,23 @@ namespace HaruLauncher
                 if (Directory.Exists(ad) && DirectoryHasSavesOrStorage(ad))
                     return ad;
             }
-            if (Directory.Exists(candidates[0])) return candidates[0];
+            foreach (string cand in candidates)
+            {
+                if (Directory.Exists(cand) && File.Exists(Path.Combine(cand, "settings.ini")))
+                    return cand;
+            }
+            foreach (string ad in appDirs)
+            {
+                if (Directory.Exists(ad) && File.Exists(Path.Combine(ad, "settings.ini")))
+                    return ad;
+            }
+            if (!string.IsNullOrEmpty(dataDirHint))
+            {
+                string hint79 = Path.Combine(dataDirHint, "7952987A");
+                if (Directory.Exists(hint79)) return hint79;
+            }
+            string fallback = Path.Combine(root, "data", "7952987A");
+            if (Directory.Exists(fallback)) return fallback;
             return "";
         }
 
@@ -918,45 +1051,102 @@ namespace HaruLauncher
             return false;
         }
 
-        private static string FindCacheRoot(string root, string family)
+        private static void MeasureExtraCache(string cacheDir, out int files, out long bytes)
         {
-            string c1 = Path.Combine(root, "cache");
-            if (HasAnyCacheFiles(c1)) return c1;
-            string c2 = Path.Combine(root, "bin", "cache");
-            if (HasAnyCacheFiles(c2)) return c2;
-            if (Directory.Exists(Path.Combine(root, "shaders")) || Directory.Exists(Path.Combine(root, "pipelines")))
-                return root;
-
-            string localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            List<string> fallbacks = new List<string>();
-            if (!string.IsNullOrEmpty(family) && family != "other")
-                fallbacks.Add(Path.Combine(localApp, family, "cache"));
-            if (family == "vodka" || family == "larp" || family == "sixmoon" || family == "victory" || family == "darner" || family == "donnie")
-                fallbacks.Add(Path.Combine(localApp, "larp", "cache"));
-
-            foreach (string fb in fallbacks)
+            files = 0;
+            bytes = 0;
+            if (string.IsNullOrEmpty(cacheDir) || !Directory.Exists(cacheDir)) return;
+            try
             {
-                if (HasAnyCacheFiles(fb)) return fb;
+                foreach (string f in Directory.GetFiles(cacheDir, "*", SearchOption.TopDirectoryOnly))
+                {
+                    string leaf = Path.GetFileName(f);
+                    if (leaf.EndsWith(".lock", StringComparison.OrdinalIgnoreCase) ||
+                        leaf.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    files++;
+                    try { bytes += new FileInfo(f).Length; } catch { }
+                }
+                foreach (string sub in Directory.GetDirectories(cacheDir))
+                {
+                    string subName = Path.GetFileName(sub).ToLowerInvariant();
+                    if (subName == "shaders" || subName == "pipelines" || subName == "dstorage" || subName == "images")
+                        continue;
+                    int sf; long sb;
+                    MeasureDir(sub, out sf, out sb);
+                    files += sf;
+                    bytes += sb;
+                }
             }
-            if (Directory.Exists(c1)) return c1;
-            return "";
+            catch { }
         }
 
-        private static bool HasAnyCacheFiles(string cacheDir)
+        private static long ScoreCacheCandidate(string cacheDir)
         {
-            if (string.IsNullOrEmpty(cacheDir) || !Directory.Exists(cacheDir)) return false;
-            foreach (string sub in new[] { "shaders", "pipelines", "dstorage", "images" })
+            if (string.IsNullOrEmpty(cacheDir) || !Directory.Exists(cacheDir)) return -1;
+            int shFiles, piFiles, imFiles, dsFiles, exFiles;
+            long shBytes, piBytes, imBytes, dsBytes, exBytes;
+            MeasureDir(Path.Combine(cacheDir, "shaders"), out shFiles, out shBytes);
+            MeasureDir(Path.Combine(cacheDir, "pipelines"), out piFiles, out piBytes);
+            MeasureDir(Path.Combine(cacheDir, "images"), out imFiles, out imBytes);
+            MeasureDir(Path.Combine(cacheDir, "dstorage"), out dsFiles, out dsBytes);
+            MeasureExtraCache(cacheDir, out exFiles, out exBytes);
+
+            int totalFiles = shFiles + piFiles + imFiles + dsFiles + exFiles;
+            if (totalFiles <= 0) return 0;
+
+            return ((long)shFiles + piFiles) * 1000L +
+                   ((shBytes + piBytes) > 0 ? 10000L : 0L) +
+                   (long)imFiles * 50L +
+                   (long)exFiles * 25L +
+                   (dsFiles > 0 ? 10L : 0L);
+        }
+
+        private static string FindCacheRoot(string root, string family)
+        {
+            return FindCacheRoot(root, family, "");
+        }
+
+        private static string FindCacheRoot(string root, string family, string cacheDirHint)
+        {
+            List<string> candidates = new List<string>();
+            HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            Action<string> addCand = delegate(string p)
             {
-                string p = Path.Combine(cacheDir, sub);
-                if (!Directory.Exists(p)) continue;
-                try
+                string norm = NormalizeFullPath(p);
+                if (norm.Length > 0 && !IsInsideSixApples(norm) && seen.Add(norm))
+                    candidates.Add(norm);
+            };
+
+            if (!string.IsNullOrEmpty(cacheDirHint)) addCand(cacheDirHint);
+            string c1 = Path.Combine(root, "cache");
+            addCand(c1);
+            addCand(Path.Combine(root, "bin", "cache"));
+            if (Directory.Exists(Path.Combine(root, "shaders")) || Directory.Exists(Path.Combine(root, "pipelines")))
+                addCand(root);
+
+            string localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            if (!string.IsNullOrEmpty(family) && family != "other")
+                addCand(Path.Combine(localApp, family, "cache"));
+            if (family == "vodka" || family == "larp" || family == "sixmoon" || family == "victory" || family == "victory-bogdy" || family == "darner" || family == "donnie" || family == "whiskey" || family == "minixs")
+                addCand(Path.Combine(localApp, "larp", "cache"));
+
+            string bestPath = "";
+            long bestScore = 0;
+            foreach (string cand in candidates)
+            {
+                long sc = ScoreCacheCandidate(cand);
+                if (sc > bestScore)
                 {
-                    if (Directory.GetFiles(p, "*", SearchOption.AllDirectories).Length > 0)
-                        return true;
+                    bestScore = sc;
+                    bestPath = cand;
                 }
-                catch { }
             }
-            return false;
+            if (!string.IsNullOrEmpty(bestPath)) return bestPath;
+            if (!string.IsNullOrEmpty(cacheDirHint) && Directory.Exists(cacheDirHint)) return NormalizeFullPath(cacheDirHint);
+            if (Directory.Exists(c1)) return NormalizeFullPath(c1);
+            return "";
         }
 
         private static List<string> FindUserModsInFolder(string root)
@@ -1000,6 +1190,19 @@ namespace HaruLauncher
             string saveBackupsOverride,
             string gamePathHint)
         {
+            return InspectDirectoryCandidate(folderPath, originType, originLabel, saveBackupsOverride, gamePathHint, "", "", "");
+        }
+
+        private static Dictionary<string, object> InspectDirectoryCandidate(
+            string folderPath,
+            string originType,
+            string originLabel,
+            string saveBackupsOverride,
+            string gamePathHint,
+            string cacheDirHint,
+            string dataDirHint,
+            string consoleHint)
+        {
             string full = NormalizeFullPath(folderPath);
             if (full.Length == 0 || !Directory.Exists(full) || IsInsideSixApples(full))
                 return null;
@@ -1016,12 +1219,33 @@ namespace HaruLauncher
                 }
             }
 
+            string localCfgPath = Path.Combine(full, "launcher-config.json");
+            Dictionary<string, string> localCfg = File.Exists(localCfgPath) ? ReadVodkaLauncherConfig(localCfgPath) : null;
+            if (localCfg != null)
+            {
+                if (string.IsNullOrEmpty(cacheDirHint) && localCfg.ContainsKey("cacheDir"))
+                    cacheDirHint = localCfg["cacheDir"];
+                if (string.IsNullOrEmpty(dataDirHint) && localCfg.ContainsKey("dataDir"))
+                    dataDirHint = localCfg["dataDir"];
+                if (string.IsNullOrEmpty(gamePathHint) && localCfg.ContainsKey("gameDir"))
+                    gamePathHint = localCfg["gameDir"];
+                if (string.IsNullOrEmpty(consoleHint) && localCfg.ContainsKey("console"))
+                    consoleHint = localCfg["console"];
+            }
+            if (!string.IsNullOrEmpty(cacheDirHint) && IsInsideSixApples(cacheDirHint)) cacheDirHint = "";
+            if (!string.IsNullOrEmpty(dataDirHint) && IsInsideSixApples(dataDirHint)) dataDirHint = "";
+
             string exePath = FindPortExecutable(full);
+            if (exePath.Length == 0 && localCfg != null && localCfg.ContainsKey("larpExe") &&
+                localCfg["larpExe"].Length > 0 && File.Exists(localCfg["larpExe"]) && !IsInsideSixApples(localCfg["larpExe"]))
+            {
+                exePath = localCfg["larpExe"];
+            }
             string family = IdentifyPortFamily(folderName, exePath);
             string suggestedId, suggestedName, suggestedRepo;
             CanonicalBuildMeta(family, folderName, out suggestedId, out suggestedName, out suggestedRepo);
 
-            string data79 = FindData79Root(full, family);
+            string data79 = FindData79Root(full, family, dataDirHint);
             int saveFiles = 0;
             long saveBytes = 0;
             string saveSummary = "";
@@ -1071,15 +1295,16 @@ namespace HaruLauncher
                 catch { }
             }
 
-            string cacheRoot = FindCacheRoot(full, family);
-            int shaderFiles = 0, pipelineFiles = 0, dstorageFiles = 0, imageFiles = 0;
-            long shaderBytes = 0, pipelineBytes = 0, dstorageBytes = 0, imageBytes = 0;
+            string cacheRoot = FindCacheRoot(full, family, cacheDirHint);
+            int shaderFiles = 0, pipelineFiles = 0, dstorageFiles = 0, imageFiles = 0, extraCacheFiles = 0;
+            long shaderBytes = 0, pipelineBytes = 0, dstorageBytes = 0, imageBytes = 0, extraCacheBytes = 0;
             if (!string.IsNullOrEmpty(cacheRoot))
             {
                 MeasureDir(Path.Combine(cacheRoot, "shaders"), out shaderFiles, out shaderBytes);
                 MeasureDir(Path.Combine(cacheRoot, "pipelines"), out pipelineFiles, out pipelineBytes);
                 MeasureDir(Path.Combine(cacheRoot, "dstorage"), out dstorageFiles, out dstorageBytes);
                 MeasureDir(Path.Combine(cacheRoot, "images"), out imageFiles, out imageBytes);
+                MeasureExtraCache(cacheRoot, out extraCacheFiles, out extraCacheBytes);
             }
 
             string settingsPath = !string.IsNullOrEmpty(data79) && File.Exists(Path.Combine(data79, "settings.ini"))
@@ -1101,11 +1326,22 @@ namespace HaruLauncher
             bool hasExe = exePath.Length > 0;
             bool hasSaves = saveFiles > 0;
             bool hasBackups = backupZipCount > 0;
-            bool hasShaders = shaderFiles > 0 || pipelineFiles > 0;
+            bool hasShaders = shaderFiles > 0 || pipelineFiles > 0 || extraCacheFiles > 0;
             if (!hasExe && !hasSaves && !hasBackups && !hasShaders && !hasConfigs && userMods.Count == 0)
                 return null;
 
             string key = catalogKey(full);
+            string[] compatFamilies;
+            if (string.Equals(family, "larp", StringComparison.OrdinalIgnoreCase))
+                compatFamilies = new string[] { "larp", "vodka" };
+            else if (string.Equals(family, "vodka", StringComparison.OrdinalIgnoreCase))
+                compatFamilies = new string[] { "vodka", "larp" };
+            else
+                compatFamilies = new string[] { family };
+
+            string cleanConsole = (consoleHint ?? "").Trim().ToLowerInvariant();
+            if (cleanConsole != "series-s" && cleanConsole != "series-x") cleanConsole = "";
+
             Dictionary<string, object> d = new Dictionary<string, object>();
             d["key"] = key;
             d["originType"] = originType;
@@ -1114,13 +1350,16 @@ namespace HaruLauncher
             d["folderName"] = folderName;
             d["sourcePath"] = full;
             d["portFamily"] = family;
+            d["cacheCompatibleFamilies"] = compatFamilies;
             d["suggestedTargetId"] = suggestedId;
             d["suggestedTargetName"] = suggestedName;
             d["repoUrl"] = suggestedRepo;
             d["exePath"] = exePath;
             d["exeName"] = exePath.Length > 0 ? Path.GetFileName(exePath) : "";
+            d["exeFingerprint"] = ComputeExeFingerprint(exePath);
             d["canImportPort"] = hasExe;
             d["dataPath"] = data79;
+            d["consoleTarget"] = cleanConsole;
             d["hasSaves"] = hasSaves;
             d["saveFiles"] = saveFiles;
             d["saveBytes"] = saveBytes;
@@ -1141,6 +1380,8 @@ namespace HaruLauncher
             d["hasImages"] = imageFiles > 0 && imageBytes > 1048576;
             d["imageFiles"] = imageFiles;
             d["imageBytes"] = imageBytes;
+            d["extraCacheFiles"] = extraCacheFiles;
+            d["extraCacheBytes"] = extraCacheBytes;
             d["hasConfigs"] = hasConfigs;
             d["settingsPath"] = settingsPath;
             d["controlsPath"] = controlsPath;
@@ -1296,6 +1537,46 @@ namespace HaruLauncher
                 if (item != null) sources.Add(item);
             }
 
+            // 1b. VODKA Launcher (launcher-config.json)
+            foreach (Dictionary<string, string> vcfg in FindVodkaLauncherConfigs())
+            {
+                string srcRoot = "";
+                string vExe = vcfg.ContainsKey("larpExe") ? vcfg["larpExe"] : "";
+                string vCache = vcfg.ContainsKey("cacheDir") ? vcfg["cacheDir"] : "";
+                string vData = vcfg.ContainsKey("dataDir") ? vcfg["dataDir"] : "";
+                string vGame = vcfg.ContainsKey("gameDir") ? vcfg["gameDir"] : "";
+                string vConsole = vcfg.ContainsKey("console") ? vcfg["console"] : "";
+
+                if (!string.IsNullOrEmpty(vExe) && File.Exists(vExe))
+                {
+                    string exeDir = Path.GetDirectoryName(vExe);
+                    if (!string.IsNullOrEmpty(exeDir))
+                    {
+                        if (string.Equals(Path.GetFileName(exeDir), "bin", StringComparison.OrdinalIgnoreCase))
+                            srcRoot = Path.GetDirectoryName(exeDir) ?? exeDir;
+                        else
+                            srcRoot = exeDir;
+                    }
+                }
+                if (string.IsNullOrEmpty(srcRoot) && !string.IsNullOrEmpty(vCache) && Directory.Exists(vCache))
+                    srcRoot = Path.GetDirectoryName(vCache) ?? vCache;
+                if (string.IsNullOrEmpty(srcRoot) && !string.IsNullOrEmpty(vData) && Directory.Exists(vData))
+                    srcRoot = Path.GetDirectoryName(vData) ?? vData;
+
+                srcRoot = NormalizeFullPath(srcRoot);
+                if (srcRoot.Length == 0 || !Directory.Exists(srcRoot) || IsInsideSixApples(srcRoot) || !seenPaths.Add(srcRoot))
+                    continue;
+
+                Dictionary<string, object> item = InspectDirectoryCandidate(
+                    srcRoot, "vodka-launcher", "VODKA Launcher", "", vGame, vCache, vData, vConsole);
+                if (item != null)
+                {
+                    string cp = NormalizeFullPath(Json.Str(Json.Opt(item, "cachePath"), ""));
+                    if (cp.Length > 0) seenCachePaths.Add(cp);
+                    sources.Add(item);
+                }
+            }
+
             // 2. Standalone & AppData runner data/cache folders (VODKA, Larp, Clancy, Victory, Kelvaroq, etc.)
             foreach (string dirName in new[] { "larp", "vodka", "clancy", "bogdy", "victory", "Kelvaroq", "whiskey", "minixs", "kovak" })
             {
@@ -1380,7 +1661,8 @@ namespace HaruLauncher
                     { "id", bid },
                     { "name", Json.Str(Json.Opt(b, "name"), bid) },
                     { "family", IdentifyPortFamily(bid, bexe) },
-                    { "exeExists", Json.Bool(Json.Opt(b, "exeExists"), false) }
+                    { "exeExists", Json.Bool(Json.Opt(b, "exeExists"), false) },
+                    { "exeFingerprint", ComputeExeFingerprint(bexe) }
                 });
             }
 
@@ -1576,17 +1858,29 @@ namespace HaruLauncher
                 return res;
             }
 
+            string cacheHint = NormalizeFullPath(Json.Str(Json.Opt(body, "cachePath"), ""));
+            string dataHint = NormalizeFullPath(Json.Str(Json.Opt(body, "dataPath"), ""));
+            string consoleHint = Json.Str(Json.Opt(body, "consoleTarget"), "").Trim().ToLowerInvariant();
+            if (IsInsideSixApples(cacheHint)) cacheHint = "";
+            if (IsInsideSixApples(dataHint)) dataHint = "";
+            if (consoleHint != "series-s" && consoleHint != "series-x") consoleHint = "";
+
             Dictionary<string, object> cand = InspectDirectoryCandidate(
                 sourcePath,
                 "selected",
                 "Origem selecionada",
                 Json.Str(Json.Opt(body, "saveBackupsDir"), FindSiblingBackupDirForRafa(sourcePath)),
-                Json.Str(Json.Opt(body, "gamePath"), ""));
+                Json.Str(Json.Opt(body, "gamePath"), ""),
+                cacheHint,
+                dataHint,
+                consoleHint);
             if (cand == null)
             {
                 res["error"] = "Nenhum dado migrável encontrado nessa pasta.";
                 return res;
             }
+            if (consoleHint.Length == 0)
+                consoleHint = Json.Str(Json.Opt(cand, "consoleTarget"), "");
 
             bool doSaves = Json.Bool(Json.Opt(body, "migrateSaves"), true);
             bool doBackups = Json.Bool(Json.Opt(body, "migrateSaveBackups"), true);
@@ -1628,6 +1922,7 @@ namespace HaruLauncher
             if (doPipelines) estBytes += Convert.ToInt64(Json.Opt(cand, "pipelineBytes") ?? 0L);
             if (doDstorage) estBytes += Convert.ToInt64(Json.Opt(cand, "dstorageBytes") ?? 0L);
             if (doImages) estBytes += Convert.ToInt64(Json.Opt(cand, "imageBytes") ?? 0L);
+            if (doShaders || doPipelines || doImages) estBytes += Convert.ToInt64(Json.Opt(cand, "extraCacheBytes") ?? 0L);
             try
             {
                 string rootDrive = Path.GetPathRoot(Path.GetFullPath(Paths.Builds));
@@ -1751,8 +2046,13 @@ namespace HaruLauncher
 
                     if (state.CancelRequested) { FinishCanceled(state); return; }
 
-                    // 5. Shaders, Pipelines, DirectStorage & Images (Parallel copy)
+                    // 5. Shaders, Pipelines, DirectStorage, Images & Extra Cache (Parallel copy)
                     string cacheSrc = Json.Str(Json.Opt(cand, "cachePath"), "");
+                    if (!string.IsNullOrEmpty(cacheSrc) && Directory.Exists(cacheSrc))
+                    {
+                        if (!Directory.Exists(targetBuildDir) && (doPort || !string.IsNullOrEmpty(effectiveTarget)))
+                            Paths.Ensure(targetBuildDir);
+                    }
                     if (!string.IsNullOrEmpty(cacheSrc) && Directory.Exists(cacheSrc) && Directory.Exists(targetBuildDir))
                     {
                         List<string> subDirs = new List<string>();
@@ -1762,6 +2062,7 @@ namespace HaruLauncher
                         if (doImages) subDirs.Add("images");
 
                         List<CopyPair> queue = new List<CopyPair>();
+                        List<string> queueCats = new List<string>();
                         string cacheDst = Paths.Ensure(Path.Combine(targetBuildDir, "cache"));
                         long totalBytes = 0;
 
@@ -1781,10 +2082,58 @@ namespace HaruLauncher
                                     FileInfo fi = new FileInfo(f);
                                     string rel = f.Substring(sDir.Length).TrimStart('\\', '/');
                                     queue.Add(new CopyPair { Src = f, Dst = Path.Combine(dDir, rel), Size = fi.Length, SrcTimeUtc = fi.LastWriteTimeUtc });
+                                    queueCats.Add(sub);
                                     totalBytes += fi.Length;
                                 }
                                 catch { }
                             }
+                        }
+
+                        if (doShaders || doPipelines || doImages)
+                        {
+                            try
+                            {
+                                foreach (string f in Directory.GetFiles(cacheSrc, "*", SearchOption.TopDirectoryOnly))
+                                {
+                                    string leaf = Path.GetFileName(f);
+                                    if (leaf.EndsWith(".lock", StringComparison.OrdinalIgnoreCase) ||
+                                        leaf.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase))
+                                        continue;
+                                    try
+                                    {
+                                        FileInfo fi = new FileInfo(f);
+                                        queue.Add(new CopyPair { Src = f, Dst = Path.Combine(cacheDst, leaf), Size = fi.Length, SrcTimeUtc = fi.LastWriteTimeUtc });
+                                        queueCats.Add("extra");
+                                        totalBytes += fi.Length;
+                                    }
+                                    catch { }
+                                }
+                                foreach (string extraSub in Directory.GetDirectories(cacheSrc))
+                                {
+                                    string subName = Path.GetFileName(extraSub);
+                                    string lowSub = subName.ToLowerInvariant();
+                                    if (lowSub == "shaders" || lowSub == "pipelines" || lowSub == "dstorage" || lowSub == "images")
+                                        continue;
+                                    string dExtra = Path.Combine(cacheDst, subName);
+                                    foreach (string f in Directory.GetFiles(extraSub, "*", SearchOption.AllDirectories))
+                                    {
+                                        string leaf = Path.GetFileName(f);
+                                        if (leaf.EndsWith(".lock", StringComparison.OrdinalIgnoreCase) ||
+                                            leaf.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase))
+                                            continue;
+                                        try
+                                        {
+                                            FileInfo fi = new FileInfo(f);
+                                            string rel = f.Substring(extraSub.Length).TrimStart('\\', '/');
+                                            queue.Add(new CopyPair { Src = f, Dst = Path.Combine(dExtra, rel), Size = fi.Length, SrcTimeUtc = fi.LastWriteTimeUtc });
+                                            queueCats.Add("extra");
+                                            totalBytes += fi.Length;
+                                        }
+                                        catch { }
+                                    }
+                                }
+                            }
+                            catch { }
                         }
 
                         if (queue.Count > 0)
@@ -1798,18 +2147,22 @@ namespace HaruLauncher
                                 state.FilesTotal = queue.Count;
                                 state.BytesDone = 0;
                                 state.BytesTotal = totalBytes;
-                                state.Message = "Copiando shaders e pipelines compilados…";
+                                state.Message = "Copiando shaders, imagens e pipelines compilados…";
                             }
 
                             HashSet<string> createdDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                             object dirGate = new object();
                             int doneCount = 0;
                             int skipCount = 0;
+                            int failCount = 0;
+                            int copiedSh = 0, copiedPi = 0, copiedIm = 0, copiedDs = 0, copiedEx = 0;
                             long doneBytes = 0;
 
-                            Parallel.ForEach(queue, new ParallelOptions { MaxDegreeOfParallelism = 4 }, delegate(CopyPair item, ParallelLoopState loopState)
+                            Parallel.For(0, queue.Count, new ParallelOptions { MaxDegreeOfParallelism = 4 }, delegate(int idx, ParallelLoopState loopState)
                             {
                                 if (state.CancelRequested) { loopState.Stop(); return; }
+                                CopyPair item = queue[idx];
+                                string cat = queueCats[idx];
                                 string parentDir = Path.GetDirectoryName(item.Dst);
                                 lock (dirGate)
                                 {
@@ -1818,6 +2171,7 @@ namespace HaruLauncher
                                 }
 
                                 bool skippedFile = false;
+                                bool copyOk = true;
                                 if (File.Exists(item.Dst))
                                 {
                                     try
@@ -1830,7 +2184,37 @@ namespace HaruLauncher
                                 }
                                 if (!skippedFile)
                                 {
-                                    File.Copy(item.Src, item.Dst, true);
+                                    try
+                                    {
+                                        if (File.Exists(item.Dst))
+                                        {
+                                            FileAttributes attrs = File.GetAttributes(item.Dst);
+                                            if ((attrs & FileAttributes.ReadOnly) != 0)
+                                                File.SetAttributes(item.Dst, attrs & ~FileAttributes.ReadOnly);
+                                        }
+                                        File.Copy(item.Src, item.Dst, true);
+                                    }
+                                    catch (Exception ex1)
+                                    {
+                                        try
+                                        {
+                                            CopyFileSafeRead(item.Src, item.Dst);
+                                        }
+                                        catch (Exception ex2)
+                                        {
+                                            copyOk = false;
+                                            Interlocked.Increment(ref failCount);
+                                            Log.Write("migration.cache", item.Src + " -> " + item.Dst + ": " + ex1.Message + " / " + ex2.Message);
+                                        }
+                                    }
+                                    if (copyOk)
+                                    {
+                                        if (cat == "shaders") Interlocked.Increment(ref copiedSh);
+                                        else if (cat == "pipelines") Interlocked.Increment(ref copiedPi);
+                                        else if (cat == "images") Interlocked.Increment(ref copiedIm);
+                                        else if (cat == "dstorage") Interlocked.Increment(ref copiedDs);
+                                        else Interlocked.Increment(ref copiedEx);
+                                    }
                                 }
                                 else
                                 {
@@ -1854,11 +2238,19 @@ namespace HaruLauncher
                             });
 
                             if (state.CancelRequested) { FinishCanceled(state); return; }
-                            AddSummary(state, "Cache migrado: " + doneCount + " arquivo(s) (" + Fmt.Bytes(totalBytes) + ") — pronto para jogar sem recompilar tudo");
+                            List<string> catParts = new List<string>();
+                            if (copiedSh > 0) catParts.Add(copiedSh + " shader(s)");
+                            if (copiedPi > 0) catParts.Add(copiedPi + " pipeline(s)");
+                            if (copiedIm > 0) catParts.Add(copiedIm + " imagem(ns)");
+                            if (copiedDs > 0) catParts.Add(copiedDs + " dstorage");
+                            if (copiedEx > 0) catParts.Add(copiedEx + " extra(s)");
+                            string detail = catParts.Count > 0 ? (" [" + string.Join(", ", catParts.ToArray()) + "]") : "";
+                            string failNote = failCount > 0 ? (" (" + failCount + " falha(s) no log)") : "";
+                            AddSummary(state, "Cache migrado para " + cacheDst + ": " + doneCount + " arquivo(s) (" + Fmt.Bytes(totalBytes) + ")" + detail + failNote);
                         }
                     }
 
-                    // 6. Configs (settings.ini / controls.ini / bindings.ini)
+                    // 6. Configs (settings.ini / controls.ini / bindings.ini / consoleTarget)
                     if (doConfigs && Directory.Exists(targetBuildDir))
                     {
                         SetTaskState(state, "configs", 90, "Copiando configurações gráficas e controles…", "");
@@ -1883,6 +2275,11 @@ namespace HaruLauncher
                                 File.Copy(srcIni, Path.Combine(targetBuildDir, Path.GetFileName(srcIni)), true);
                                 cfgCount++;
                             }
+                        }
+                        if (!string.IsNullOrEmpty(effectiveTarget) && (consoleHint == "series-s" || consoleHint == "series-x"))
+                        {
+                            Config.Set("graphics.consoleTarget." + effectiveTarget, consoleHint);
+                            AddSummary(state, "Modo de console preservado para " + effectiveTarget + ": " + (consoleHint == "series-s" ? "Xbox Series S" : "Xbox Series X"));
                         }
                         if (cfgCount > 0) AddSummary(state, cfgCount + " arquivo(s) de configuração copiado(s)");
                     }

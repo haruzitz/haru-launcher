@@ -3912,19 +3912,32 @@ document.getElementById('achSaveCfgBtn')?.addEventListener('click', async () => 
     });
   }
 
+  function isFamilyCompatible(src, tgtBuild) {
+    if (!src || !tgtBuild) return false;
+    if (tgtBuild.family === src.portFamily) return true;
+    return Array.isArray(src.cacheCompatibleFamilies) && src.cacheCompatibleFamilies.includes(tgtBuild.family);
+  }
+
   function updateTargetAndDisk() {
     if (!selectedSource) return;
     const val = targetSelect.value;
     const isImportNew = val === '__import__';
     const tgtBuild = installedBuilds.find(b => b.id === val);
-    const sameFamily = isImportNew || (tgtBuild && tgtBuild.family === selectedSource.portFamily);
+    const sameFamily = isImportNew || isFamilyCompatible(selectedSource, tgtBuild);
+    const fpDiff = !isImportNew && sameFamily && selectedSource.exeFingerprint && tgtBuild && tgtBuild.exeFingerprint &&
+                   selectedSource.exeFingerprint !== tgtBuild.exeFingerprint;
 
     if (isImportNew) {
       compatBadge.className = 'mig-compat-badge ok';
       compatBadge.textContent = tr('✓ Importing the port + its exact compiled cache', '✓ Importando o port + cache exato dele');
+    } else if (fpDiff) {
+      compatBadge.className = 'mig-compat-badge warn';
+      compatBadge.textContent = tr(
+        '⚠ Different version of the same port — saves & pipelines migrate, but the new EXE may recompile shaders. Choose "Import as ready port" to play without recompiling.',
+        '⚠ Versão diferente do mesmo port — saves e pipelines migram, mas o executável novo pode recompilar shaders. Para jogar sem recompilar agora, escolha "Importar como port pronto".');
     } else if (sameFamily) {
       compatBadge.className = 'mig-compat-badge ok';
-      compatBadge.textContent = tr('✓ Same port family — shaders 100% compatible', '✓ Mesma família de port — shaders 100% compatíveis');
+      compatBadge.textContent = tr('✓ Same exact port — shaders & images 100% reused without recompiling', '✓ Mesma versão exata do port — shaders e imagens 100% reaproveitados sem recompilar');
     } else {
       compatBadge.className = 'mig-compat-badge warn';
       compatBadge.textContent = tr('⚠ Different port — saves always work; shaders may vary', '⚠ Port diferente — saves funcionam 100%; shaders podem variar');
@@ -3938,6 +3951,9 @@ document.getElementById('achSaveCfgBtn')?.addEventListener('click', async () => 
     if (chk('migratePipelines')) est += Number(selectedSource.pipelineBytes || 0);
     if (chk('migrateDstorage')) est += Number(selectedSource.dstorageBytes || 0);
     if (chk('migrateImages')) est += Number(selectedSource.imageBytes || 0);
+    if (chk('migrateShaders') || chk('migratePipelines') || chk('migrateImages')) {
+      est += Number(selectedSource.extraCacheBytes || 0);
+    }
 
     const availTxt = freeDiskBytes > 0 ? (` · ${tr('Free on disk:', 'Livre no disco:')} ${bytes(freeDiskBytes)}`) : '';
     diskInfo.textContent = `${tr('Estimated copy size:', 'Tamanho estimado da cópia:')} ${bytes(est)}${availTxt}`;
@@ -3951,7 +3967,7 @@ document.getElementById('achSaveCfgBtn')?.addEventListener('click', async () => 
     progBox.hidden = true;
 
     const opts = [];
-    const matched = installedBuilds.find(b => b.family === s.portFamily && b.id !== 'gta6') ||
+    const matched = installedBuilds.find(b => isFamilyCompatible(s, b) && b.id !== 'gta6') ||
                     installedBuilds.find(b => b.id === s.suggestedTargetId);
     if (matched) {
       opts.push({ val: matched.id, label: `${matched.name} (${tr('installed in Six Apples', 'instalado no Six Apples')})` });
@@ -3969,6 +3985,9 @@ document.getElementById('achSaveCfgBtn')?.addEventListener('click', async () => 
     targetSelect.innerHTML = opts.map(o => `<option value="${esc(o.val)}">${esc(o.label)}</option>`).join('');
     if (!matched && s.canImportPort) targetSelect.value = '__import__';
 
+    const initialSameFamily = !matched || isFamilyCompatible(s, matched);
+    const shortCache = s.cachePath ? s.cachePath.split(/[/\\]/).slice(-3).join('\\') : '';
+
     const items = [];
     if (s.hasSaves) {
       items.push({ key: 'migrateSaves', checked: true, title: tr('Saves & profile', 'Saves e perfil'), sub: s.saveSummary ? `${s.saveSummary} (${s.saveFiles} arq.)` : `${s.saveFiles} ${tr('file(s)', 'arquivo(s)')}` });
@@ -3980,16 +3999,16 @@ document.getElementById('achSaveCfgBtn')?.addEventListener('click', async () => 
       items.push({ key: 'migratePortBinaries', checked: !matched, title: `${tr('Import port:', 'Importar port:')} ${s.exeName}`, sub: tr('Brings the executable & files to play via Six Apples', 'Traz o executável e arquivos para rodar pelo Six Apples') });
     }
     if (s.hasShaders) {
-      items.push({ key: 'migrateShaders', checked: true, title: tr('Compiled shaders', 'Shaders compilados'), sub: `${s.shaderFiles} arquivo(s) · ${bytes(s.shaderBytes)}` });
+      items.push({ key: 'migrateShaders', checked: true, title: tr('Compiled shaders', 'Shaders compilados'), sub: `${s.shaderFiles} arquivo(s) · ${bytes(s.shaderBytes)}${shortCache ? ` · ${shortCache}` : ''}` });
     }
     if (s.hasPipelines) {
       items.push({ key: 'migratePipelines', checked: true, title: tr('Compiled pipelines', 'Pipelines compilados'), sub: `${s.pipelineFiles} arquivo(s) · ${bytes(s.pipelineBytes)}` });
     }
     if (s.hasDstorage) {
-      items.push({ key: 'migrateDstorage', checked: false, title: tr('DirectStorage cache (optional)', 'Cache DirectStorage (opcional)'), sub: `${bytes(s.dstorageBytes)} — ${tr('large file, skipped by default', 'arquivo grande, opcional')}` });
+      items.push({ key: 'migrateDstorage', checked: initialSameFamily && Number(s.dstorageBytes || 0) <= 3221225472, title: tr('DirectStorage cache', 'Cache DirectStorage'), sub: `${bytes(s.dstorageBytes)} — ${tr('speeds up world loading', 'acelera carregamento do mapa')}` });
     }
     if (s.hasImages) {
-      items.push({ key: 'migrateImages', checked: !matched, title: tr('Image cache', 'Cache de imagens'), sub: `${s.imageFiles} arquivo(s) · ${bytes(s.imageBytes)}` });
+      items.push({ key: 'migrateImages', checked: initialSameFamily, title: tr('Image cache', 'Cache de imagens'), sub: `${s.imageFiles} arquivo(s) · ${bytes(s.imageBytes)}` });
     }
     if (s.hasConfigs) {
       items.push({ key: 'migrateConfigs', checked: true, title: tr('Graphics & control configs', 'Gráficos e controles (INI)'), sub: 'settings.ini / controls.ini / bindings.ini' });
@@ -4135,6 +4154,9 @@ document.getElementById('achSaveCfgBtn')?.addEventListener('click', async () => 
     const tgtVal = targetSelect.value;
     const payload = {
       sourcePath: selectedSource.sourcePath,
+      cachePath: selectedSource.cachePath || '',
+      dataPath: selectedSource.dataPath || '',
+      consoleTarget: selectedSource.consoleTarget || '',
       saveBackupsDir: selectedSource.saveBackupsDir || '',
       gamePath: selectedSource.gamePath || '',
       targetBuildId: tgtVal,
