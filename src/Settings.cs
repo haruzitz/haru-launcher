@@ -761,7 +761,7 @@ namespace HaruLauncher
                 LiveSync.GlobalSettingsSync = syncAllPorts;
                 Dictionary<string, object> hw = Hardware.Report();
                 string gpuName = Json.Str(Json.PathGetRaw(hw, "gpu.name"), "");
-                string vendor = Json.Str(Json.PathGetRaw(hw, "gpu.vendor"), "amd").ToLowerInvariant();
+                string vendor = Json.Str(Json.PathGetRaw(hw, "gpu.vendor"), "unknown").ToLowerInvariant();
                 int vramMb = Json.Int(Json.PathGetRaw(hw, "gpu.vramMb"), 8192);
                 bool isRtx = vendor == "nvidia" && gpuName.IndexOf("RTX", StringComparison.OrdinalIgnoreCase) >= 0;
                 bool isVodka = Builds.IsVodkaSchemaBuild(buildId, null);
@@ -817,7 +817,8 @@ namespace HaruLauncher
                         changes["people_props_texture_limit"] = "ultra";
                         changes["vehicle_texture_limit"] = "ultra";
                         changes["weapon_texture_limit"] = "ultra";
-                        if (vendor == "amd") changes["antilag2"] = "on";
+                        if (vendor == "amd") { changes["antilag2"] = "on"; changes["reflex"] = "off"; }
+                        else if (vendor == "nvidia") { changes["reflex"] = "on"; changes["antilag2"] = "off"; }
                     }
                 }
                 else if (presetId == "desempenho")
@@ -856,14 +857,16 @@ namespace HaruLauncher
                         changes["borderless"] = "on";
                         changes["film_grain"] = "off";
                         changes["object_detail_distance"] = "0.5";
-                        if (vendor == "amd") changes["antilag2"] = "on";
+                        if (vendor == "amd") { changes["antilag2"] = "on"; changes["reflex"] = "off"; }
+                        else if (vendor == "nvidia") { changes["reflex"] = "on"; changes["antilag2"] = "off"; }
                     }
                 }
                 else
                 {
                     presetId = "equilibrio";
                     consoleTarget = vramMb >= 11500 ? "series-x" : "series-s";
-                    ApplySurgicalVramCuts(changes);
+                    if (vramMb > 0 && vramMb <= 9500)
+                        ApplySurgicalVramCuts(changes);
                     bool tier8Plus = vramMb == 0 || vramMb >= 7500;
                     changes["resolution"] = "1920x1080";
                     if (!isVodka) changes["vsync"] = "off";
@@ -901,7 +904,7 @@ namespace HaruLauncher
                     if (isVodka)
                     {
                         changes["display_mode"] = "borderless";
-                        changes["upscaler_sharpener"] = "rcas";
+                        changes["upscaler_sharpener"] = isRtx ? "default" : "rcas";
                         changes["draw_scale"] = "90%";
                         changes["depth_of_field"] = "off";
                         changes["aim_vignette"] = "off";
@@ -929,7 +932,8 @@ namespace HaruLauncher
                         changes["texture_upgrades_a_frame"] = "20";
                         changes["texture_level_bias"] = "-0.5";
                         changes["object_detail_distance"] = "0.75";
-                        if (vendor == "amd") changes["antilag2"] = "on";
+                        if (vendor == "amd") { changes["antilag2"] = "on"; changes["reflex"] = "off"; }
+                        else if (vendor == "nvidia") { changes["reflex"] = "on"; changes["antilag2"] = "off"; }
                     }
                 }
 

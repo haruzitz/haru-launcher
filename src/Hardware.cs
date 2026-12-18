@@ -152,7 +152,8 @@ namespace HaruLauncher
                         if (Json.Int(dev["vramMb"], 0) == 0)
                         {
                             long ram = (long)Json.Dbl(obj["AdapterRAM"], 0);
-                            dev["vramMb"] = (long)(ram / (1024 * 1024));
+                            if (ram > 0 && ram < 4293918720L)
+                                dev["vramMb"] = (long)(ram / (1024 * 1024));
                         }
                         devices.Add(dev);
                     }
@@ -189,36 +190,69 @@ namespace HaruLauncher
             return "unknown";
         }
 
+        private static long ReadRegistryBytesValue(object val)
+        {
+            if (val == null) return 0;
+            try
+            {
+                byte[] bytes = val as byte[];
+                if (bytes != null)
+                {
+                    if (bytes.Length >= 8) return (long)BitConverter.ToUInt64(bytes, 0);
+                    if (bytes.Length >= 4) return (long)BitConverter.ToUInt32(bytes, 0);
+                    return 0;
+                }
+                return Convert.ToInt64(val, CultureInfo.InvariantCulture);
+            }
+            catch { return 0; }
+        }
+
+        private static long ReadAdapterVramMb(Microsoft.Win32.RegistryKey key)
+        {
+            long qw = ReadRegistryBytesValue(key.GetValue("HardwareInformation.qwMemorySize"));
+            if (qw > 0) return qw / (1024L * 1024L);
+            long ms = ReadRegistryBytesValue(key.GetValue("HardwareInformation.MemorySize"));
+            if (ms > 0) return ms / (1024L * 1024L);
+            long mb = ReadRegistryBytesValue(key.GetValue("HardwareInformation.MbMemorySize"));
+            if (mb > 0) return mb;
+            return 0;
+        }
+
         /// <summary>Reads the real VRAM size from the display class registry key.</summary>
         private static long VramFromRegistry(string gpuName)
         {
+            if (string.IsNullOrEmpty(gpuName)) return 0;
             try
             {
                 using (Microsoft.Win32.RegistryKey baseKey =
                     Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"))
                 {
                     if (baseKey == null) return 0;
+                    long partialMatchMb = 0;
                     foreach (string sub in baseKey.GetSubKeyNames())
                     {
                         using (Microsoft.Win32.RegistryKey key = baseKey.OpenSubKey(sub))
                         {
                             if (key == null) continue;
                             object driverDesc = key.GetValue("DriverDesc");
-                            string desc = driverDesc == null ? "" : driverDesc.ToString();
-                            if (!desc.Equals(gpuName, StringComparison.OrdinalIgnoreCase)) continue;
+                            string desc = driverDesc == null ? "" : driverDesc.ToString().Trim();
+                            if (desc.Length == 0) continue;
 
-                            object hw = key.GetValue("HardwareInformation.qwMemorySize");
-                            if (hw != null)
+                            if (desc.Equals(gpuName, StringComparison.OrdinalIgnoreCase))
                             {
-                                try { return Convert.ToInt64(hw) / (1024 * 1024); } catch { }
+                                long exactMb = ReadAdapterVramMb(key);
+                                if (exactMb > 0) return exactMb;
                             }
-                            object ram = key.GetValue("HardwareInformation.MbMemorySize");
-                            if (ram != null)
+                            else if (partialMatchMb == 0 &&
+                                     (desc.IndexOf(gpuName, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                      gpuName.IndexOf(desc, StringComparison.OrdinalIgnoreCase) >= 0))
                             {
-                                try { return Convert.ToInt64(ram); } catch { }
+                                long mb = ReadAdapterVramMb(key);
+                                if (mb > 0) partialMatchMb = mb;
                             }
                         }
                     }
+                    if (partialMatchMb > 0) return partialMatchMb;
                 }
             }
             catch { }

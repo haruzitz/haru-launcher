@@ -231,13 +231,19 @@ namespace HaruLauncher
                 if (Builds.IsVodkaSchemaBuild(buildId, exe))
                 {
                     bool rtx = vendor == "nvidia" && gpuName.IndexOf("RTX", StringComparison.OrdinalIgnoreCase) >= 0;
-                    if (rtx) env[envPrefix + "DLSS_PATH"] = Path.Combine(exeDir, "dlss");
-                    env[envPrefix + "UPSCALER"] = rtx ? "dlss" : "fsr";
-                    env[envPrefix + "FRAME_GENERATOR"] = rtx ? "xess" : "fsr";
-                    env[envPrefix + "FRAME_GENERATION"] = "2x";
-                    env[envPrefix + "KEPT_MIPS_MB"] = vramMb >= 16000 ? "2560" : vramMb >= 11500 ? "1536" : vramMb >= 9500 ? "1024" : vramMb >= 7500 ? "192" : "128";
-                    env[envPrefix + "VRS"] = (vendor == "amd" || Builds.IsWhiskeyHybridBuild(buildId, exe) || Builds.IsMiniXsBuild(buildId, exe)) ? "0" : "1";
-                    env[envPrefix + "PRELOAD_NO_DEPTH"] = "auto";
+                    bool isStockVodka = string.Equals(Path.GetFileName(exe), "vodka.exe", StringComparison.OrdinalIgnoreCase) &&
+                        string.Equals(envPrefix, "LARP_", StringComparison.OrdinalIgnoreCase);
+                    if (rtx && Directory.Exists(Path.Combine(exeDir, "dlss")))
+                        env[envPrefix + "DLSS_PATH"] = Path.Combine(exeDir, "dlss");
+                    if (!isStockVodka)
+                    {
+                        env[envPrefix + "UPSCALER"] = rtx ? "dlss" : "fsr";
+                        env[envPrefix + "FRAME_GENERATOR"] = rtx ? "dlss" : "fsr";
+                        env[envPrefix + "FRAME_GENERATION"] = rtx ? "off" : "2x";
+                        env[envPrefix + "KEPT_MIPS_MB"] = vramMb >= 16000 ? "2560" : vramMb >= 11500 ? "1536" : vramMb >= 9500 ? "1024" : vramMb >= 7500 ? "192" : "128";
+                        env[envPrefix + "VRS"] = (vendor == "amd" || Builds.IsWhiskeyHybridBuild(buildId, exe) || Builds.IsMiniXsBuild(buildId, exe)) ? "0" : "1";
+                        env[envPrefix + "PRELOAD_NO_DEPTH"] = "auto";
+                    }
                 }
             }
             var block=new StringBuilder();

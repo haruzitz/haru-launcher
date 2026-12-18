@@ -3987,10 +3987,11 @@ document.getElementById('achSaveCfgBtn')?.addEventListener('click', async () => 
 
     const initialSameFamily = !matched || isFamilyCompatible(s, matched);
     const shortCache = s.cachePath ? s.cachePath.split(/[/\\]/).slice(-3).join('\\') : '';
+    const shortData = s.dataPath ? s.dataPath.split(/[/\\]/).slice(-3).join('\\') : '';
 
     const items = [];
     if (s.hasSaves) {
-      items.push({ key: 'migrateSaves', checked: true, title: tr('Saves & profile', 'Saves e perfil'), sub: s.saveSummary ? `${s.saveSummary} (${s.saveFiles} arq.)` : `${s.saveFiles} ${tr('file(s)', 'arquivo(s)')}` });
+      items.push({ key: 'migrateSaves', checked: true, title: tr('Saves & profile', 'Saves e perfil'), sub: (s.saveSummary ? `${s.saveSummary} (${s.saveFiles} arq.)` : `${s.saveFiles} ${tr('file(s)', 'arquivo(s)')}`) + (shortData ? ` · ${shortData}` : '') });
     }
     if (s.backupZipCount > 0) {
       items.push({ key: 'migrateSaveBackups', checked: true, title: tr('ZIP Save Backups', 'Backups ZIP de saves'), sub: `${s.backupZipCount} arquivo(s) · ${bytes(s.backupZipBytes)}` });

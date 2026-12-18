@@ -1270,6 +1270,7 @@ namespace HaruLauncher
         public static Dictionary<string, object> RecommendedVramGuard(Dictionary<string, object> hardware)
         {
             int vramMb = Json.Int(Json.PathGetRaw(hardware, "gpu.vramMb"), 0);
+            string vendor = Json.Str(Json.PathGetRaw(hardware, "gpu.vendor"), "unknown").ToLowerInvariant();
             string mode = Mode;
             bool enabled = IsAutoEnabled && mode != "conservative";
             int cardBudgetMb = 0;
@@ -1282,22 +1283,33 @@ namespace HaruLauncher
             {
                 if (vramMb <= 6600)
                 {
-                    cardBudgetMb = Math.Max(3200, vramMb - 850);
-                    streamBudgetMb = 1350;
+                    cardBudgetMb = Math.Max(3200, vramMb - (vendor == "amd" ? 850 : 950));
+                    streamBudgetMb = vendor == "amd" ? 1350 : 1600;
                 }
                 else if (vramMb <= 8700)
                 {
-                    cardBudgetMb = mode == "aggressive"
-                        ? Math.Max(5100, vramMb - 2600)
-                        : Math.Max(5500, vramMb - 2250);
-                    streamBudgetMb = mode == "aggressive" ? 2000 : 2400;
+                    if (vendor == "amd")
+                    {
+                        cardBudgetMb = mode == "aggressive"
+                            ? Math.Max(5100, vramMb - 2600)
+                            : Math.Max(5500, vramMb - 2250);
+                        streamBudgetMb = mode == "aggressive" ? 2000 : 2400;
+                    }
+                    else
+                    {
+                        cardBudgetMb = mode == "aggressive"
+                            ? Math.Max(5600, vramMb - 2000)
+                            : Math.Max(6000, vramMb - 1400);
+                        streamBudgetMb = mode == "aggressive" ? 2200 : 2800;
+                    }
                 }
                 else if (vramMb <= 12800)
                 {
-                    cardBudgetMb = mode == "aggressive"
-                        ? Math.Max(7800, vramMb - 1788)
-                        : Math.Max(8000, vramMb - 1488);
-                    streamBudgetMb = mode == "aggressive" ? 3800 : 4400;
+                    if (mode == "aggressive")
+                    {
+                        cardBudgetMb = Math.Max(8200, vramMb - 1800);
+                        streamBudgetMb = 3800;
+                    }
                 }
             }
 

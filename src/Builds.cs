@@ -1157,8 +1157,10 @@ namespace HaruLauncher
                 }
 
                 // If port ships scripts/get-runtimes.ps1 (e.g. VODKA), fetch SDL3/XeSS/D3D12/FSR/DLSS automatically
-                string vendor = Json.Str(Json.PathGetRaw(Hardware.Report(), "gpu.vendor"), "amd").ToLowerInvariant();
-                bool needNvidiaDlss = vendor == "nvidia" && !File.Exists(Path.Combine(exeDir, "dlss", "nvngx_dlss.dll"));
+                string vendor = Json.Str(Json.PathGetRaw(Hardware.Report(), "gpu.vendor"), "").ToLowerInvariant();
+                bool needNvidiaDlss = vendor == "nvidia" && (
+                    !File.Exists(Path.Combine(exeDir, "dlss", "nvngx_dlss.dll")) ||
+                    !File.Exists(Path.Combine(exeDir, "streamline", "sl.interposer.dll")));
                 if (hasRuntimeScript && (!File.Exists(Path.Combine(exeDir, "SDL3.dll")) || !File.Exists(d3dDest) || !File.Exists(fsrDest) || !Directory.Exists(Path.Combine(exeDir, "xess")) || needNvidiaDlss))
                 {
                     string comps = vendor == "nvidia"
@@ -1837,6 +1839,9 @@ namespace HaruLauncher
                 Path.GetFullPath(Workspace.BuildFolder(VodkaId)).TrimEnd('\\'),
                 StringComparison.OrdinalIgnoreCase);
             bool isBogdyPrefix = string.Equals(pfx, "BOGDY_", StringComparison.OrdinalIgnoreCase);
+            bool isStockVodka = !isExternalCustom && !isBogdyPrefix &&
+                string.Equals(pfx, "LARP_", StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(Path.GetFileName(psi.FileName), "vodka.exe", StringComparison.OrdinalIgnoreCase);
 
             string name = Json.Str(Json.PathGetRaw(hardware, "gpu.name"), "");
             int mb = Json.Int(Json.PathGetRaw(hardware, "gpu.vramMb"), 0);
@@ -1886,7 +1891,8 @@ namespace HaruLauncher
                 env.Remove(pfx + key);
             if (rtx)
             {
-                env[pfx + "DLSS_PATH"] = Path.Combine(bin, "dlss");
+                string dlssDir = Path.Combine(bin, "dlss");
+                if (Directory.Exists(dlssDir)) env[pfx + "DLSS_PATH"] = dlssDir;
                 string dir = Path.Combine(bin, "dlss-int8");
                 if (File.Exists(Path.Combine(dir, "dlssg_sm86.dll")))
                 {
@@ -1903,8 +1909,33 @@ namespace HaruLauncher
                 }
             }
 
-            env[pfx + "FSR_PATH"] = Path.Combine(bin, "fsr");
-            env[pfx + "XESS_PATH"] = Path.Combine(bin, "xess");
+            string fsrBinDir = Path.Combine(bin, "fsr");
+            if (Directory.Exists(fsrBinDir)) env[pfx + "FSR_PATH"] = fsrBinDir;
+            else env.Remove(pfx + "FSR_PATH");
+            string xessBinDir = Path.Combine(bin, "xess");
+            if (Directory.Exists(xessBinDir)) env[pfx + "XESS_PATH"] = xessBinDir;
+            else env.Remove(pfx + "XESS_PATH");
+
+            if (isStockVodka)
+            {
+                // Stock VODKA (vodka.exe): do not override settings.ini or inject experimental fork flags.
+                foreach (string k in new[] {
+                    "UPSCALER", "UPSCALER_SCALE", "SHARPENING", "FRAME_GENERATOR", "FRAME_GENERATION",
+                    "XESS_FG", "VRS", "WEATHER_FIX", "RESOLUTION", "KEPT_MIPS_MB", "PRELOAD_NO_DEPTH",
+                    "HIDE_PIPELINE_BANNER", "PIPELINE_BANNER", "DRIVER_CACHE_TRIM", "ARENA_KEEP", "BG_ECORES",
+                    "DSTORAGE_CACHE_GB", "DSTORAGE_WORKERS", "DSTORAGE_STAGING_MB", "SUBRENDER_WORKERS",
+                    "IN_WORLD_PIPELINE_WORKERS", "PIPELINE_WORKERS", "THIN_THREADS", "THIN_PRIORITY",
+                    "THIN_EARLY_PRIORITY", "TITLE_PRIORITY_MAX", "SUBMIT_SPIN", "EVEN_PACING", "COPY_SLAB",
+                    "ALIAS_SHARE", "INFLATE_CACHE_MB", "KEEP_DRAWN_PIPELINES", "LAZY_PIPELINES",
+                    "TEX_BLOCK_MB", "RT_POSITIONS_MB", "TILES_AFTER_COPIES", "RESIDENCY_ALIAS_POOL",
+                    "COMPACT_TEXTURES", "OPT_VIEW_MIRROR", "UPLOAD_HEAP_RETAIN"
+                })
+                {
+                    env.Remove(pfx + k);
+                }
+                ApplyVodkaInputConflictGuardWithPrefix(env, bin, GameFolder(), pfx);
+                return;
+            }
 
             if (letEngineReadSettingsIni)
             {
@@ -1936,8 +1967,8 @@ namespace HaruLauncher
                 if (string.IsNullOrEmpty(sharpVal) || sharpVal == "default") sharpVal = "0.7";
                 env[pfx + "SHARPENING"] = sharpVal;
 
-                string fgGen = (isExternalCustom || rtx) ? "xess" : "fsr";
-                string fgMode = (isExternalCustom || rtx) ? "2x" : "off";
+                string fgGen = isExternalCustom ? "xess" : (rtx ? "dlss" : "fsr");
+                string fgMode = isExternalCustom ? "2x" : "off";
                 if (!isExternalCustom)
                 {
                     string iniFgGen = ini.ContainsKey("frame_generator") ? ini["frame_generator"].ToLowerInvariant() : "";
@@ -1999,7 +2030,7 @@ namespace HaruLauncher
                     env[pfx + "INFLATE_CACHE_MB"] = ramMb >= 24000 ? "384" : "192";
                     env[pfx + "KEEP_DRAWN_PIPELINES"] = ramMb >= 20000 ? "1" : "0";
                     env[pfx + "LAZY_PIPELINES"] = "1";
-                    if (mb > 0 && mb <= 10500)
+                    if (mb > 0 && mb <= (isNvidia ? 6600 : 8700))
                     {
                         env[pfx + "TEX_BLOCK_MB"] = "16";
                         env[pfx + "RT_POSITIONS_MB"] = "256";
@@ -2638,14 +2669,21 @@ namespace HaruLauncher
                     if (File.Exists(expectedExe)) exe = expectedExe;
                 }
                 string cfgConsole = Graphics.ConsoleTargetFor(buildId);
+                int hwVramMb = Json.Int(Json.PathGetRaw(hwReport, "gpu.vramMb"), 0);
+                string defaultConsole = (externalVodka || catalogVodka || whiskeyHybrid || miniXs || victoryBogdy || kovakOrFork)
+                    ? ((hwVramMb >= 11500) ? "series-x" : "series-s")
+                    : "series-x";
                 string consoleArg = (cfgConsole == "series-s" || cfgConsole == "series-x")
                     ? cfgConsole
-                    : ((externalVodka || catalogVodka || whiskeyHybrid || miniXs || victoryBogdy || kovakOrFork) ? "series-s" : "series-x");
+                    : defaultConsole;
                 arguments = "run \"" + gameExe.Replace("\"", "\\\"") + "\" --execute --console " + consoleArg +
                     (string.IsNullOrWhiteSpace(extraArgs) ? "" : " " + extraArgs);
                 if (!externalVodka)
                 {
-                    budgetArgs = Optimizer.BuildLaunchBudgetArgs(exe, arguments, hwReport);
+                    string hwVendor = Hardware.VendorOf(Json.Str(Json.PathGetRaw(hwReport, "gpu.name"), ""));
+                    bool applyBudgetArgs = !catalogVodka || Optimizer.Mode == "aggressive" ||
+                        (hwVendor == "amd" && hwVramMb > 0 && hwVramMb <= 8700);
+                    budgetArgs = applyBudgetArgs ? Optimizer.BuildLaunchBudgetArgs(exe, arguments, hwReport) : "";
                     if (budgetArgs.Length > 0) arguments += budgetArgs;
                     bool hasRootMods = Directory.Exists(Path.Combine(buildRoot, "mods")) &&
                         !string.Equals(Path.GetFullPath(Path.Combine(buildRoot, "mods")).TrimEnd('\\'),
@@ -2809,7 +2847,7 @@ namespace HaruLauncher
                     psi.EnvironmentVariables["CLANCY_PACK_COPIES"] = "1";
                     psi.EnvironmentVariables["CLANCY_RESIDENCY_PRIORITY"] = "1";
                     psi.EnvironmentVariables["CLANCY_KEPT_MIPS_MB"] = (vramMb >= 16000 ? "2560" : vramMb >= 11500 ? "1536" : vramMb >= 9500 ? "1024" : vramMb >= 7500 ? "512" : "256");
-                    if (vramMb > 0 && vramMb <= 10500)
+                    if (vramMb > 0 && vramMb <= 8700)
                     {
                         psi.EnvironmentVariables["CLANCY_HEAP_MB"] = "32";
                         psi.EnvironmentVariables["CLANCY_TEXHEAP_MB"] = "16";

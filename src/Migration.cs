@@ -978,77 +978,123 @@ namespace HaruLauncher
             return FindData79Root(root, family, "");
         }
 
-        private static string FindData79Root(string root, string family, string dataDirHint)
+        private static bool HasDirectSaveFiles(string dir)
         {
-            List<string> candidates = new List<string>();
-            if (!string.IsNullOrEmpty(dataDirHint))
-            {
-                string hint79 = Path.Combine(dataDirHint, "7952987A");
-                candidates.Add(hint79);
-                candidates.Add(dataDirHint);
-            }
-            candidates.Add(Path.Combine(root, "data", "7952987A"));
-            candidates.Add(Path.Combine(root, "7952987A"));
-
-            foreach (string cand in candidates)
-            {
-                if (Directory.Exists(cand) && DirectoryHasSavesOrStorage(cand))
-                    return cand;
-            }
-            string directSaves = Path.Combine(root, "saves");
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return false;
             try
             {
-                if (Directory.Exists(directSaves) && Directory.GetFiles(directSaves, "*", SearchOption.AllDirectories).Length > 0)
-                    return root;
-            }
-            catch { }
-
-            string localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            List<string> appDirs = new List<string>();
-            if (!string.IsNullOrEmpty(family) && family != "other")
-                appDirs.Add(Path.Combine(localApp, family, "data", "7952987A"));
-            if (family == "vodka" || family == "larp" || family == "sixmoon" || family == "victory" || family == "victory-bogdy" || family == "darner" || family == "donnie" || family == "whiskey" || family == "minixs")
-                appDirs.Add(Path.Combine(localApp, "larp", "data", "7952987A"));
-
-            foreach (string ad in appDirs)
-            {
-                if (Directory.Exists(ad) && DirectoryHasSavesOrStorage(ad))
-                    return ad;
-            }
-            foreach (string cand in candidates)
-            {
-                if (Directory.Exists(cand) && File.Exists(Path.Combine(cand, "settings.ini")))
-                    return cand;
-            }
-            foreach (string ad in appDirs)
-            {
-                if (Directory.Exists(ad) && File.Exists(Path.Combine(ad, "settings.ini")))
-                    return ad;
-            }
-            if (!string.IsNullOrEmpty(dataDirHint))
-            {
-                string hint79 = Path.Combine(dataDirHint, "7952987A");
-                if (Directory.Exists(hint79)) return hint79;
-            }
-            string fallback = Path.Combine(root, "data", "7952987A");
-            if (Directory.Exists(fallback)) return fallback;
-            return "";
-        }
-
-        private static bool DirectoryHasSavesOrStorage(string data79)
-        {
-            if (string.IsNullOrEmpty(data79) || !Directory.Exists(data79)) return false;
-            try
-            {
-                string savesDir = Path.Combine(data79, "saves");
-                if (Directory.Exists(savesDir) && Directory.GetFiles(savesDir, "*", SearchOption.AllDirectories).Length > 0)
-                    return true;
-                string storageDir = Path.Combine(data79, "storage");
-                if (Directory.Exists(storageDir) && Directory.GetFiles(storageDir, "*", SearchOption.AllDirectories).Length > 0)
-                    return true;
+                if (File.Exists(Path.Combine(dir, "manifest"))) return true;
+                foreach (string sub in Directory.GetDirectories(dir))
+                {
+                    string name = Path.GetFileName(sub);
+                    if (name.StartsWith("0009", StringComparison.OrdinalIgnoreCase) ||
+                        name.StartsWith("SARC", StringComparison.OrdinalIgnoreCase) ||
+                        name.StartsWith("SettingsProfileSettings", StringComparison.OrdinalIgnoreCase) ||
+                        name.StartsWith("Player~", StringComparison.OrdinalIgnoreCase))
+                        return true;
+                }
             }
             catch { }
             return false;
+        }
+
+        private static long ScoreData79Candidate(string cand)
+        {
+            if (string.IsNullOrEmpty(cand) || !Directory.Exists(cand)) return -1;
+            int saveFiles = 0;
+            long saveBytes = 0;
+            string savesSub = Path.Combine(cand, "saves");
+            if (Directory.Exists(savesSub))
+                MeasureDir(savesSub, out saveFiles, out saveBytes);
+            else if (HasDirectSaveFiles(cand))
+                MeasureDir(cand, out saveFiles, out saveBytes);
+
+            int slotCount = 0;
+            int maxPct = -1;
+            if (saveFiles > 0)
+            {
+                try
+                {
+                    List<Dictionary<string, object>> slots = Saves.ParseFolderProgress(cand);
+                    slotCount = slots.Count;
+                    foreach (Dictionary<string, object> s in slots)
+                    {
+                        int p = Json.Int(Json.Opt(s, "percent"), -1);
+                        if (p > maxPct) maxPct = p;
+                    }
+                }
+                catch { }
+            }
+
+            int storageFiles = 0;
+            long storageBytes = 0;
+            MeasureDir(Path.Combine(cand, "storage"), out storageFiles, out storageBytes);
+            bool hasIni = File.Exists(Path.Combine(cand, "settings.ini"));
+
+            if (slotCount > 0)
+                return 1000000L + (long)slotCount * 10000L + (long)Math.Max(0, maxPct) * 50L + saveFiles;
+            if (saveFiles > 0)
+                return 10000L + saveFiles;
+            if (storageFiles > 0)
+                return 100L + storageFiles;
+            if (hasIni)
+                return 10L;
+            return 0L;
+        }
+
+        private static string FindData79Root(string root, string family, string dataDirHint)
+        {
+            List<string> candidates = new List<string>();
+            HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            Action<string> addCand = delegate(string p)
+            {
+                string norm = NormalizeFullPath(p);
+                if (norm.Length > 0 && !IsInsideSixApples(norm) && seen.Add(norm))
+                    candidates.Add(norm);
+            };
+
+            if (!string.IsNullOrEmpty(dataDirHint))
+            {
+                addCand(Path.Combine(dataDirHint, "7952987A"));
+                addCand(Path.Combine(dataDirHint, "00000000"));
+                addCand(dataDirHint);
+            }
+            addCand(Path.Combine(root, "data", "7952987A"));
+            addCand(Path.Combine(root, "data", "00000000"));
+            addCand(Path.Combine(root, "7952987A"));
+            addCand(Path.Combine(root, "saves"));
+
+            string localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            if (!string.IsNullOrEmpty(family) && family != "other")
+                addCand(Path.Combine(localApp, family, "data", "7952987A"));
+            if (family == "vodka" || family == "larp" || family == "sixmoon" || family == "victory" || family == "victory-bogdy" || family == "darner" || family == "donnie" || family == "whiskey" || family == "minixs")
+            {
+                addCand(Path.Combine(localApp, "larp", "data", "7952987A"));
+                addCand(Path.Combine(localApp, "larp", "data", "00000000"));
+            }
+
+            string bestPath = "";
+            long bestScore = 0;
+            foreach (string cand in candidates)
+            {
+                long sc = ScoreData79Candidate(cand);
+                if (sc > bestScore)
+                {
+                    bestScore = sc;
+                    bestPath = cand;
+                }
+            }
+            if (!string.IsNullOrEmpty(bestPath)) return bestPath;
+
+            if (!string.IsNullOrEmpty(dataDirHint))
+            {
+                string hint79 = Path.Combine(dataDirHint, "7952987A");
+                if (Directory.Exists(hint79) && !IsInsideSixApples(hint79)) return NormalizeFullPath(hint79);
+            }
+            string fallback = Path.Combine(root, "data", "7952987A");
+            if (Directory.Exists(fallback) && !IsInsideSixApples(fallback)) return NormalizeFullPath(fallback);
+            return "";
         }
 
         private static void MeasureExtraCache(string cacheDir, out int files, out long bytes)
@@ -1252,13 +1298,12 @@ namespace HaruLauncher
             List<Dictionary<string, object>> slots = new List<Dictionary<string, object>>();
             if (!string.IsNullOrEmpty(data79))
             {
-                string savesDir = Directory.Exists(Path.Combine(data79, "saves")) ? Path.Combine(data79, "saves") : data79;
-                MeasureDir(savesDir, out saveFiles, out saveBytes);
-                if (saveFiles == 0)
-                {
-                    string stDir = Path.Combine(data79, "storage");
-                    MeasureDir(stDir, out saveFiles, out saveBytes);
-                }
+                string savesSub = Path.Combine(data79, "saves");
+                if (Directory.Exists(savesSub))
+                    MeasureDir(savesSub, out saveFiles, out saveBytes);
+                else if (HasDirectSaveFiles(data79))
+                    MeasureDir(data79, out saveFiles, out saveBytes);
+
                 slots = Saves.ParseFolderProgress(data79);
                 if (slots.Count > 0)
                 {
@@ -2312,7 +2357,22 @@ namespace HaruLauncher
 
                     // 8. Reconcile & LiveSync
                     SetTaskState(state, "sync", 97, "Sincronizando tudo com o Six Apples Live Sync…", "");
-                    if (doSaves) LiveSync.Reconcile("migration");
+                    if (doSaves)
+                    {
+                        LiveSync.Reconcile("migration");
+                        try
+                        {
+                            Dictionary<string, object> topSave = Saves.LatestSaveSummary();
+                            if (Json.Bool(Json.Opt(topSave, "hasSave"), false))
+                            {
+                                string mName = Json.Str(Json.Opt(topSave, "mission"), "");
+                                int mPct = Json.Int(Json.Opt(topSave, "percent"), -1);
+                                if (mName.Length > 0)
+                                    AddSummary(state, "Save ativo pronto para carregar: " + mName + (mPct >= 0 ? (" (" + mPct + "%)") : ""));
+                            }
+                        }
+                        catch { }
+                    }
                     if (doPort) LiveSync.ProvisionBuild(effectiveTarget, "migration");
                     if (doMods) LiveSync.SyncModsToAllBuilds("migration");
 
@@ -2392,13 +2452,17 @@ namespace HaruLauncher
             string targetPort79 = !string.IsNullOrEmpty(targetBuildId) && Directory.Exists(Workspace.BuildFolder(targetBuildId))
                 ? Paths.Ensure(Path.Combine(Workspace.BuildFolder(targetBuildId), "data", "7952987A"))
                 : "";
+            string activeTitleFolder = LiveSync.DetectActiveTitleFolder();
 
-            bool srcIsSavesDirect = !Directory.Exists(Path.Combine(srcDataRoot, "saves")) &&
-                                    Directory.Exists(Path.Combine(srcDataRoot, "saves")) == false &&
-                                    string.Equals(Path.GetFileName(srcDataRoot), "saves", StringComparison.OrdinalIgnoreCase);
+            string srcSavesDir = "";
+            string subSaves = Path.Combine(srcDataRoot, "saves");
+            if (Directory.Exists(subSaves) && Directory.GetFiles(subSaves, "*", SearchOption.AllDirectories).Length > 0)
+                srcSavesDir = subSaves;
+            else if (HasDirectSaveFiles(srcDataRoot))
+                srcSavesDir = srcDataRoot;
 
             List<string> rootsToPush = new List<string> { vault };
-            if (targetPort79.Length > 0) rootsToPush.Add(targetPort79);
+            if (targetPort79.Length > 0 && !rootsToPush.Contains(targetPort79)) rootsToPush.Add(targetPort79);
             foreach (Dictionary<string, object> b in Builds.Installed())
             {
                 string bid = Json.Str(Json.Opt(b, "id"), "");
@@ -2408,56 +2472,121 @@ namespace HaruLauncher
                 {
                     string d79 = Paths.Ensure(Path.Combine(bd, "data", "7952987A"));
                     if (!rootsToPush.Contains(d79)) rootsToPush.Add(d79);
+                    if (!string.IsNullOrEmpty(activeTitleFolder) && activeTitleFolder != "7952987A")
+                    {
+                        string dAlt = Paths.Ensure(Path.Combine(bd, "data", activeTitleFolder));
+                        if (!rootsToPush.Contains(dAlt)) rootsToPush.Add(dAlt);
+                    }
                 }
             }
 
-            if (srcIsSavesDirect)
+            if (srcSavesDir.Length > 0)
             {
-                foreach (string f in Directory.GetFiles(srcDataRoot, "*", SearchOption.AllDirectories))
+                List<string> srcFiles = new List<string>();
+                foreach (string f in Directory.GetFiles(srcSavesDir, "*", SearchOption.AllDirectories))
                 {
                     string leaf = Path.GetFileName(f);
-                    if (leaf.EndsWith(".lock", StringComparison.OrdinalIgnoreCase) || leaf.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase)) continue;
-                    string rel = f.Substring(srcDataRoot.Length).TrimStart('\\', '/');
+                    if (leaf.EndsWith(".lock", StringComparison.OrdinalIgnoreCase) || leaf.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    srcFiles.Add(f);
+                }
+
+                if (srcFiles.Count > 0)
+                {
+                    bool srcHasProf = Directory.GetDirectories(srcSavesDir, "SettingsProfileSettings*", SearchOption.AllDirectories).Length > 0;
+                    DateTime migrateStampUtc = DateTime.UtcNow;
+
                     foreach (string dstRoot in rootsToPush)
                     {
-                        string dst = Path.Combine(dstRoot, "saves", rel);
-                        Paths.Ensure(Path.GetDirectoryName(dst));
-                        CopyFileSafeRead(f, dst);
+                        string dstSaves = Path.Combine(dstRoot, "saves");
+                        string preservedProf = null;
+                        bool hasPreservedProf = false;
+                        if (!srcHasProf && Directory.Exists(dstSaves))
+                        {
+                            try
+                            {
+                                string[] profDirs = Directory.GetDirectories(dstSaves, "SettingsProfileSettings*", SearchOption.AllDirectories);
+                                if (profDirs.Length > 0)
+                                {
+                                    preservedProf = Path.Combine(Paths.Ensure(Paths.Cache), "mig-prof-" + Guid.NewGuid().ToString("N"));
+                                    Paths.Ensure(preservedProf);
+                                    foreach (string pd in profDirs)
+                                    {
+                                        string relProf = pd.Substring(dstSaves.Length).TrimStart('\\', '/');
+                                        foreach (string pf in Directory.GetFiles(pd, "*", SearchOption.AllDirectories))
+                                        {
+                                            string relFile = pf.Substring(pd.Length).TrimStart('\\', '/');
+                                            string outTmp = Path.Combine(preservedProf, relProf, relFile);
+                                            Paths.Ensure(Path.GetDirectoryName(outTmp));
+                                            CopyFileSafeRead(pf, outTmp);
+                                            hasPreservedProf = true;
+                                        }
+                                    }
+                                }
+                            }
+                            catch { hasPreservedProf = false; }
+                        }
+
+                        if (Directory.Exists(dstSaves))
+                        {
+                            try { Directory.Delete(dstSaves, true); } catch { }
+                        }
+                        Paths.Ensure(dstSaves);
+
+                        foreach (string f in srcFiles)
+                        {
+                            string rel = f.Substring(srcSavesDir.Length).TrimStart('\\', '/');
+                            string dst = Path.Combine(dstSaves, rel);
+                            Paths.Ensure(Path.GetDirectoryName(dst));
+                            CopyFileSafeRead(f, dst);
+                            try { File.SetLastWriteTimeUtc(dst, migrateStampUtc); } catch { }
+                        }
+
+                        if (hasPreservedProf && Directory.Exists(preservedProf))
+                        {
+                            try
+                            {
+                                foreach (string pf in Directory.GetFiles(preservedProf, "*", SearchOption.AllDirectories))
+                                {
+                                    string relP = pf.Substring(preservedProf.Length).TrimStart('\\', '/');
+                                    string dstP = Path.Combine(dstSaves, relP);
+                                    if (!File.Exists(dstP))
+                                    {
+                                        Paths.Ensure(Path.GetDirectoryName(dstP));
+                                        CopyFileSafeRead(pf, dstP);
+                                        try { File.SetLastWriteTimeUtc(dstP, migrateStampUtc); } catch { }
+                                    }
+                                }
+                            }
+                            catch { }
+                        }
+                        if (!string.IsNullOrEmpty(preservedProf) && Directory.Exists(preservedProf))
+                        {
+                            try { Directory.Delete(preservedProf, true); } catch { }
+                        }
+
+                        Saves.EnsureConnectedStorageBlobs(dstSaves);
                     }
-                    count++;
+                    count += srcFiles.Count;
                 }
-                return count;
             }
 
-            foreach (string part in new[] { "saves", "storage" })
+            string srcStorage = Path.Combine(srcDataRoot, "storage");
+            if (Directory.Exists(srcStorage))
             {
-                string partDir = Path.Combine(srcDataRoot, part);
-                if (!Directory.Exists(partDir)) continue;
-                foreach (string f in Directory.GetFiles(partDir, "*", SearchOption.AllDirectories))
+                foreach (string f in Directory.GetFiles(srcStorage, "*", SearchOption.AllDirectories))
                 {
                     string leaf = Path.GetFileName(f);
                     if (leaf.EndsWith(".lock", StringComparison.OrdinalIgnoreCase) || leaf.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase)) continue;
-                    string rel = f.Substring(partDir.Length).TrimStart('\\', '/');
-                    if (part == "saves")
+                    string rel = f.Substring(srcStorage.Length).TrimStart('\\', '/');
+                    string dstVault = Path.Combine(vault, "storage", rel);
+                    Paths.Ensure(Path.GetDirectoryName(dstVault));
+                    CopyFileSafeRead(f, dstVault);
+                    if (targetPort79.Length > 0)
                     {
-                        foreach (string dstRoot in rootsToPush)
-                        {
-                            string dst = Path.Combine(dstRoot, "saves", rel);
-                            Paths.Ensure(Path.GetDirectoryName(dst));
-                            CopyFileSafeRead(f, dst);
-                        }
-                    }
-                    else
-                    {
-                        string dstVault = Path.Combine(vault, "storage", rel);
-                        Paths.Ensure(Path.GetDirectoryName(dstVault));
-                        CopyFileSafeRead(f, dstVault);
-                        if (targetPort79.Length > 0)
-                        {
-                            string dstPort = Path.Combine(targetPort79, "storage", rel);
-                            Paths.Ensure(Path.GetDirectoryName(dstPort));
-                            CopyFileSafeRead(f, dstPort);
-                        }
+                        string dstPort = Path.Combine(targetPort79, "storage", rel);
+                        Paths.Ensure(Path.GetDirectoryName(dstPort));
+                        CopyFileSafeRead(f, dstPort);
                     }
                     count++;
                 }
