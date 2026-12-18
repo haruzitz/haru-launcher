@@ -1,10 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.Drawing;
 using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
+using System.Windows.Forms;
 
 namespace HaruLauncher
 {
@@ -18,6 +20,43 @@ namespace HaruLauncher
         private static Dictionary<string, Dictionary<string, object>> _updateCache = new Dictionary<string, Dictionary<string, object>>(StringComparer.OrdinalIgnoreCase);
         private static DateTime _lastUpdateCheck = DateTime.MinValue;
         private static volatile bool _checkingUpdates = false;
+
+        private static readonly object GitCacheLock = new object();
+        private static readonly Dictionary<string, CachedGitEntry> GitApiCache = new Dictionary<string, CachedGitEntry>(StringComparer.OrdinalIgnoreCase);
+        private static readonly object InstallTasksLock = new object();
+        private static readonly Dictionary<string, Dictionary<string, object>> InstallTasks = new Dictionary<string, Dictionary<string, object>>(StringComparer.OrdinalIgnoreCase);
+        private static readonly List<string> InstallTaskOrder = new List<string>();
+
+        private class CachedGitEntry
+        {
+            public DateTime CachedAtUtc;
+            public string Raw;
+        }
+
+        private class GitResolvedMod
+        {
+            public bool Ok;
+            public string Kind = "single";
+            public string InstallMode = "";
+            public string Provider = "Git";
+            public string Repo = "";
+            public string RepoUrl = "";
+            public string Branch = "";
+            public string Subpath = "";
+            public string CommitSha = "";
+            public string Version = "";
+            public string SuggestedName = "";
+            public string SuggestedId = "";
+            public string Description = "";
+            public string DownloadUrl = "";
+            public string AssetName = "";
+            public long AssetSize;
+            public string PackagePath = "";
+            public string ExtractSubpath = "";
+            public List<string> Badges = new List<string>();
+            public List<Dictionary<string, object>> Submods = new List<Dictionary<string, object>>();
+            public string Error = "";
+        }
         public static List<Dictionary<string, object>> List()
         {
             LiveSync.HealInstalledModsPaths();
@@ -105,6 +144,10 @@ namespace HaruLauncher
                 entry["source"] = Json.Str(Json.Opt(manifest, "source"), origin == "catalogo" ? "PortWatch VI" : "Local");
                 entry["repo"] = repoVal;
                 entry["repoUrl"] = repoUrlVal;
+                entry["repoBranch"] = Json.Str(Json.Opt(manifest, "repoBranch"), "");
+                entry["repoSubpath"] = Json.Str(Json.Opt(manifest, "repoSubpath"), "");
+                entry["installMode"] = Json.Str(Json.Opt(manifest, "installMode"), "");
+                entry["commitSha"] = Json.Str(Json.Opt(manifest, "commitSha"), "");
                 entry["sixmodsId"] = smId;
                 entry["siteUrl"] = siteUrlVal;
                 entry["version"] = Json.Str(Json.Opt(manifest, "version"), Json.Str(Json.Opt(stateRec, "version"), ""));
@@ -376,18 +419,20 @@ namespace HaruLauncher
                     {
                         Net.CopyDirectory(trimmedSource, payload);
                     }
-                    else if (trimmedSource.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+                    else if (IsArchivePath(trimmedSource))
                     {
-                        Net.ExtractZip(trimmedSource, payload, null);
+                        Net.ExtractArchive(trimmedSource, payload);
                     }
                     else if (trimmedSource.EndsWith(".asi", StringComparison.OrdinalIgnoreCase) ||
-                             trimmedSource.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
+                             trimmedSource.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) ||
+                             trimmedSource.EndsWith(".luau", StringComparison.OrdinalIgnoreCase) ||
+                             trimmedSource.EndsWith(".lua", StringComparison.OrdinalIgnoreCase))
                     {
                         File.Copy(trimmedSource, Path.Combine(payload, Path.GetFileName(trimmedSource)), true);
                     }
                     else
                     {
-                        result["error"] = "Formato não suportado. Use uma pasta, .zip, .asi, .dll ou URL.";
+                        result["error"] = "Formato não suportado. Use pasta, .zip, .7z, .rar, .asi, .dll, .luau ou URL.";
                         return result;
                     }
 
@@ -399,11 +444,11 @@ namespace HaruLauncher
                     manifest["category"] = "local";
                     if (!string.IsNullOrWhiteSpace(repoUrl))
                     {
-                        string cleanUrl = repoUrl.Trim();
+                        string cleanUrl = NormalizeInputUrl(repoUrl);
                         string ghR, gH, gOR;
                         NormalizeRepoSpec("", cleanUrl, out ghR, out gH, out gOR);
                         manifest["repoUrl"] = cleanUrl;
-                        manifest["repo"] = ghR.Length > 0 ? ghR : (gOR.Length > 0 ? gOR : "");
+                        manifest["repo"] = ghR.Length > 0 ? ghR : (gOR.Length > 0 ? gH + "/" + gOR : "");
                     }
                     manifest["installedAt"] = DateTime.Now.ToString("o", CultureInfo.InvariantCulture);
                     File.WriteAllText(Path.Combine(target, "mod.json"), Json.Serialize(manifest), new UTF8Encoding(false));
@@ -587,6 +632,9 @@ namespace HaruLauncher
                 string repo = Json.Str(Json.Opt(mod, "repo"), "");
                 string repoUrl = Json.Str(Json.Opt(mod, "repoUrl"), "");
                 string currentVer = Json.Str(Json.Opt(mod, "version"), "");
+                string installMode = Json.Str(Json.Opt(mod, "installMode"), "");
+                string repoSubpath = Json.Str(Json.Opt(mod, "repoSubpath"), "");
+                string currentSha = Json.Str(Json.Opt(mod, "commitSha"), "");
                 if (string.IsNullOrEmpty(id)) continue;
                 if (string.IsNullOrEmpty(repo) && string.IsNullOrEmpty(repoUrl)) continue;
 
@@ -594,6 +642,44 @@ namespace HaruLauncher
                 Dictionary<string, object> cacheEntry = new Dictionary<string, object>();
                 try
                 {
+                    bool isBranchTracked = !string.IsNullOrEmpty(repoSubpath) ||
+                                           string.Equals(installMode, "tree-package", StringComparison.OrdinalIgnoreCase) ||
+                                           string.Equals(installMode, "tree-folder", StringComparison.OrdinalIgnoreCase) ||
+                                           string.Equals(installMode, "blob", StringComparison.OrdinalIgnoreCase);
+                    if (isBranchTracked && !string.IsNullOrEmpty(repoUrl))
+                    {
+                        GitResolvedMod gitLatest = ResolveGitSource(repoUrl, force);
+                        if (!gitLatest.Ok || gitLatest.Kind == "monorepo")
+                        {
+                            cacheEntry["latestVersion"] = currentVer;
+                            cacheEntry["updateAvailable"] = false;
+                            cacheEntry["updateState"] = "error";
+                            cacheEntry["updateMessage"] = !string.IsNullOrEmpty(gitLatest.Error) ? gitLatest.Error : "Não foi possível consultar atualizações.";
+                            SetUpdateCache(id, cacheEntry);
+                            continue;
+                        }
+
+                        resolvedByRepo.Add(id);
+                        string latestVer = !string.IsNullOrEmpty(gitLatest.Version) ? gitLatest.Version : (!string.IsNullOrEmpty(gitLatest.CommitSha) ? ShortSha(gitLatest.CommitSha) : "");
+                        bool verNewer = latestVer.Length > 0 && currentVer.Length > 0 && Updates.CompareTags(latestVer, currentVer) > 0;
+                        bool shaChanged = !string.IsNullOrEmpty(gitLatest.CommitSha) && !string.IsNullOrEmpty(currentSha) &&
+                                          !string.Equals(gitLatest.CommitSha, currentSha, StringComparison.OrdinalIgnoreCase);
+                        bool branchAvailable = verNewer || shaChanged;
+                        if (branchAvailable) updatesAvailable++;
+
+                        cacheEntry["latestVersion"] = latestVer.Length > 0 ? latestVer : currentVer;
+                        cacheEntry["updateAvailable"] = branchAvailable;
+                        cacheEntry["updateState"] = branchAvailable ? "update" : "ok";
+                        cacheEntry["updateAssetUrl"] = gitLatest.DownloadUrl ?? "";
+                        cacheEntry["updateAssetName"] = gitLatest.AssetName ?? "";
+                        cacheEntry["resolvedRepo"] = gitLatest.Repo ?? repo;
+                        cacheEntry["updateMessage"] = branchAvailable
+                            ? ("Nova revisão disponível: " + (latestVer.Length > 0 ? latestVer : ShortSha(gitLatest.CommitSha)))
+                            : ("Atualizado" + (currentVer.Length > 0 ? " (" + currentVer + ")" : ""));
+                        SetUpdateCache(id, cacheEntry);
+                        continue;
+                    }
+
                     Dictionary<string, object> release = Mods.LatestReleaseAny(repo, repoUrl, force);
                     if (release == null)
                     {
@@ -734,6 +820,8 @@ namespace HaruLauncher
             string siteUrl = Json.Str(Json.Opt(entry, "siteUrl"), "");
             string repo = Json.Str(Json.Opt(entry, "repo"), "");
             string repoUrl = Json.Str(Json.Opt(entry, "repoUrl"), "");
+            string existingMode = Json.Str(Json.Opt(entry, "installMode"), "");
+            string existingSubpath = Json.Str(Json.Opt(entry, "repoSubpath"), "");
 
             if (string.IsNullOrEmpty(repo) && string.IsNullOrEmpty(repoUrl))
             {
@@ -743,27 +831,48 @@ namespace HaruLauncher
                 return res;
             }
 
-            Dictionary<string, object> release = Mods.LatestReleaseAny(repo, repoUrl, false);
-            Dictionary<string, object> best = Mods.SelectBestModAsset(release);
-            if (release == null || best == null)
+            GitResolvedMod gitTarget = null;
+            bool forceGitPath = !string.IsNullOrEmpty(existingSubpath) ||
+                                string.Equals(existingMode, "tree-package", StringComparison.OrdinalIgnoreCase) ||
+                                string.Equals(existingMode, "tree-folder", StringComparison.OrdinalIgnoreCase) ||
+                                string.Equals(existingMode, "blob", StringComparison.OrdinalIgnoreCase);
+
+            Dictionary<string, object> release = null;
+            Dictionary<string, object> best = null;
+            if (!forceGitPath)
             {
-                release = Mods.LatestReleaseAny(repo, repoUrl, true);
+                release = Mods.LatestReleaseAny(repo, repoUrl, false);
                 best = Mods.SelectBestModAsset(release);
-            }
-            if (release == null || best == null)
-            {
-                if (smId > 0)
-                    return SixMods.OpenInstallWindow(smId, smTitle, siteUrl);
-                res["error"] = "Nenhum pacote compatível encontrado na release mais recente.";
-                return res;
+                if (release == null || best == null)
+                {
+                    release = Mods.LatestReleaseAny(repo, repoUrl, true);
+                    best = Mods.SelectBestModAsset(release);
+                }
             }
 
-            string tag = Json.Str(Json.Opt(release, "tag_name"), "");
-            string assetUrl = Json.Str(Json.Opt(best, "browser_download_url"), "");
-            string assetName = Json.Str(Json.Opt(best, "name"), id + ".zip");
+            if (release == null || best == null)
+            {
+                string lookupUrl = !string.IsNullOrEmpty(repoUrl) ? repoUrl : (repo.IndexOf('.') > 0 ? "https://" + repo : "https://github.com/" + repo);
+                gitTarget = ResolveGitSource(lookupUrl, true);
+                if (gitTarget == null || !gitTarget.Ok || gitTarget.Kind == "monorepo" || string.IsNullOrEmpty(gitTarget.DownloadUrl))
+                {
+                    if (smId > 0)
+                        return SixMods.OpenInstallWindow(smId, smTitle, siteUrl);
+                    res["error"] = gitTarget != null && !string.IsNullOrEmpty(gitTarget.Error)
+                        ? gitTarget.Error
+                        : "Nenhum pacote compatível encontrado no repositório.";
+                    return res;
+                }
+            }
+
+            string tag = gitTarget != null
+                ? (!string.IsNullOrEmpty(gitTarget.Version) ? gitTarget.Version : "latest")
+                : Json.Str(Json.Opt(release, "tag_name"), "");
+            string assetUrl = gitTarget != null ? gitTarget.DownloadUrl : Json.Str(Json.Opt(best, "browser_download_url"), "");
+            string assetName = gitTarget != null ? gitTarget.AssetName : Json.Str(Json.Opt(best, "name"), id + ".zip");
             string modDir = Json.Str(Json.Opt(entry, "path"), "");
             string modName = Json.Str(Json.Opt(entry, "name"), id);
-            string resolvedRepo = Json.Str(Json.Opt(release, "resolvedRepo"), repo);
+            string resolvedRepo = gitTarget != null ? gitTarget.Repo : Json.Str(Json.Opt(release, "resolvedRepo"), repo);
             string origin = Json.Str(Json.Opt(entry, "origin"), "local");
 
             string safeAsset = Regex.Replace(Path.GetFileName(assetName), @"[^A-Za-z0-9._-]", "_");
@@ -819,20 +928,23 @@ namespace HaruLauncher
                         }
                         Paths.Ensure(payload);
 
-                        string ext = (Path.GetExtension(archive) ?? "").ToLowerInvariant();
-                        if (ext == ".zip" || ext == ".7z" || ext == ".rar" || ext == ".tgz" ||
-                            archive.EndsWith(".tar.gz", StringComparison.OrdinalIgnoreCase))
-                            Net.ExtractArchive(archive, payload);
-                        else
-                            File.Copy(archive, Path.Combine(payload, safeAsset), true);
+                        ExtractDownloadedModPayload(archive, safeAsset, payload, gitTarget);
 
                         string manifestPath = Path.Combine(modDir, "mod.json");
                         Dictionary<string, object> manifest = ReadManifest(manifestPath);
                         manifest["name"] = modName;
                         manifest["description"] = Json.Str(Json.Opt(manifest, "description"), Json.Str(Json.Opt(entry, "description"), ""));
-                        manifest["source"] = Json.Str(Json.Opt(manifest, "source"), Json.Str(Json.Opt(entry, "source"), "GitHub"));
+                        manifest["source"] = Json.Str(Json.Opt(manifest, "source"), Json.Str(Json.Opt(entry, "source"), gitTarget != null ? gitTarget.Provider : "GitHub"));
                         manifest["repo"] = resolvedRepo;
                         if (repoUrl.Length > 0) manifest["repoUrl"] = repoUrl;
+                        if (gitTarget != null)
+                        {
+                            if (!string.IsNullOrEmpty(gitTarget.Branch)) manifest["repoBranch"] = gitTarget.Branch;
+                            if (!string.IsNullOrEmpty(gitTarget.Subpath)) manifest["repoSubpath"] = gitTarget.Subpath;
+                            if (!string.IsNullOrEmpty(gitTarget.InstallMode)) manifest["installMode"] = gitTarget.InstallMode;
+                            if (!string.IsNullOrEmpty(gitTarget.CommitSha)) manifest["commitSha"] = gitTarget.CommitSha;
+                            if (!string.IsNullOrEmpty(gitTarget.PackagePath)) manifest["packagePath"] = gitTarget.PackagePath;
+                        }
                         manifest["version"] = tag;
                         manifest["category"] = Json.Str(Json.Opt(manifest, "category"), Json.Str(Json.Opt(entry, "category"), "local"));
                         manifest["origin"] = origin;
@@ -969,64 +1081,1228 @@ namespace HaruLauncher
             return res;
         }
 
+        private static bool IsArchivePath(string pathOrName)
+        {
+            if (string.IsNullOrEmpty(pathOrName)) return false;
+            string low = pathOrName.ToLowerInvariant();
+            return low.EndsWith(".zip", StringComparison.Ordinal) ||
+                   low.EndsWith(".7z", StringComparison.Ordinal) ||
+                   low.EndsWith(".rar", StringComparison.Ordinal) ||
+                   low.EndsWith(".tgz", StringComparison.Ordinal) ||
+                   low.EndsWith(".tar.gz", StringComparison.Ordinal);
+        }
+
+        private static bool IsDirectModAssetName(string pathOrName)
+        {
+            if (IsArchivePath(pathOrName)) return true;
+            if (string.IsNullOrEmpty(pathOrName)) return false;
+            string low = pathOrName.ToLowerInvariant();
+            return low.EndsWith(".asi", StringComparison.Ordinal) ||
+                   low.EndsWith(".dll", StringComparison.Ordinal) ||
+                   low.EndsWith(".luau", StringComparison.Ordinal) ||
+                   low.EndsWith(".lua", StringComparison.Ordinal);
+        }
+
+        private static string NormalizeInputUrl(string raw)
+        {
+            string u = (raw ?? "").Trim().Trim('"', '\'');
+            if (u.Length == 0) return "";
+            if (!u.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+                !u.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            {
+                string low = u.ToLowerInvariant();
+                if (low.StartsWith("github.com/") || low.StartsWith("www.github.com/") ||
+                    low.StartsWith("gitlab.com/") || low.StartsWith("codeberg.org/") ||
+                    low.StartsWith("raw.githubusercontent.com/") || low.StartsWith("git."))
+                {
+                    u = "https://" + u;
+                }
+            }
+            return u;
+        }
+
+        private static string StripUrlQueryFragment(string url)
+        {
+            if (string.IsNullOrEmpty(url)) return "";
+            int hash = url.IndexOf('#');
+            if (hash >= 0) url = url.Substring(0, hash);
+            int q = url.IndexOf('?');
+            if (q >= 0) url = url.Substring(0, q);
+            return url;
+        }
+
+        private static string EncodeUrlPath(string relPath)
+        {
+            if (string.IsNullOrEmpty(relPath)) return "";
+            string[] segs = relPath.Split(new[] { '/' }, StringSplitOptions.RemoveEmptyEntries);
+            for (int i = 0; i < segs.Length; i++)
+                segs[i] = Uri.EscapeDataString(Uri.UnescapeDataString(segs[i]));
+            return string.Join("/", segs);
+        }
+
+        private static string ShortSha(string sha)
+        {
+            if (string.IsNullOrEmpty(sha)) return "";
+            return sha.Length > 7 ? sha.Substring(0, 7) : sha;
+        }
+
+        private static string CachedGitGet(string url, int timeoutMs, bool force)
+        {
+            if (string.IsNullOrEmpty(url)) return null;
+            lock (GitCacheLock)
+            {
+                CachedGitEntry entry;
+                if (!force && GitApiCache.TryGetValue(url, out entry))
+                {
+                    if ((DateTime.UtcNow - entry.CachedAtUtc).TotalMinutes < 10)
+                        return entry.Raw;
+                }
+            }
+            string raw = Net.Get(url, timeoutMs);
+            if (!string.IsNullOrEmpty(raw))
+            {
+                lock (GitCacheLock)
+                {
+                    if (GitApiCache.Count > 60) GitApiCache.Clear();
+                    GitApiCache[url] = new CachedGitEntry { CachedAtUtc = DateTime.UtcNow, Raw = raw };
+                }
+            }
+            return raw;
+        }
+
+        private static string ExtractVersionFromText(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return "";
+            Match m = Regex.Match(text, @"(?:^|[^0-9])(v?\d+(?:\.\d+){1,3})(?:[^0-9]|$)", RegexOptions.IgnoreCase);
+            if (!m.Success) return "";
+            string v = m.Groups[1].Value;
+            return v.StartsWith("v", StringComparison.OrdinalIgnoreCase) ? v : ("v" + v);
+        }
+
+        private static string ExtractReadmeSummary(string rawUrl)
+        {
+            try
+            {
+                string md = CachedGitGet(rawUrl, 5000, false);
+                if (string.IsNullOrEmpty(md)) return "";
+                string[] lines = md.Replace("\r\n", "\n").Split('\n');
+                foreach (string rawLine in lines)
+                {
+                    string line = rawLine.Trim();
+                    if (line.Length < 12) continue;
+                    if (line.StartsWith("#") || line.StartsWith("!") || line.StartsWith("[!") ||
+                        line.StartsWith(">") || line.StartsWith("---") || line.StartsWith("```") ||
+                        line.StartsWith("|") || line.StartsWith("<"))
+                        continue;
+                    line = Regex.Replace(line, @"!\[[^\]]*\]\([^\)]*\)", "");
+                    line = Regex.Replace(line, @"\[([^\]]+)\]\([^\)]+\)", "$1");
+                    line = line.Replace("**", "").Replace("`", "").Trim();
+                    if (line.Length < 12) continue;
+                    return line.Length > 180 ? (line.Substring(0, 177) + "…") : line;
+                }
+            }
+            catch { }
+            return "";
+        }
+
+        private static bool IsDevOrDocSegment(string lowerRel)
+        {
+            if (string.IsNullOrEmpty(lowerRel)) return false;
+            string p = "/" + lowerRel.Trim('/') + "/";
+            return p.Contains("/tests/") || p.Contains("/test/") || p.Contains("/examples/") ||
+                   p.Contains("/example/") || p.Contains("/third_party/") || p.Contains("/converter/") ||
+                   p.Contains("/tools/") || p.Contains("/docs/") || p.Contains("/doc/") ||
+                   p.Contains("/build/") || p.Contains("/licenses/") || p.Contains("/.git/") ||
+                   p.Contains("/.github/") || p.Contains("/sdk/") || p.Contains("/.vscode/");
+        }
+
+        private static List<Dictionary<string, object>> FetchGitHubTreeBlobs(string ghRepo, string branch, bool force)
+        {
+            string url = "https://api.github.com/repos/" + ghRepo + "/git/trees/" + Uri.EscapeDataString(branch) + "?recursive=1";
+            string raw = CachedGitGet(url, 15000, force);
+            if (string.IsNullOrEmpty(raw)) return null;
+            Dictionary<string, object> obj = Json.Obj(Json.Parse(raw));
+            List<Dictionary<string, object>> tree = Json.List(Json.Opt(obj, "tree"));
+            return tree.Count > 0 ? tree : null;
+        }
+
+        private static string FetchGitHubLatestCommitSha(string ghRepo, string branch, string subpath, bool force)
+        {
+            try
+            {
+                string url = "https://api.github.com/repos/" + ghRepo + "/commits?sha=" + Uri.EscapeDataString(branch) + "&per_page=1";
+                if (!string.IsNullOrEmpty(subpath))
+                    url += "&path=" + Uri.EscapeDataString(subpath);
+                string raw = CachedGitGet(url, 8000, force);
+                if (string.IsNullOrEmpty(raw)) return "";
+                List<Dictionary<string, object>> arr = Json.List(Json.Parse(raw));
+                if (arr.Count > 0)
+                    return Json.Str(Json.Opt(arr[0], "sha"), "");
+            }
+            catch { }
+            return "";
+        }
+
+        private static Dictionary<string, object> PickBestTreeArchive(List<Dictionary<string, object>> scopedBlobs, string subpath)
+        {
+            string prefix = string.IsNullOrEmpty(subpath) ? "" : (subpath.Trim('/') + "/");
+            Dictionary<string, object> bestBlob = null;
+            int bestScore = -1;
+            string bestVer = "";
+
+            foreach (Dictionary<string, object> b in scopedBlobs)
+            {
+                string path = Json.Str(Json.Opt(b, "path"), "");
+                string rel = prefix.Length > 0 && path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+                    ? path.Substring(prefix.Length)
+                    : path;
+                string lowerRel = rel.ToLowerInvariant();
+                string file = Path.GetFileName(lowerRel);
+                if (file.Length == 0) continue;
+                if (!file.EndsWith(".zip") && !file.EndsWith(".7z") && !file.EndsWith(".rar")) continue;
+                if (file.Contains("source") || file.Contains("linux") || file.Contains("-sdk") || file.Contains("build-assets")) continue;
+                if (IsDevOrDocSegment(lowerRel) && !lowerRel.StartsWith("dist/", StringComparison.Ordinal) && !lowerRel.StartsWith("releases/", StringComparison.Ordinal))
+                    continue;
+
+                int score = 0;
+                if (file.EndsWith(".zip")) score += 300;
+                else if (file.EndsWith(".7z")) score += 200;
+                else if (file.EndsWith(".rar")) score += 100;
+
+                if (lowerRel.StartsWith("dist/", StringComparison.Ordinal) || lowerRel.StartsWith("release/", StringComparison.Ordinal) || lowerRel.StartsWith("releases/", StringComparison.Ordinal))
+                    score += 50;
+                else if (!lowerRel.Contains("/"))
+                    score += 40;
+
+                string ver = ExtractVersionFromText(file);
+                bool better = bestBlob == null || score > bestScore;
+                if (!better && score == bestScore && ver.Length > 0 && bestVer.Length > 0)
+                    better = Updates.CompareTags(ver, bestVer) > 0;
+                else if (!better && score == bestScore && ver.Length > 0 && bestVer.Length == 0)
+                    better = true;
+
+                if (better)
+                {
+                    bestBlob = b;
+                    bestScore = score;
+                    bestVer = ver;
+                }
+            }
+            return bestBlob;
+        }
+
+        private static bool HasInstallableModBlob(List<Dictionary<string, object>> scopedBlobs, string subpath)
+        {
+            string prefix = string.IsNullOrEmpty(subpath) ? "" : (subpath.Trim('/') + "/");
+            foreach (Dictionary<string, object> b in scopedBlobs)
+            {
+                string path = Json.Str(Json.Opt(b, "path"), "");
+                string rel = prefix.Length > 0 && path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+                    ? path.Substring(prefix.Length)
+                    : path;
+                string lowerRel = rel.ToLowerInvariant();
+                if (IsDevOrDocSegment(lowerRel)) continue;
+                if (lowerRel.StartsWith("plugins/") || lowerRel.StartsWith("scripts/") ||
+                    lowerRel.StartsWith("mods/") || lowerRel.StartsWith("bin/"))
+                    return true;
+                if (IsDirectModAssetName(lowerRel))
+                    return true;
+            }
+            return false;
+        }
+
+        private static List<string> DetectContentBadges(List<Dictionary<string, object>> scopedBlobs, string subpath, string installMode)
+        {
+            List<string> badges = new List<string>();
+            string prefix = string.IsNullOrEmpty(subpath) ? "" : (subpath.Trim('/') + "/");
+            bool hasPlugins = false, hasScripts = false, hasMods = false, hasAsi = false, hasZip = false;
+
+            foreach (Dictionary<string, object> b in scopedBlobs)
+            {
+                string path = Json.Str(Json.Opt(b, "path"), "");
+                string rel = prefix.Length > 0 && path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+                    ? path.Substring(prefix.Length)
+                    : path;
+                string lowerRel = rel.ToLowerInvariant();
+                if (IsDevOrDocSegment(lowerRel)) continue;
+                if (lowerRel.StartsWith("plugins/") || lowerRel.Contains("/plugins/")) hasPlugins = true;
+                if (lowerRel.StartsWith("scripts/") || lowerRel.Contains("/scripts/") || lowerRel.EndsWith(".luau") || lowerRel.EndsWith(".lua")) hasScripts = true;
+                if (lowerRel.StartsWith("mods/") || lowerRel.Contains("/mods/")) hasMods = true;
+                if (lowerRel.EndsWith(".asi") || lowerRel.EndsWith(".dll")) hasAsi = true;
+                if (lowerRel.EndsWith(".zip") || lowerRel.EndsWith(".7z") || lowerRel.EndsWith(".rar")) hasZip = true;
+            }
+
+            if (hasPlugins || hasAsi) badges.Add("Plugins (.asi / .dll)");
+            if (hasScripts) badges.Add("Scripts (.luau)");
+            if (hasMods) badges.Add("Mods / Stream");
+            if (hasZip || installMode == "release" || installMode == "tree-package") badges.Add("Pacote .zip");
+            return badges;
+        }
+
+        private static GitResolvedMod ResolveGitHubSubpath(string ghRepo, string branch, string subpath, string repoDesc, bool force)
+        {
+            GitResolvedMod res = new GitResolvedMod();
+            res.Provider = "GitHub";
+            res.Repo = ghRepo;
+            res.Branch = branch;
+            res.Subpath = subpath;
+            res.RepoUrl = string.IsNullOrEmpty(subpath)
+                ? ("https://github.com/" + ghRepo)
+                : ("https://github.com/" + ghRepo + "/tree/" + Uri.EscapeDataString(branch) + "/" + subpath);
+
+            string leaf = string.IsNullOrEmpty(subpath)
+                ? ghRepo.Split('/')[1]
+                : Path.GetFileName(subpath.TrimEnd('/'));
+            res.SuggestedName = CleanName(leaf);
+            res.SuggestedId = Catalog.Slug(leaf);
+            if (res.SuggestedId.Length == 0) res.SuggestedId = "external-mod";
+
+            List<Dictionary<string, object>> tree = FetchGitHubTreeBlobs(ghRepo, branch, force);
+            string commitSha = FetchGitHubLatestCommitSha(ghRepo, branch, subpath, force);
+            res.CommitSha = commitSha;
+
+            if (tree != null)
+            {
+                string prefix = string.IsNullOrEmpty(subpath) ? "" : (subpath.Trim('/') + "/");
+                List<Dictionary<string, object>> scoped = new List<Dictionary<string, object>>();
+                foreach (Dictionary<string, object> item in tree)
+                {
+                    if (!string.Equals(Json.Str(Json.Opt(item, "type"), ""), "blob", StringComparison.OrdinalIgnoreCase)) continue;
+                    string path = Json.Str(Json.Opt(item, "path"), "");
+                    if (prefix.Length == 0 || path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                        scoped.Add(item);
+                }
+
+                if (scoped.Count == 0 && !string.IsNullOrEmpty(subpath))
+                {
+                    res.Ok = false;
+                    res.Error = "A pasta '" + subpath + "' não foi encontrada na branch '" + branch + "' de " + ghRepo + ".";
+                    return res;
+                }
+
+                Dictionary<string, object> bestPkg = PickBestTreeArchive(scoped, subpath);
+                if (bestPkg != null)
+                {
+                    string pkgPath = Json.Str(Json.Opt(bestPkg, "path"), "");
+                    long pkgSize = 0;
+                    long.TryParse(Json.Str(Json.Opt(bestPkg, "size"), "0"), out pkgSize);
+                    string pkgFile = Path.GetFileName(pkgPath);
+                    string ver = ExtractVersionFromText(pkgFile);
+
+                    res.Ok = true;
+                    res.InstallMode = "tree-package";
+                    res.PackagePath = pkgPath;
+                    res.AssetName = pkgFile;
+                    res.AssetSize = pkgSize;
+                    res.DownloadUrl = "https://raw.githubusercontent.com/" + ghRepo + "/" + Uri.EscapeDataString(branch) + "/" + EncodeUrlPath(pkgPath);
+                    res.Version = ver.Length > 0 ? ver : (commitSha.Length > 0 ? ShortSha(commitSha) : branch);
+                    res.Badges = DetectContentBadges(scoped, subpath, res.InstallMode);
+                    if (!res.Badges.Contains("Atualização automática")) res.Badges.Add("Atualização automática");
+                }
+                else if (HasInstallableModBlob(scoped, subpath))
+                {
+                    res.Ok = true;
+                    res.InstallMode = "tree-folder";
+                    res.ExtractSubpath = subpath;
+                    res.AssetName = res.SuggestedId + ".zip";
+                    res.DownloadUrl = "https://github.com/" + ghRepo + "/archive/refs/heads/" + Uri.EscapeDataString(branch) + ".zip";
+                    res.Version = commitSha.Length > 0 ? ShortSha(commitSha) : branch;
+                    res.Badges = DetectContentBadges(scoped, subpath, res.InstallMode);
+                    res.Badges.Add("Atualização automática");
+                }
+                else
+                {
+                    res.Ok = false;
+                    res.Error = "Nenhum arquivo instalável (.zip, .asi, .dll ou scripts .luau) encontrado nessa pasta.";
+                    return res;
+                }
+            }
+            else
+            {
+                // Rate-limited fallback: download branch zipball and extract subpath
+                res.Ok = true;
+                res.InstallMode = "tree-folder";
+                res.ExtractSubpath = subpath;
+                res.AssetName = res.SuggestedId + ".zip";
+                res.DownloadUrl = "https://github.com/" + ghRepo + "/archive/refs/heads/" + Uri.EscapeDataString(branch) + ".zip";
+                res.Version = commitSha.Length > 0 ? ShortSha(commitSha) : branch;
+                res.Badges.Add("Pasta do repositório");
+                res.Badges.Add("Atualização automática");
+            }
+
+            string readmeUrl = "https://raw.githubusercontent.com/" + ghRepo + "/" + Uri.EscapeDataString(branch) + "/" +
+                               (string.IsNullOrEmpty(subpath) ? "README.md" : (EncodeUrlPath(subpath) + "/README.md"));
+            string readmeDesc = ExtractReadmeSummary(readmeUrl);
+            res.Description = readmeDesc.Length > 0 ? readmeDesc : (repoDesc ?? "");
+            return res;
+        }
+
+        private static GitResolvedMod ResolveGitHubMonorepoOrRoot(string ghRepo, string inputUrl, bool force)
+        {
+            Dictionary<string, object> repoMeta = null;
+            string metaRaw = CachedGitGet("https://api.github.com/repos/" + ghRepo, 12000, force);
+            if (!string.IsNullOrEmpty(metaRaw))
+                repoMeta = Json.Obj(Json.Parse(metaRaw));
+
+            string defaultBranch = Json.Str(Json.Opt(repoMeta, "default_branch"), "");
+            if (string.IsNullOrEmpty(defaultBranch)) defaultBranch = "main";
+            string repoDesc = Json.Str(Json.Opt(repoMeta, "description"), "");
+
+            // 1. Check Releases first (unless the repository clearly has none or rate-limited)
+            Dictionary<string, object> rel = Mods.LatestReleaseAny(ghRepo, inputUrl, force);
+            Dictionary<string, object> relBest = Mods.SelectBestModAsset(rel);
+            if (rel != null && relBest != null)
+            {
+                string tag = Json.Str(Json.Opt(rel, "tag_name"), "latest");
+                string leaf = ghRepo.Split('/')[1];
+                GitResolvedMod r = new GitResolvedMod();
+                r.Ok = true;
+                r.Kind = "single";
+                r.InstallMode = "release";
+                r.Provider = "GitHub";
+                r.Repo = ghRepo;
+                r.RepoUrl = "https://github.com/" + ghRepo;
+                r.Branch = defaultBranch;
+                r.Version = tag;
+                r.SuggestedName = CleanName(leaf);
+                r.SuggestedId = Catalog.Slug(leaf);
+                r.Description = repoDesc;
+                r.DownloadUrl = Json.Str(Json.Opt(relBest, "browser_download_url"), "");
+                r.AssetName = Json.Str(Json.Opt(relBest, "name"), r.SuggestedId + ".zip");
+                long sz = 0;
+                long.TryParse(Json.Str(Json.Opt(relBest, "size"), "0"), out sz);
+                r.AssetSize = sz;
+                r.Badges.Add("Release GitHub");
+                r.Badges.Add("Atualização automática");
+                return r;
+            }
+
+            // 2. Inspect git tree for single-mod root vs multi-mod monorepo
+            List<Dictionary<string, object>> tree = FetchGitHubTreeBlobs(ghRepo, defaultBranch, force);
+            if (tree == null && !string.Equals(defaultBranch, "master", StringComparison.OrdinalIgnoreCase))
+            {
+                List<Dictionary<string, object>> masterTree = FetchGitHubTreeBlobs(ghRepo, "master", force);
+                if (masterTree != null)
+                {
+                    defaultBranch = "master";
+                    tree = masterTree;
+                }
+            }
+
+            if (tree != null)
+            {
+                bool rootHasRuntime = false;
+                Dictionary<string, List<Dictionary<string, object>>> dirBuckets = new Dictionary<string, List<Dictionary<string, object>>>(StringComparer.OrdinalIgnoreCase);
+
+                foreach (Dictionary<string, object> item in tree)
+                {
+                    if (!string.Equals(Json.Str(Json.Opt(item, "type"), ""), "blob", StringComparison.OrdinalIgnoreCase)) continue;
+                    string path = Json.Str(Json.Opt(item, "path"), "");
+                    string lower = path.ToLowerInvariant();
+                    int slash = path.IndexOf('/');
+                    if (slash < 0)
+                    {
+                        if (IsDirectModAssetName(lower) && !lower.Contains("source")) rootHasRuntime = true;
+                        continue;
+                    }
+
+                    string topDir = path.Substring(0, slash);
+                    string lowerTop = topDir.ToLowerInvariant();
+                    if (lowerTop == "plugins" || lowerTop == "scripts" || lowerTop == "mods" || lowerTop == "bin" || lowerTop == "dist")
+                    {
+                        if (!lower.Contains("source") && !IsDevOrDocSegment(lower)) rootHasRuntime = true;
+                    }
+                    if (lowerTop.StartsWith(".") || lowerTop == "docs" || lowerTop == "tools" || lowerTop == "tests" ||
+                        lowerTop == "src" || lowerTop == "examples" || lowerTop == "third_party" || lowerTop == "assets" ||
+                        lowerTop == "plugins" || lowerTop == "scripts" || lowerTop == "mods" || lowerTop == "bin" || lowerTop == "dist")
+                        continue;
+
+                    List<Dictionary<string, object>> list;
+                    if (!dirBuckets.TryGetValue(topDir, out list))
+                    {
+                        list = new List<Dictionary<string, object>>();
+                        dirBuckets[topDir] = list;
+                    }
+                    list.Add(item);
+                }
+
+                List<Dictionary<string, object>> submods = new List<Dictionary<string, object>>();
+                foreach (KeyValuePair<string, List<Dictionary<string, object>>> kv in dirBuckets)
+                {
+                    Dictionary<string, object> bestPkg = PickBestTreeArchive(kv.Value, kv.Key);
+                    bool hasFiles = bestPkg != null || HasInstallableModBlob(kv.Value, kv.Key);
+                    if (!hasFiles) continue;
+
+                    string pkgName = bestPkg != null ? Path.GetFileName(Json.Str(Json.Opt(bestPkg, "path"), "")) : (kv.Key + " (arquivos)");
+                    long pkgSize = 0;
+                    if (bestPkg != null) long.TryParse(Json.Str(Json.Opt(bestPkg, "size"), "0"), out pkgSize);
+                    string ver = bestPkg != null ? ExtractVersionFromText(pkgName) : "";
+
+                    Dictionary<string, object> sub = new Dictionary<string, object>();
+                    sub["name"] = CleanName(kv.Key);
+                    sub["subpath"] = kv.Key;
+                    sub["url"] = "https://github.com/" + ghRepo + "/tree/" + Uri.EscapeDataString(defaultBranch) + "/" + kv.Key;
+                    sub["packageName"] = pkgName;
+                    sub["size"] = pkgSize;
+                    sub["version"] = ver;
+                    sub["badges"] = DetectContentBadges(kv.Value, kv.Key, bestPkg != null ? "tree-package" : "tree-folder").ToArray();
+                    submods.Add(sub);
+                }
+
+                if (!rootHasRuntime && submods.Count >= 2)
+                {
+                    GitResolvedMod mono = new GitResolvedMod();
+                    mono.Ok = true;
+                    mono.Kind = "monorepo";
+                    mono.Provider = "GitHub";
+                    mono.Repo = ghRepo;
+                    mono.RepoUrl = "https://github.com/" + ghRepo;
+                    mono.Branch = defaultBranch;
+                    mono.SuggestedName = CleanName(ghRepo.Split('/')[1]);
+                    mono.Description = repoDesc;
+                    mono.Submods = submods;
+                    return mono;
+                }
+
+                if (!rootHasRuntime && submods.Count == 1)
+                    return ResolveGitHubSubpath(ghRepo, defaultBranch, Json.Str(Json.Opt(submods[0], "subpath"), ""), repoDesc, force);
+
+                if (rootHasRuntime)
+                    return ResolveGitHubSubpath(ghRepo, defaultBranch, "", repoDesc, force);
+
+                GitResolvedMod empty = new GitResolvedMod();
+                empty.Ok = false;
+                empty.Error = "Nenhum pacote (.zip/.asi/.dll) ou script (.luau) de GTA VI foi encontrado nesse repositório.";
+                return empty;
+            }
+
+            // Fallback when rate-limited on root URL
+            string rootLeaf = ghRepo.Split('/')[1];
+            GitResolvedMod fb = new GitResolvedMod();
+            fb.Ok = true;
+            fb.Kind = "single";
+            fb.InstallMode = "tree-folder";
+            fb.Provider = "GitHub";
+            fb.Repo = ghRepo;
+            fb.RepoUrl = "https://github.com/" + ghRepo;
+            fb.Branch = defaultBranch;
+            fb.AssetName = Catalog.Slug(rootLeaf) + ".zip";
+            fb.DownloadUrl = "https://github.com/" + ghRepo + "/archive/refs/heads/" + Uri.EscapeDataString(defaultBranch) + ".zip";
+            fb.Version = defaultBranch;
+            fb.SuggestedName = CleanName(rootLeaf);
+            fb.SuggestedId = Catalog.Slug(rootLeaf);
+            fb.Description = repoDesc;
+            fb.Badges.Add("Branch " + defaultBranch);
+            return fb;
+        }
+
+        private static GitResolvedMod ResolveGitSource(string rawUrl, bool force)
+        {
+            GitResolvedMod err = new GitResolvedMod();
+            string cleanUrl = NormalizeInputUrl(rawUrl);
+            if (!cleanUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+                !cleanUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            {
+                err.Error = "Informe uma URL válida começando com http:// ou https://.";
+                return err;
+            }
+
+            Uri uri;
+            if (!Uri.TryCreate(cleanUrl, UriKind.Absolute, out uri))
+            {
+                err.Error = "URL inválida.";
+                return err;
+            }
+
+            string host = (uri.Host ?? "").ToLowerInvariant();
+            string noQuery = StripUrlQueryFragment(cleanUrl);
+            string[] parts = uri.AbsolutePath.Split(new[] { '/' }, StringSplitOptions.RemoveEmptyEntries);
+
+            // 1. Direct download links (raw.githubusercontent, /releases/download/, /raw/branch/, /-/raw/, or file extensions)
+            bool isWebBlobOrSrc = (host == "github.com" || host == "www.github.com") && parts.Length >= 4 &&
+                                  (string.Equals(parts[2], "blob", StringComparison.OrdinalIgnoreCase) ||
+                                   string.Equals(parts[2], "tree", StringComparison.OrdinalIgnoreCase));
+            bool isGiteaWebFile = parts.Length >= 4 && string.Equals(parts[2], "src", StringComparison.OrdinalIgnoreCase);
+            bool isGitLabWebFile = host.Contains("gitlab") && parts.Length >= 5 &&
+                                   (string.Equals(parts[2], "-", StringComparison.OrdinalIgnoreCase) &&
+                                    (string.Equals(parts[3], "blob", StringComparison.OrdinalIgnoreCase) ||
+                                     string.Equals(parts[3], "tree", StringComparison.OrdinalIgnoreCase)));
+
+            bool isExplicitRaw = host == "raw.githubusercontent.com" ||
+                                 noQuery.IndexOf("/releases/download/", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                 noQuery.IndexOf("/raw/branch/", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                 noQuery.IndexOf("/-/raw/", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                 noQuery.IndexOf("/archive/", StringComparison.OrdinalIgnoreCase) >= 0;
+
+            if (!isWebBlobOrSrc && !isGiteaWebFile && !isGitLabWebFile &&
+                (isExplicitRaw || IsDirectModAssetName(uri.AbsolutePath)))
+            {
+                GitResolvedMod direct = new GitResolvedMod();
+                direct.Ok = true;
+                direct.Kind = "single";
+                direct.InstallMode = "direct";
+                direct.DownloadUrl = cleanUrl;
+                direct.AssetName = Uri.UnescapeDataString(Path.GetFileName(uri.AbsolutePath));
+                if (string.IsNullOrEmpty(direct.AssetName)) direct.AssetName = "mod-download.zip";
+
+                if (host == "raw.githubusercontent.com" && parts.Length >= 4)
+                {
+                    direct.Provider = "GitHub";
+                    direct.Repo = parts[0] + "/" + parts[1];
+                    direct.Branch = Uri.UnescapeDataString(parts[2]);
+                    string sub = string.Join("/", parts, 3, parts.Length - 3);
+                    string dir = Path.GetDirectoryName(sub.Replace('/', Path.DirectorySeparatorChar)) ?? "";
+                    dir = dir.Replace('\\', '/').Trim('/');
+                    if (dir.EndsWith("/dist", StringComparison.OrdinalIgnoreCase) || string.Equals(dir, "dist", StringComparison.OrdinalIgnoreCase))
+                    {
+                        int sl = dir.LastIndexOf('/');
+                        dir = sl > 0 ? dir.Substring(0, sl) : "";
+                    }
+                    direct.Subpath = dir;
+                    direct.RepoUrl = dir.Length > 0
+                        ? ("https://github.com/" + direct.Repo + "/tree/" + Uri.EscapeDataString(direct.Branch) + "/" + dir)
+                        : ("https://github.com/" + direct.Repo);
+                    string nameHint = dir.Length > 0 ? Path.GetFileName(dir) : Path.GetFileNameWithoutExtension(direct.AssetName);
+                    direct.SuggestedName = CleanName(nameHint);
+                    direct.SuggestedId = Catalog.Slug(nameHint);
+                }
+                else
+                {
+                    string ghR, gH, gOR;
+                    NormalizeRepoSpec("", cleanUrl, out ghR, out gH, out gOR);
+                    direct.Provider = ghR.Length > 0 ? "GitHub" : (gH.Length > 0 ? gH : host);
+                    direct.Repo = ghR.Length > 0 ? ghR : (gOR.Length > 0 ? (gH + "/" + gOR) : "");
+                    direct.RepoUrl = ghR.Length > 0 ? ("https://github.com/" + ghR) : cleanUrl;
+                    string baseName = Path.GetFileNameWithoutExtension(direct.AssetName);
+                    if (ghR.Length > 0 && baseName.Length < 3) baseName = ghR.Split('/')[1];
+                    direct.SuggestedName = CleanName(baseName);
+                    direct.SuggestedId = Catalog.Slug(baseName);
+                }
+
+                string ver = ExtractVersionFromText(direct.AssetName);
+                direct.Version = ver.Length > 0 ? ver : "direct";
+                direct.Badges.Add("Download direto");
+                return direct;
+            }
+
+            // 2. GitHub URLs
+            if (host == "github.com" || host == "www.github.com")
+            {
+                if (parts.Length < 2)
+                {
+                    err.Error = "Informe um link completo do repositório GitHub (ex: https://github.com/autor/mod).";
+                    return err;
+                }
+
+                string ghRepo = StripDotGit(parts[0]) + "/" + StripDotGit(parts[1]);
+
+                // /blob/{branch}/{file...}
+                if (parts.Length >= 5 && string.Equals(parts[2], "blob", StringComparison.OrdinalIgnoreCase))
+                {
+                    string branch = Uri.UnescapeDataString(parts[3]);
+                    string filePath = Uri.UnescapeDataString(string.Join("/", parts, 4, parts.Length - 4));
+                    if (IsDirectModAssetName(filePath))
+                    {
+                        string fileName = Path.GetFileName(filePath);
+                        string parent = Path.GetDirectoryName(filePath.Replace('/', Path.DirectorySeparatorChar)) ?? "";
+                        parent = parent.Replace('\\', '/').Trim('/');
+                        string nameLeaf = Path.GetFileNameWithoutExtension(fileName);
+                        if ((string.Equals(Path.GetFileName(parent), "dist", StringComparison.OrdinalIgnoreCase) ||
+                             string.Equals(Path.GetFileName(parent), "releases", StringComparison.OrdinalIgnoreCase)) &&
+                            parent.Contains("/"))
+                        {
+                            parent = parent.Substring(0, parent.LastIndexOf('/'));
+                            nameLeaf = Path.GetFileName(parent);
+                        }
+                        else if (parent.Length > 0 && !string.Equals(parent, "dist", StringComparison.OrdinalIgnoreCase))
+                        {
+                            nameLeaf = Path.GetFileName(parent);
+                        }
+
+                        string sha = FetchGitHubLatestCommitSha(ghRepo, branch, filePath, force);
+                        string ver = ExtractVersionFromText(fileName);
+
+                        GitResolvedMod blobMod = new GitResolvedMod();
+                        blobMod.Ok = true;
+                        blobMod.Kind = "single";
+                        blobMod.InstallMode = "blob";
+                        blobMod.Provider = "GitHub";
+                        blobMod.Repo = ghRepo;
+                        blobMod.Branch = branch;
+                        blobMod.Subpath = filePath;
+                        blobMod.RepoUrl = noQuery;
+                        blobMod.CommitSha = sha;
+                        blobMod.Version = ver.Length > 0 ? ver : (sha.Length > 0 ? ShortSha(sha) : branch);
+                        blobMod.SuggestedName = CleanName(nameLeaf);
+                        blobMod.SuggestedId = Catalog.Slug(nameLeaf);
+                        blobMod.AssetName = fileName;
+                        blobMod.PackagePath = filePath;
+                        blobMod.DownloadUrl = "https://raw.githubusercontent.com/" + ghRepo + "/" + Uri.EscapeDataString(branch) + "/" + EncodeUrlPath(filePath);
+                        blobMod.Badges.Add("Arquivo Git");
+                        blobMod.Badges.Add("Atualização automática");
+                        return blobMod;
+                    }
+
+                    // Link to a README.md or doc inside a mod subfolder -> inspect parent folder
+                    string docParent = Path.GetDirectoryName(filePath.Replace('/', Path.DirectorySeparatorChar)) ?? "";
+                    docParent = docParent.Replace('\\', '/').Trim('/');
+                    if (docParent.Length > 0)
+                        return ResolveGitHubSubpath(ghRepo, branch, docParent, "", force);
+                    return ResolveGitHubMonorepoOrRoot(ghRepo, noQuery, force);
+                }
+
+                // /tree/{branch}/{subpath...}
+                if (parts.Length >= 4 && string.Equals(parts[2], "tree", StringComparison.OrdinalIgnoreCase))
+                {
+                    string branch = Uri.UnescapeDataString(parts[3]);
+                    string subpath = parts.Length > 4 ? Uri.UnescapeDataString(string.Join("/", parts, 4, parts.Length - 4)).Trim('/') : "";
+                    return ResolveGitHubSubpath(ghRepo, branch, subpath, "", force);
+                }
+
+                // /releases/tag/{tag}
+                if (parts.Length >= 5 &&
+                    string.Equals(parts[2], "releases", StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(parts[3], "tag", StringComparison.OrdinalIgnoreCase))
+                {
+                    string reqTag = Uri.UnescapeDataString(parts[4]);
+                    Dictionary<string, object> tagRel = Mods.ReleaseByTag(ghRepo, reqTag);
+                    Dictionary<string, object> tagBest = Mods.SelectBestModAsset(tagRel);
+                    if (tagRel != null && tagBest != null)
+                    {
+                        string leaf = ghRepo.Split('/')[1];
+                        GitResolvedMod tr = new GitResolvedMod();
+                        tr.Ok = true;
+                        tr.Kind = "single";
+                        tr.InstallMode = "release";
+                        tr.Provider = "GitHub";
+                        tr.Repo = ghRepo;
+                        tr.RepoUrl = "https://github.com/" + ghRepo;
+                        tr.Version = Json.Str(Json.Opt(tagRel, "tag_name"), reqTag);
+                        tr.SuggestedName = CleanName(leaf);
+                        tr.SuggestedId = Catalog.Slug(leaf);
+                        tr.DownloadUrl = Json.Str(Json.Opt(tagBest, "browser_download_url"), "");
+                        tr.AssetName = Json.Str(Json.Opt(tagBest, "name"), tr.SuggestedId + ".zip");
+                        tr.Badges.Add("Release " + tr.Version);
+                        tr.Badges.Add("Atualização automática");
+                        return tr;
+                    }
+                }
+
+                return ResolveGitHubMonorepoOrRoot(ghRepo, noQuery, force);
+            }
+
+            // 3. GitHub Pages ({owner}.github.io/{repo})
+            if (host.EndsWith(".github.io", StringComparison.OrdinalIgnoreCase))
+            {
+                string owner = host.Substring(0, host.Length - ".github.io".Length);
+                if (owner.Length > 0 && parts.Length >= 1)
+                    return ResolveGitHubMonorepoOrRoot(owner + "/" + StripDotGit(parts[0]), noQuery, force);
+            }
+
+            // 4. GitLab (gitlab.com/{owner}/{repo}...)
+            if (host == "gitlab.com" || host == "www.gitlab.com")
+            {
+                if (parts.Length < 2)
+                {
+                    err.Error = "Informe o link completo do repositório GitLab.";
+                    return err;
+                }
+                string ownerRepo = StripDotGit(parts[0]) + "/" + StripDotGit(parts[1]);
+                if (parts.Length >= 6 && parts[2] == "-" && string.Equals(parts[3], "blob", StringComparison.OrdinalIgnoreCase))
+                {
+                    string branch = Uri.UnescapeDataString(parts[4]);
+                    string fp = Uri.UnescapeDataString(string.Join("/", parts, 5, parts.Length - 5));
+                    string leaf = Path.GetFileNameWithoutExtension(fp);
+                    GitResolvedMod glb = new GitResolvedMod();
+                    glb.Ok = true;
+                    glb.InstallMode = "blob";
+                    glb.Provider = "GitLab";
+                    glb.Repo = ownerRepo;
+                    glb.Branch = branch;
+                    glb.Subpath = fp;
+                    glb.RepoUrl = noQuery;
+                    glb.Version = branch;
+                    glb.SuggestedName = CleanName(leaf);
+                    glb.SuggestedId = Catalog.Slug(leaf);
+                    glb.AssetName = Path.GetFileName(fp);
+                    glb.DownloadUrl = "https://gitlab.com/" + ownerRepo + "/-/raw/" + Uri.EscapeDataString(branch) + "/" + EncodeUrlPath(fp);
+                    glb.Badges.Add("Arquivo GitLab");
+                    return glb;
+                }
+
+                string glBranch = "main";
+                string glSubpath = "";
+                if (parts.Length >= 5 && parts[2] == "-" && string.Equals(parts[3], "tree", StringComparison.OrdinalIgnoreCase))
+                {
+                    glBranch = Uri.UnescapeDataString(parts[4]);
+                    if (parts.Length > 5)
+                        glSubpath = Uri.UnescapeDataString(string.Join("/", parts, 5, parts.Length - 5)).Trim('/');
+                }
+                else
+                {
+                    // Check GitLab releases API first
+                    try
+                    {
+                        string glRelRaw = CachedGitGet("https://gitlab.com/api/v4/projects/" + Uri.EscapeDataString(ownerRepo) + "/releases", 10000, force);
+                        List<Dictionary<string, object>> glRels = !string.IsNullOrEmpty(glRelRaw) ? Json.List(Json.Parse(glRelRaw)) : new List<Dictionary<string, object>>();
+                        if (glRels.Count > 0)
+                        {
+                            Dictionary<string, object> firstRel = glRels[0];
+                            Dictionary<string, object> assetsObj = Json.Obj(Json.Opt(firstRel, "assets"));
+                            foreach (Dictionary<string, object> link in Json.List(Json.Opt(assetsObj, "links")))
+                            {
+                                string dl = Json.Str(Json.Opt(link, "direct_asset_url"), Json.Str(Json.Opt(link, "url"), ""));
+                                string nm = Json.Str(Json.Opt(link, "name"), Path.GetFileName(dl));
+                                if (IsDirectModAssetName(dl) || IsDirectModAssetName(nm))
+                                {
+                                    GitResolvedMod glr = new GitResolvedMod();
+                                    glr.Ok = true;
+                                    glr.InstallMode = "release";
+                                    glr.Provider = "GitLab";
+                                    glr.Repo = ownerRepo;
+                                    glr.RepoUrl = "https://gitlab.com/" + ownerRepo;
+                                    glr.Version = Json.Str(Json.Opt(firstRel, "tag_name"), "latest");
+                                    glr.SuggestedName = CleanName(parts[1]);
+                                    glr.SuggestedId = Catalog.Slug(parts[1]);
+                                    glr.DownloadUrl = dl;
+                                    glr.AssetName = nm;
+                                    glr.Badges.Add("Release GitLab");
+                                    return glr;
+                                }
+                            }
+                        }
+                    }
+                    catch { }
+                }
+
+                string glLeaf = glSubpath.Length > 0 ? Path.GetFileName(glSubpath) : StripDotGit(parts[1]);
+                GitResolvedMod glf = new GitResolvedMod();
+                glf.Ok = true;
+                glf.InstallMode = "tree-folder";
+                glf.Provider = "GitLab";
+                glf.Repo = ownerRepo;
+                glf.RepoUrl = noQuery;
+                glf.Branch = glBranch;
+                glf.Subpath = glSubpath;
+                glf.ExtractSubpath = glSubpath;
+                glf.Version = glBranch;
+                glf.SuggestedName = CleanName(glLeaf);
+                glf.SuggestedId = Catalog.Slug(glLeaf);
+                glf.AssetName = glf.SuggestedId + ".zip";
+                glf.DownloadUrl = "https://gitlab.com/" + ownerRepo + "/-/archive/" + Uri.EscapeDataString(glBranch) + "/" + StripDotGit(parts[1]) + "-" + Uri.EscapeDataString(glBranch) + ".zip";
+                glf.Badges.Add("GitLab");
+                return glf;
+            }
+
+            // 5. Gitea / Forgejo / Codeberg (git.gtahub.st, codeberg.org, etc.)
+            if (parts.Length >= 2)
+            {
+                string ownerRepo = StripDotGit(parts[0]) + "/" + StripDotGit(parts[1]);
+                string giteaBranch = "";
+                string giteaSubpath = "";
+
+                if (parts.Length >= 5 && string.Equals(parts[2], "src", StringComparison.OrdinalIgnoreCase) &&
+                    (string.Equals(parts[3], "branch", StringComparison.OrdinalIgnoreCase) || string.Equals(parts[3], "tag", StringComparison.OrdinalIgnoreCase)))
+                {
+                    giteaBranch = Uri.UnescapeDataString(parts[4]);
+                    if (parts.Length > 5)
+                        giteaSubpath = Uri.UnescapeDataString(string.Join("/", parts, 5, parts.Length - 5)).Trim('/');
+                }
+                else
+                {
+                    Dictionary<string, object> rel = Mods.LatestReleaseAny("", cleanUrl, force);
+                    Dictionary<string, object> best = Mods.SelectBestModAsset(rel);
+                    if (rel != null && best != null)
+                    {
+                        GitResolvedMod gRel = new GitResolvedMod();
+                        gRel.Ok = true;
+                        gRel.InstallMode = "release";
+                        gRel.Provider = host;
+                        gRel.Repo = Json.Str(Json.Opt(rel, "resolvedRepo"), host + "/" + ownerRepo);
+                        gRel.RepoUrl = "https://" + host + "/" + ownerRepo;
+                        gRel.Version = Json.Str(Json.Opt(rel, "tag_name"), "latest");
+                        gRel.SuggestedName = CleanName(StripDotGit(parts[1]));
+                        gRel.SuggestedId = Catalog.Slug(StripDotGit(parts[1]));
+                        gRel.DownloadUrl = Json.Str(Json.Opt(best, "browser_download_url"), "");
+                        gRel.AssetName = Json.Str(Json.Opt(best, "name"), gRel.SuggestedId + ".zip");
+                        gRel.Badges.Add("Release");
+                        gRel.Badges.Add("Atualização automática");
+                        return gRel;
+                    }
+                }
+
+                if (string.IsNullOrEmpty(giteaBranch))
+                {
+                    try
+                    {
+                        string repoJson = CachedGitGet("https://" + host + "/api/v1/repos/" + ownerRepo, 10000, force);
+                        if (!string.IsNullOrEmpty(repoJson))
+                            giteaBranch = Json.Str(Json.Opt(Json.Obj(Json.Parse(repoJson)), "default_branch"), "");
+                    }
+                    catch { }
+                    if (string.IsNullOrEmpty(giteaBranch)) giteaBranch = "main";
+                }
+
+                string leaf = giteaSubpath.Length > 0 ? Path.GetFileName(giteaSubpath) : StripDotGit(parts[1]);
+                GitResolvedMod gf = new GitResolvedMod();
+                gf.Ok = true;
+                gf.InstallMode = "tree-folder";
+                gf.Provider = string.Equals(host, "codeberg.org", StringComparison.OrdinalIgnoreCase) ? "Codeberg" : host;
+                gf.Repo = host + "/" + ownerRepo;
+                gf.RepoUrl = noQuery;
+                gf.Branch = giteaBranch;
+                gf.Subpath = giteaSubpath;
+                gf.ExtractSubpath = giteaSubpath;
+                gf.Version = giteaBranch;
+                gf.SuggestedName = CleanName(leaf);
+                gf.SuggestedId = Catalog.Slug(leaf);
+                gf.AssetName = gf.SuggestedId + ".zip";
+                gf.DownloadUrl = "https://" + host + "/" + ownerRepo + "/archive/" + Uri.EscapeDataString(giteaBranch) + ".zip";
+                gf.Badges.Add(gf.Provider);
+                return gf;
+            }
+
+            err.Error = "URL não reconhecida. Use um link do GitHub (repo ou /tree/...), Codeberg, GitLab, Gitea ou download direto.";
+            return err;
+        }
+
+        public static Dictionary<string, object> InspectUrl(string url)
+        {
+            GitResolvedMod r = ResolveGitSource(url, false);
+            Dictionary<string, object> res = new Dictionary<string, object>();
+            res["ok"] = r.Ok;
+            res["kind"] = r.Kind;
+            res["installMode"] = r.InstallMode;
+            res["provider"] = r.Provider;
+            res["repo"] = r.Repo;
+            res["repoUrl"] = r.RepoUrl;
+            res["branch"] = r.Branch;
+            res["subpath"] = r.Subpath;
+            res["name"] = r.SuggestedName;
+            res["id"] = r.SuggestedId;
+            res["version"] = r.Version;
+            res["commitSha"] = ShortSha(r.CommitSha);
+            res["description"] = r.Description;
+            res["assetName"] = r.AssetName;
+            res["assetSize"] = r.AssetSize;
+            res["downloadUrl"] = r.DownloadUrl;
+            res["badges"] = r.Badges.ToArray();
+            res["canAutoUpdate"] = !string.IsNullOrEmpty(r.Repo) && r.InstallMode != "direct";
+            res["submods"] = r.Submods;
+            if (!r.Ok && !string.IsNullOrEmpty(r.Error)) res["error"] = r.Error;
+            return res;
+        }
+
+        public static Dictionary<string, object> BrowseLocalPath(string mode)
+        {
+            Dictionary<string, object> res = new Dictionary<string, object>();
+            res["ok"] = false;
+            string picked = "";
+            Exception failure = null;
+
+            Thread sta = new Thread(new ThreadStart(delegate
+            {
+                Form owner = null;
+                try
+                {
+                    owner = new Form();
+                    owner.ShowInTaskbar = false;
+                    owner.FormBorderStyle = FormBorderStyle.FixedToolWindow;
+                    owner.StartPosition = FormStartPosition.Manual;
+                    owner.Location = new Point(-32000, -32000);
+                    owner.Size = new Size(1, 1);
+                    owner.TopMost = true;
+                    owner.Show();
+
+                    if (string.Equals(mode, "folder", StringComparison.OrdinalIgnoreCase))
+                    {
+                        using (FolderBrowserDialog fbd = new FolderBrowserDialog())
+                        {
+                            fbd.Description = "Selecione a pasta do mod";
+                            fbd.ShowNewFolderButton = false;
+                            if (fbd.ShowDialog(owner) == DialogResult.OK)
+                                picked = fbd.SelectedPath ?? "";
+                        }
+                    }
+                    else
+                    {
+                        using (OpenFileDialog ofd = new OpenFileDialog())
+                        {
+                            ofd.Title = "Six Apples · Selecionar arquivo de mod";
+                            ofd.Filter = "Mods GTA VI (*.zip;*.7z;*.rar;*.asi;*.dll;*.luau;*.lua)|*.zip;*.7z;*.rar;*.asi;*.dll;*.luau;*.lua|Todos os arquivos (*.*)|*.*";
+                            ofd.RestoreDirectory = true;
+                            if (ofd.ShowDialog(owner) == DialogResult.OK)
+                                picked = ofd.FileName ?? "";
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    failure = ex;
+                }
+                finally
+                {
+                    if (owner != null) { try { owner.Close(); owner.Dispose(); } catch { } }
+                }
+            }));
+            sta.SetApartmentState(ApartmentState.STA);
+            sta.Start();
+            sta.Join();
+
+            if (failure != null)
+            {
+                res["error"] = failure.Message;
+                return res;
+            }
+            res["ok"] = true;
+            res["path"] = picked;
+            res["canceled"] = string.IsNullOrEmpty(picked);
+            return res;
+        }
+
+        private static void UpdateInstallTask(string taskId, Dictionary<string, object> fields)
+        {
+            lock (InstallTasksLock)
+            {
+                Dictionary<string, object> task;
+                if (!InstallTasks.TryGetValue(taskId, out task))
+                {
+                    task = new Dictionary<string, object>();
+                    InstallTasks[taskId] = task;
+                    InstallTaskOrder.Add(taskId);
+                    while (InstallTaskOrder.Count > 30)
+                    {
+                        string oldest = InstallTaskOrder[0];
+                        InstallTaskOrder.RemoveAt(0);
+                        InstallTasks.Remove(oldest);
+                    }
+                }
+                foreach (KeyValuePair<string, object> kv in fields)
+                    task[kv.Key] = kv.Value;
+            }
+        }
+
+        public static Dictionary<string, object> GetInstallStatus(string taskId)
+        {
+            if (string.IsNullOrEmpty(taskId))
+                return new Dictionary<string, object> { { "ok", false }, { "error", "Tarefa inválida." } };
+
+            Dictionary<string, object> copy = new Dictionary<string, object>();
+            string jobId = "";
+            string phase = "";
+            lock (InstallTasksLock)
+            {
+                Dictionary<string, object> task;
+                if (!InstallTasks.TryGetValue(taskId, out task))
+                    return new Dictionary<string, object> { { "ok", false }, { "error", "Tarefa não encontrada." } };
+                foreach (KeyValuePair<string, object> kv in task)
+                    copy[kv.Key] = kv.Value;
+                jobId = Json.Str(Json.Opt(task, "jobId"), "");
+                phase = Json.Str(Json.Opt(task, "phase"), "");
+            }
+
+            if (phase == "downloading" && !string.IsNullOrEmpty(jobId))
+            {
+                DownloadJob job = Downloads.Find(jobId);
+                if (job != null)
+                {
+                    long total = job.Total > 0 ? job.Total : Json.Int(Json.Opt(copy, "assetSize"), 0);
+                    double dlPct = total > 0 ? Math.Min(82.0, Math.Round(job.Bytes * 82.0 / total, 1)) : 25.0;
+                    copy["bytes"] = job.Bytes;
+                    copy["total"] = total;
+                    copy["speed"] = Math.Round(job.Speed, 1);
+                    copy["percent"] = dlPct;
+                }
+            }
+            return copy;
+        }
+
+        private static string PickInnerPackageFromSubfolder(string folder)
+        {
+            List<string> candidates = new List<string>();
+            string distDir = Path.Combine(folder, "dist");
+            if (Directory.Exists(distDir))
+            {
+                foreach (string f in Directory.GetFiles(distDir, "*", SearchOption.TopDirectoryOnly))
+                    if (IsArchivePath(f)) candidates.Add(f);
+            }
+            foreach (string f in Directory.GetFiles(folder, "*", SearchOption.TopDirectoryOnly))
+            {
+                string nm = Path.GetFileName(f).ToLowerInvariant();
+                if (IsArchivePath(nm) && !nm.Contains("source")) candidates.Add(f);
+            }
+            if (candidates.Count == 0) return "";
+            candidates.Sort(delegate(string a, string b)
+            {
+                string va = ExtractVersionFromText(Path.GetFileName(a));
+                string vb = ExtractVersionFromText(Path.GetFileName(b));
+                if (va.Length > 0 && vb.Length > 0) return Updates.CompareTags(vb, va);
+                return string.Compare(Path.GetFileName(b), Path.GetFileName(a), StringComparison.OrdinalIgnoreCase);
+            });
+            return candidates[0];
+        }
+
+        private static void CopySubfolderRuntimeFiles(string srcFolder, string destPayload)
+        {
+            bool hasRuntimeFolders = Directory.Exists(Path.Combine(srcFolder, "plugins")) ||
+                                     Directory.Exists(Path.Combine(srcFolder, "scripts")) ||
+                                     Directory.Exists(Path.Combine(srcFolder, "mods")) ||
+                                     Directory.Exists(Path.Combine(srcFolder, "bin"));
+            bool hasTopCode = false;
+            foreach (string f in Directory.GetFiles(srcFolder, "*", SearchOption.TopDirectoryOnly))
+            {
+                if (IsDirectModAssetName(f)) { hasTopCode = true; break; }
+            }
+
+            foreach (string f in Directory.GetFiles(srcFolder, "*", SearchOption.AllDirectories))
+            {
+                string rel = f.Substring(srcFolder.Length).TrimStart('\\', '/').Replace('\\', '/');
+                string lowerRel = rel.ToLowerInvariant();
+                if (lowerRel.Contains("/.git/") || lowerRel.StartsWith(".git/") ||
+                    lowerRel.Contains("/.github/") || lowerRel.StartsWith(".github/"))
+                    continue;
+                if ((hasRuntimeFolders || hasTopCode) && IsDevOrDocSegment(lowerRel))
+                    continue;
+                if (lowerRel.StartsWith("dist/") && IsArchivePath(lowerRel))
+                    continue;
+
+                string target = Path.Combine(destPayload, rel.Replace('/', Path.DirectorySeparatorChar));
+                Paths.Ensure(Path.GetDirectoryName(target));
+                File.Copy(f, target, true);
+            }
+        }
+
+        private static void ExtractDownloadedModPayload(string archivePath, string safeAssetName, string payloadDir, GitResolvedMod gitTarget)
+        {
+            if (gitTarget != null && string.Equals(gitTarget.InstallMode, "tree-folder", StringComparison.OrdinalIgnoreCase))
+            {
+                string staging = Path.Combine(Paths.Ensure(Paths.Cache), "stage-" + Guid.NewGuid().ToString("N").Substring(0, 10));
+                try
+                {
+                    Paths.Ensure(staging);
+                    Net.ExtractArchive(archivePath, staging);
+                    string unwrapped = staging;
+                    string[] topDirs = Directory.GetDirectories(staging);
+                    if (topDirs.Length == 1 && Directory.GetFiles(staging).Length == 0)
+                        unwrapped = topDirs[0];
+
+                    string subRoot = unwrapped;
+                    if (!string.IsNullOrEmpty(gitTarget.ExtractSubpath))
+                    {
+                        string combined = Path.Combine(unwrapped, gitTarget.ExtractSubpath.Replace('/', Path.DirectorySeparatorChar));
+                        if (!Directory.Exists(combined))
+                            throw new DirectoryNotFoundException("Subpasta '" + gitTarget.ExtractSubpath + "' não encontrada no arquivo baixado.");
+                        subRoot = combined;
+                    }
+
+                    string innerPkg = PickInnerPackageFromSubfolder(subRoot);
+                    if (!string.IsNullOrEmpty(innerPkg) && File.Exists(innerPkg))
+                    {
+                        Net.ExtractArchive(innerPkg, payloadDir);
+                    }
+                    else
+                    {
+                        CopySubfolderRuntimeFiles(subRoot, payloadDir);
+                    }
+                }
+                finally
+                {
+                    try { if (Directory.Exists(staging)) Directory.Delete(staging, true); } catch { }
+                }
+                return;
+            }
+
+            if (IsArchivePath(archivePath) || IsArchivePath(safeAssetName))
+            {
+                Net.ExtractArchive(archivePath, payloadDir);
+            }
+            else
+            {
+                File.Copy(archivePath, Path.Combine(payloadDir, safeAssetName), true);
+            }
+        }
+
         public static Dictionary<string, object> InstallFromUrl(string url, string customName, string customDescription)
         {
             Dictionary<string, object> res = new Dictionary<string, object>();
             res["ok"] = false;
 
-            string cleanUrl = (url ?? "").Trim();
-            if (!cleanUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
-                !cleanUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            GitResolvedMod resolved = ResolveGitSource(url, false);
+            if (!resolved.Ok)
             {
-                res["error"] = "Informe uma URL válida (http:// ou https://).";
+                res["error"] = resolved.Error;
                 return res;
             }
-
-            string ghRepo, giteaHost, giteaOwnerRepo;
-            NormalizeRepoSpec("", cleanUrl, out ghRepo, out giteaHost, out giteaOwnerRepo);
-            if (string.IsNullOrEmpty(ghRepo) && string.IsNullOrEmpty(giteaOwnerRepo))
+            if (resolved.Kind == "monorepo")
             {
-                res["error"] = "URL de repositório não reconhecida. Use link do GitHub, github.io ou Gitea.";
+                res["kind"] = "monorepo";
+                res["submods"] = resolved.Submods;
+                res["error"] = "Este repositório contém vários mods. Selecione qual deseja instalar.";
                 return res;
             }
-
-            Dictionary<string, object> release = Mods.LatestReleaseAny(ghRepo, cleanUrl, true);
-            Dictionary<string, object> best = Mods.SelectBestModAsset(release);
-            if (release == null || best == null)
-            {
-                res["error"] = "Nenhuma release com pacote (.zip/.asi/.dll) foi encontrada nessa URL.";
-                return res;
-            }
-
-            string tag = Json.Str(Json.Opt(release, "tag_name"), "latest");
-            string assetUrl = Json.Str(Json.Opt(best, "browser_download_url"), "");
-            string assetName = Json.Str(Json.Opt(best, "name"), "mod.zip");
-            string resolvedRepo = Json.Str(Json.Opt(release, "resolvedRepo"), ghRepo);
-
-            string repoLeaf = "";
-            if (!string.IsNullOrEmpty(ghRepo)) repoLeaf = ghRepo.Split('/')[1];
-            else if (!string.IsNullOrEmpty(giteaOwnerRepo)) repoLeaf = giteaOwnerRepo.Split('/')[1];
 
             string cleanName = (customName ?? "").Trim();
-            string displayName = cleanName.Length > 0 ? cleanName : CleanName(repoLeaf);
-            string id = Catalog.Slug(cleanName.Length > 0 ? cleanName : repoLeaf);
+            string displayName = cleanName.Length > 0 ? cleanName : resolved.SuggestedName;
+            string id = Catalog.Slug(cleanName.Length > 0 ? cleanName : resolved.SuggestedId);
             if (string.IsNullOrEmpty(id)) id = "external-mod";
 
+            string tag = !string.IsNullOrEmpty(resolved.Version) ? resolved.Version : "latest";
+            string safeAsset = Regex.Replace(Path.GetFileName(resolved.AssetName ?? "mod.zip"), @"[^A-Za-z0-9._-]", "_");
+            if (safeAsset.Length == 0) safeAsset = id + ".zip";
+
             string modDir = Path.Combine(Workspace.ModsLocal, id);
-            string archive = Path.Combine(Paths.Ensure(Paths.Cache), "ext-" + id + "-" + assetName);
-            DownloadJob job = Downloads.Start(displayName + " (" + tag + ")", assetUrl, archive, "mod");
+            string archive = Path.Combine(Paths.Ensure(Paths.Cache), "ext-" + id + "-" + Guid.NewGuid().ToString("N").Substring(0, 8) + "-" + safeAsset);
+            DownloadJob job = Downloads.Start(displayName + " (" + tag + ")", resolved.DownloadUrl, archive, "mod");
+            if (!string.Equals(job.DestPath, archive, StringComparison.OrdinalIgnoreCase) && File.Exists(job.DestPath))
+                archive = job.DestPath;
+
+            string taskId = Guid.NewGuid().ToString("N").Substring(0, 12);
+            UpdateInstallTask(taskId, new Dictionary<string, object>
+            {
+                { "ok", true },
+                { "taskId", taskId },
+                { "jobId", job.Id },
+                { "id", id },
+                { "name", displayName },
+                { "version", tag },
+                { "phase", "downloading" },
+                { "percent", 5.0 },
+                { "bytes", job.Bytes },
+                { "total", job.Total > 0 ? job.Total : resolved.AssetSize },
+                { "assetSize", resolved.AssetSize },
+                { "speed", 0.0 },
+                { "deferred", false },
+                { "message", "Baixando '" + displayName + "'…" },
+                { "error", "" }
+            });
 
             ThreadPool.QueueUserWorkItem(delegate
             {
-                while (job.Status == "queued" || job.Status == "downloading") Thread.Sleep(350);
-                if (job.Status != "done")
-                {
-                    Log.Write("localmods.url", id + " download falhou: " + job.Error);
-                    return;
-                }
-
                 try
                 {
+                    while (job.Status == "queued" || job.Status == "downloading") Thread.Sleep(300);
+                    if (job.Status != "done")
+                    {
+                        string failMsg = !string.IsNullOrEmpty(job.Error) ? job.Error : "Falha no download do pacote.";
+                        UpdateInstallTask(taskId, new Dictionary<string, object>
+                        {
+                            { "ok", false },
+                            { "phase", "error" },
+                            { "percent", 0.0 },
+                            { "error", failMsg },
+                            { "message", failMsg }
+                        });
+                        Log.Write("localmods.url", id + " download falhou: " + failMsg);
+                        return;
+                    }
+
+                    UpdateInstallTask(taskId, new Dictionary<string, object>
+                    {
+                        { "phase", "extracting" },
+                        { "percent", 88.0 },
+                        { "message", "Extraindo e organizando arquivos de '" + displayName + "'…" }
+                    });
+
                     lock (Updates.FilesLock)
                     {
                         string disabledDir = modDir + ".disabled";
@@ -1036,18 +2312,22 @@ namespace HaruLauncher
                         if (Directory.Exists(payload)) Directory.Delete(payload, true);
                         Paths.Ensure(payload);
 
-                        if (assetName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
-                            Net.ExtractZip(archive, payload, null);
-                        else
-                            File.Copy(archive, Path.Combine(payload, assetName), true);
+                        ExtractDownloadedModPayload(job.DestPath, safeAsset, payload, resolved);
 
-                        string srcLabel = !string.IsNullOrEmpty(giteaHost) ? giteaHost : "GitHub";
+                        string desc = (customDescription ?? "").Trim();
+                        if (desc.Length == 0) desc = resolved.Description ?? "";
+
                         Dictionary<string, object> manifest = new Dictionary<string, object>();
                         manifest["name"] = displayName;
-                        manifest["description"] = (customDescription ?? "").Trim();
-                        manifest["source"] = srcLabel;
-                        manifest["repo"] = resolvedRepo;
-                        manifest["repoUrl"] = cleanUrl;
+                        manifest["description"] = desc;
+                        manifest["source"] = resolved.Provider;
+                        manifest["repo"] = resolved.Repo;
+                        manifest["repoUrl"] = resolved.RepoUrl;
+                        if (!string.IsNullOrEmpty(resolved.Branch)) manifest["repoBranch"] = resolved.Branch;
+                        if (!string.IsNullOrEmpty(resolved.Subpath)) manifest["repoSubpath"] = resolved.Subpath;
+                        manifest["installMode"] = resolved.InstallMode;
+                        if (!string.IsNullOrEmpty(resolved.CommitSha)) manifest["commitSha"] = resolved.CommitSha;
+                        if (!string.IsNullOrEmpty(resolved.PackagePath)) manifest["packagePath"] = resolved.PackagePath;
                         manifest["version"] = tag;
                         manifest["category"] = "external";
                         manifest["origin"] = "local";
@@ -1062,24 +2342,62 @@ namespace HaruLauncher
                             { "updateMessage", "Atualizado (" + tag + ")" }
                         });
 
-                        LiveSync.SyncModsToAllBuilds("install-url");
+                        UpdateInstallTask(taskId, new Dictionary<string, object>
+                        {
+                            { "phase", "syncing" },
+                            { "percent", 95.0 },
+                            { "message", "Vinculando mod em todos os ports instalados…" }
+                        });
+
+                        Dictionary<string, object> syncRes = LiveSync.SyncModsToAllBuilds("install-url");
+                        bool deferred = Json.Bool(Json.Opt(syncRes, "deferred"), false);
                         LiveSync.Bump("mods", "Mod externo '" + displayName + "' (" + tag + ") instalado em todos os ports");
-                        Log.Write("localmods.url", id + " instalado (" + tag + ")");
+
+                        int fileCount = CountFiles(payload);
+                        string[] plugins = ListPluginNames(payload).ToArray();
+                        string doneMsg = deferred
+                            ? ("Mod '" + displayName + "' instalado! Será ativado ao fechar o jogo.")
+                            : ("Mod '" + displayName + "' (" + tag + ") instalado e vinculado em todos os ports!");
+
+                        UpdateInstallTask(taskId, new Dictionary<string, object>
+                        {
+                            { "ok", true },
+                            { "phase", "done" },
+                            { "percent", 100.0 },
+                            { "deferred", deferred },
+                            { "files", fileCount },
+                            { "plugins", plugins },
+                            { "message", doneMsg }
+                        });
+                        Log.Write("localmods.url", id + " instalado (" + tag + ", mode=" + resolved.InstallMode + ")");
                     }
                 }
                 catch (Exception ex)
                 {
+                    UpdateInstallTask(taskId, new Dictionary<string, object>
+                    {
+                        { "ok", false },
+                        { "phase", "error" },
+                        { "percent", 0.0 },
+                        { "error", ex.Message },
+                        { "message", ex.Message }
+                    });
                     Log.Write("localmods.url", id + " -> " + ex.Message);
+                }
+                finally
+                {
+                    try { if (!string.IsNullOrEmpty(job.DestPath) && File.Exists(job.DestPath)) File.Delete(job.DestPath); } catch { }
                 }
             });
 
             res["ok"] = true;
+            res["taskId"] = taskId;
+            res["jobId"] = job.Id;
             res["id"] = id;
             res["name"] = displayName;
             res["version"] = tag;
-            res["downloadUrl"] = assetUrl;
-            res["jobId"] = job.Id;
-            res["message"] = "Baixando '" + displayName + "' (" + tag + ") e configurando atualização automática…";
+            res["downloadUrl"] = resolved.DownloadUrl;
+            res["message"] = "Baixando '" + displayName + "' (" + tag + ")…";
             return res;
         }
 

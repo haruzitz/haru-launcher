@@ -2009,7 +2009,7 @@ function renderLocalMods() {
     grid.innerHTML = `<div class="empty-state">
       ${esc(allMods.length
         ? tr('No installed mods match that filter.', 'Nenhum mod instalado corresponde a esse filtro.')
-        : tr('No installed mods yet. Open the Mods tab to install or use "+ Import mod".', 'Nenhum mod instalado ainda. Abra a aba Mods para baixar ou use "+ Importar mod".'))}
+        : tr('No installed mods yet. Open the Mods tab to install or use "+ Add mod".', 'Nenhum mod instalado ainda. Abra a aba Mods para baixar ou use "+ Adicionar mod".'))}
     </div>`;
     return;
   }
@@ -2027,7 +2027,11 @@ function renderLocalMods() {
 
     const originText = mod.sixmodsId > 0 || mod.source === 'GTA6-Mods.fr'
       ? 'GTA6-Mods.fr'
-      : (mod.origin === 'catalogo' ? 'PortWatch VI' : tr('Local / Built-in', 'Local / Padrão'));
+      : (mod.origin === 'catalogo'
+          ? 'PortWatch VI'
+          : ((mod.category === 'external' || (mod.source && !mod.source.includes('\\') && !mod.source.includes('/') && mod.source !== 'Local'))
+              ? (mod.source || 'Git')
+              : tr('Local / Built-in', 'Local / Padrão')));
     const plugins = Array.isArray(mod.plugins) ? mod.plugins : [];
     const desc = mod.description || catMatch?.summary || (plugins.length
       ? tr('Injected automatically into all compatible ports.', 'Injetado automaticamente em todos os ports compatíveis.')
@@ -2177,30 +2181,418 @@ if (btnUpdateAllMods) {
   };
 }
 
-document.getElementById('btnImportMod').onclick = async () => {
-  const raw = window.prompt(tr(
-    'Paste a mod URL (GitHub, GitHub Pages, Gitea) OR a local path (.zip, .asi, .dll, or folder):',
-    'Cole a URL do mod (GitHub, GitHub Pages, Gitea) OU o caminho local (.zip, .asi, .dll ou pasta):'
-  ));
-  if (!raw) return;
-  const clean = raw.trim().replace(/^"|"$/g, '');
-  const isUrl = /^https?:\/\//i.test(clean);
-  const name = window.prompt(tr('Mod name (optional):', 'Nome do mod (opcional):')) || '';
-  if (isUrl) {
-    const res = await api('/api/local-mods/install-url', { method: 'POST', body: { url: clean, name: name, description: '' } });
-    toast(res.ok ? (res.message || 'Baixando e instalando mod...') : (res.error || 'Falha ao instalar.'), res.ok ? 'ok' : 'err');
-    if (res.ok) startPolling();
-    setTimeout(loadLocalMods, 1500);
-    return;
+(() => {
+  const backdrop = document.getElementById('addModBackdrop');
+  if (!backdrop) return;
+
+  const btnClose = document.getElementById('addModClose');
+  const btnCancel = document.getElementById('addModCancel');
+  const btnSubmit = document.getElementById('addModSubmit');
+  const tabGit = document.getElementById('addModTabGit');
+  const tabLocal = document.getElementById('addModTabLocal');
+  const paneGit = document.getElementById('addModPaneGit');
+  const paneLocal = document.getElementById('addModPaneLocal');
+  const urlInput = document.getElementById('addModUrl');
+  const inspectBtn = document.getElementById('addModInspectBtn');
+  const previewBox = document.getElementById('addModPreview');
+  const nameInput = document.getElementById('addModName');
+  const descInput = document.getElementById('addModDesc');
+  const localPathInput = document.getElementById('addModLocalPath');
+  const browseFileBtn = document.getElementById('addModBrowseFile');
+  const browseFolderBtn = document.getElementById('addModBrowseFolder');
+  const localNameInput = document.getElementById('addModLocalName');
+  const localRepoInput = document.getElementById('addModLocalRepo');
+  const progBox = document.getElementById('addModProgress');
+  const progPhase = document.getElementById('addModProgPhase');
+  const progPct = document.getElementById('addModProgPct');
+  const progBar = document.getElementById('addModProgBar');
+  const progMeta = document.getElementById('addModProgMeta');
+
+  let activeTab = 'git';
+  let busy = false;
+  let inspectedUrl = '';
+  let inspectedData = null;
+  let inspectSeq = 0;
+  let pasteTimer = null;
+  let pollTimer = null;
+  let autoCloseTimer = null;
+
+  function clearTimers() {
+    clearTimeout(pasteTimer);
+    clearTimeout(pollTimer);
+    clearTimeout(autoCloseTimer);
   }
-  const repoUrl = window.prompt(tr(
-    'Repository URL for update checking (optional, e.g. https://github.com/author/mod):',
-    'URL do repositório para verificar updates (opcional, ex: https://github.com/autor/mod):'
-  )) || '';
-  const res = await api('/api/local-mods/import', { method: 'POST', body: { path: clean, name: name, description: '', repoUrl: repoUrl.trim() } });
-  toast(res.ok ? res.message : (res.error || 'Falha ao importar.'), res.ok ? 'ok' : 'err');
-  loadLocalMods();
-};
+
+  function setTab(mode) {
+    activeTab = mode === 'local' ? 'local' : 'git';
+    tabGit.classList.toggle('active', activeTab === 'git');
+    tabLocal.classList.toggle('active', activeTab === 'local');
+    tabGit.setAttribute('aria-selected', activeTab === 'git' ? 'true' : 'false');
+    tabLocal.setAttribute('aria-selected', activeTab === 'local' ? 'true' : 'false');
+    paneGit.hidden = activeTab !== 'git';
+    paneLocal.hidden = activeTab !== 'local';
+    if (activeTab === 'git') urlInput.focus();
+    else localPathInput.focus();
+  }
+
+  function resetProgress() {
+    progBox.hidden = true;
+    progBox.classList.remove('is-done', 'is-err');
+    progPhase.textContent = tr('Preparing…', 'Preparando…');
+    progPct.textContent = '0%';
+    progBar.style.width = '6%';
+    progMeta.textContent = '';
+  }
+
+  function showProgress(phase, pct, meta, kind) {
+    progBox.hidden = false;
+    progBox.classList.toggle('is-done', kind === 'done');
+    progBox.classList.toggle('is-err', kind === 'err');
+    progPhase.textContent = phase;
+    const clamped = Math.max(0, Math.min(100, Math.round(pct || 0)));
+    progPct.textContent = clamped + '%';
+    progBar.style.width = Math.max(4, clamped) + '%';
+    progMeta.textContent = meta || '';
+  }
+
+  function renderPreviewLoading() {
+    previewBox.hidden = false;
+    previewBox.classList.remove('is-error');
+    previewBox.innerHTML = `<div class="muted small-text">${esc(tr('Inspecting repository and packages…', 'Analisando repositório e pacotes disponíveis…'))}</div>`;
+  }
+
+  function renderPreviewError(msg) {
+    previewBox.hidden = false;
+    previewBox.classList.add('is-error');
+    previewBox.innerHTML = `<div class="small-text"><strong>${esc(tr('Unable to resolve URL:', 'Não foi possível resolver esta URL:'))}</strong> ${esc(msg)}</div>`;
+  }
+
+  function renderPreviewData(data) {
+    if (!data || !data.ok) {
+      renderPreviewError(data?.error || tr('Unknown error.', 'Erro desconhecido.'));
+      return;
+    }
+    previewBox.hidden = false;
+    previewBox.classList.remove('is-error');
+
+    if (data.kind === 'monorepo' && Array.isArray(data.submods) && data.submods.length) {
+      previewBox.innerHTML = `
+        <div class="add-mod-submods-head">
+          ${esc(tr('Multiple mods found in', 'Vários mods encontrados em'))} <code>${esc(data.repo || data.name)}</code> — ${esc(tr('click one to select:', 'clique em um para selecionar:'))}
+        </div>
+        <div class="add-mod-submods">
+          ${data.submods.map(sub => `
+            <button type="button" class="add-mod-submod-btn" data-suburl="${esc(sub.url)}">
+              <strong>${esc(sub.name)}${sub.version ? ' · ' + esc(sub.version) : ''}</strong>
+              <small>${esc(sub.packageName || sub.subpath)}${sub.size ? ' · ' + bytes(sub.size) : ''}</small>
+            </button>
+          `).join('')}
+        </div>`;
+      previewBox.querySelectorAll('.add-mod-submod-btn').forEach(btn => {
+        btn.onclick = () => {
+          const subUrl = btn.getAttribute('data-suburl');
+          if (!subUrl) return;
+          urlInput.value = subUrl;
+          nameInput.value = '';
+          descInput.value = '';
+          inspectGitUrl(subUrl);
+        };
+      });
+      return;
+    }
+
+    const modeMap = {
+      'release': tr('Official Release', 'Release Oficial'),
+      'tree-package': tr('Repository Package', 'Pacote no Repositório'),
+      'tree-folder': tr('Repository Folder', 'Pasta do Repositório'),
+      'blob': tr('Git File', 'Arquivo Git'),
+      'direct': tr('Direct Download', 'Download Direto')
+    };
+    const modeLabel = modeMap[data.installMode] || data.installMode || 'Git';
+    const badges = Array.isArray(data.badges) ? data.badges : [];
+    const targetPath = [data.repo, data.subpath ? ('/' + data.subpath) : ''].filter(Boolean).join('');
+    const sizeText = Number(data.assetSize) > 0 ? (' · ' + bytes(data.assetSize)) : '';
+
+    previewBox.innerHTML = `
+      <div class="add-mod-preview-top">
+        <div>
+          <strong>${esc(data.name || data.id)}</strong>
+          <div class="add-mod-preview-meta">
+            ${esc(data.provider || 'Git')} · ${esc(modeLabel)}${targetPath ? ' · ' + esc(targetPath) : ''}${data.branch ? ' (' + esc(data.branch) + ')' : ''}
+          </div>
+        </div>
+        ${data.version ? `<span class="badge pink">${esc(data.version)}</span>` : ''}
+      </div>
+      ${data.description ? `<p class="small-text" style="margin:0 0 8px;color:var(--ink-dim)">${esc(data.description)}</p>` : ''}
+      <div class="chip-row">
+        ${data.assetName ? `<span class="badge">${esc(data.assetName + sizeText)}</span>` : ''}
+        ${badges.map(b => `<span class="badge ${b.includes('Atualização') ? 'ok' : 'pink'}">${esc(b)}</span>`).join('')}
+      </div>`;
+
+    if (!nameInput.value.trim() && data.name) nameInput.value = data.name;
+    if (!descInput.value.trim() && data.description) descInput.value = data.description;
+  }
+
+  async function inspectGitUrl(rawUrl) {
+    const clean = (rawUrl || urlInput.value || '').trim().replace(/^["']|["']$/g, '');
+    if (!clean) {
+      previewBox.hidden = true;
+      inspectedUrl = '';
+      inspectedData = null;
+      return null;
+    }
+    const seq = ++inspectSeq;
+    inspectBtn.disabled = true;
+    renderPreviewLoading();
+    try {
+      const data = await api('/api/local-mods/inspect-url', { method: 'POST', body: { url: clean } });
+      if (seq !== inspectSeq) return null;
+      inspectedUrl = clean;
+      inspectedData = data;
+      renderPreviewData(data);
+      return data;
+    } catch (e) {
+      if (seq !== inspectSeq) return null;
+      inspectedData = null;
+      renderPreviewError(e.message || tr('Inspection failed.', 'Falha ao analisar URL.'));
+      return null;
+    } finally {
+      if (seq === inspectSeq) inspectBtn.disabled = false;
+    }
+  }
+
+  function openAddModModal() {
+    clearTimers();
+    busy = false;
+    inspectedUrl = '';
+    inspectedData = null;
+    urlInput.value = '';
+    nameInput.value = '';
+    descInput.value = '';
+    localPathInput.value = '';
+    localNameInput.value = '';
+    localRepoInput.value = '';
+    previewBox.hidden = true;
+    previewBox.innerHTML = '';
+    resetProgress();
+    btnSubmit.disabled = false;
+    btnSubmit.textContent = tr('Install mod', 'Instalar mod');
+    setTab('git');
+    backdrop.classList.remove('hidden');
+    setTimeout(() => urlInput.focus(), 40);
+  }
+
+  function closeAddModModal(force) {
+    if (busy && !force) return;
+    clearTimers();
+    backdrop.classList.add('hidden');
+  }
+
+  async function pollInstallTask(taskId) {
+    try {
+      const st = await api('/api/local-mods/install-status?task=' + encodeURIComponent(taskId));
+      const phase = st.phase || 'downloading';
+      if (phase === 'downloading') {
+        const meta = st.total > 0
+          ? `${bytes(st.bytes)} / ${bytes(st.total)}${st.speed > 0 ? ' · ' + bytes(st.speed) + '/s' : ''}`
+          : (st.bytes > 0 ? `${bytes(st.bytes)}${st.speed > 0 ? ' · ' + bytes(st.speed) + '/s' : ''}` : tr('Connecting…', 'Conectando ao servidor…'));
+        showProgress(st.message || tr('Downloading package…', 'Baixando pacote do mod…'), st.percent || 15, meta, '');
+        pollTimer = setTimeout(() => pollInstallTask(taskId), 350);
+        return;
+      }
+      if (phase === 'extracting' || phase === 'syncing') {
+        showProgress(st.message || tr('Installing across ports…', 'Instalando e vinculando nos ports…'), st.percent || 90, '', '');
+        pollTimer = setTimeout(() => pollInstallTask(taskId), 350);
+        return;
+      }
+      if (phase === 'done') {
+        busy = false;
+        btnSubmit.disabled = false;
+        const filesCount = Number(st.files || 0);
+        const doneMeta = filesCount > 0
+          ? `${filesCount} ${tr(filesCount === 1 ? 'file synced across all ports' : 'files synced across all ports', filesCount === 1 ? 'arquivo vinculado nos ports' : 'arquivos vinculados nos ports')}`
+          : '';
+        showProgress(st.message || tr('Mod installed!', 'Mod instalado com sucesso!'), 100, doneMeta, 'done');
+        toast(st.message || tr('Mod installed!', 'Mod instalado e vinculado em todos os ports!'), st.deferred ? 'warn' : 'ok');
+        await loadLocalMods();
+        await loadHome();
+        autoCloseTimer = setTimeout(() => closeAddModModal(true), 1150);
+        return;
+      }
+
+      busy = false;
+      btnSubmit.disabled = false;
+      btnSubmit.textContent = tr('Install mod', 'Instalar mod');
+      const errMsg = st.error || st.message || tr('Installation failed.', 'Falha ao instalar mod.');
+      showProgress(tr('Installation failed', 'Falha na instalação'), 100, errMsg, 'err');
+      toast(errMsg, 'err');
+    } catch (e) {
+      busy = false;
+      btnSubmit.disabled = false;
+      btnSubmit.textContent = tr('Install mod', 'Instalar mod');
+      showProgress(tr('Status check failed', 'Falha ao acompanhar progresso'), 0, e.message, 'err');
+    }
+  }
+
+  async function submitAddMod() {
+    if (busy) return;
+
+    if (activeTab === 'local') {
+      const cleanPath = (localPathInput.value || '').trim().replace(/^["']|["']$/g, '');
+      if (!cleanPath) {
+        toast(tr('Select a file or folder first.', 'Selecione um arquivo ou pasta do mod.'), 'warn');
+        localPathInput.focus();
+        return;
+      }
+      busy = true;
+      btnSubmit.disabled = true;
+      btnSubmit.textContent = tr('Importing…', 'Importando…');
+      showProgress(tr('Copying & linking mod files…', 'Importando e vinculando mod nos ports…'), 65, cleanPath, '');
+      try {
+        const res = await api('/api/local-mods/import', {
+          method: 'POST',
+          body: {
+            path: cleanPath,
+            name: (localNameInput.value || '').trim(),
+            description: '',
+            repoUrl: (localRepoInput.value || '').trim()
+          }
+        });
+        busy = false;
+        btnSubmit.disabled = false;
+        btnSubmit.textContent = tr('Install mod', 'Instalar mod');
+        if (res.ok) {
+          showProgress(res.message || tr('Mod imported!', 'Mod importado!'), 100, '', 'done');
+          toast(res.message || tr('Mod imported!', 'Mod importado!'), 'ok');
+          await loadLocalMods();
+          await loadHome();
+          autoCloseTimer = setTimeout(() => closeAddModModal(true), 900);
+        } else {
+          showProgress(tr('Import failed', 'Falha ao importar'), 100, res.error || '', 'err');
+          toast(res.error || tr('Import failed.', 'Falha ao importar.'), 'err');
+        }
+      } catch (e) {
+        busy = false;
+        btnSubmit.disabled = false;
+        btnSubmit.textContent = tr('Install mod', 'Instalar mod');
+        showProgress(tr('Import failed', 'Falha ao importar'), 100, e.message, 'err');
+      }
+      return;
+    }
+
+    const cleanUrl = (urlInput.value || '').trim().replace(/^["']|["']$/g, '');
+    if (!cleanUrl) {
+      toast(tr('Paste a Git link or direct download URL.', 'Cole o link do Git ou URL do mod.'), 'warn');
+      urlInput.focus();
+      return;
+    }
+
+    if (inspectedUrl !== cleanUrl || !inspectedData) {
+      const checked = await inspectGitUrl(cleanUrl);
+      if (!checked || !checked.ok) return;
+      if (checked.kind === 'monorepo') {
+        toast(tr('Select one of the mods found in this repository.', 'Selecione qual mod desse repositório você deseja instalar.'), 'warn');
+        return;
+      }
+    } else if (inspectedData.kind === 'monorepo') {
+      toast(tr('Select one of the mods found in this repository.', 'Selecione qual mod desse repositório você deseja instalar.'), 'warn');
+      return;
+    }
+
+    busy = true;
+    btnSubmit.disabled = true;
+    btnSubmit.textContent = tr('Installing…', 'Instalando…');
+    showProgress(tr('Starting download…', 'Iniciando download…'), 8, cleanUrl, '');
+
+    try {
+      const res = await api('/api/local-mods/install-url', {
+        method: 'POST',
+        body: {
+          url: cleanUrl,
+          name: (nameInput.value || '').trim(),
+          description: (descInput.value || '').trim()
+        }
+      });
+      if (!res.ok) {
+        busy = false;
+        btnSubmit.disabled = false;
+        btnSubmit.textContent = tr('Install mod', 'Instalar mod');
+        if (res.kind === 'monorepo' && Array.isArray(res.submods)) renderPreviewData({ ok: true, kind: 'monorepo', repo: inspectedData?.repo, submods: res.submods });
+        showProgress(tr('Unable to install', 'Não foi possível instalar'), 100, res.error || '', 'err');
+        toast(res.error || tr('Failed to install.', 'Falha ao instalar.'), 'err');
+        return;
+      }
+      if (res.taskId) {
+        pollInstallTask(res.taskId);
+      } else {
+        busy = false;
+        btnSubmit.disabled = false;
+        toast(res.message || 'Baixando mod...', 'ok');
+        closeAddModModal(true);
+        loadLocalMods();
+      }
+    } catch (e) {
+      busy = false;
+      btnSubmit.disabled = false;
+      btnSubmit.textContent = tr('Install mod', 'Instalar mod');
+      showProgress(tr('Installation failed', 'Falha ao instalar'), 100, e.message, 'err');
+    }
+  }
+
+  tabGit.onclick = () => setTab('git');
+  tabLocal.onclick = () => setTab('local');
+  inspectBtn.onclick = () => inspectGitUrl();
+  urlInput.addEventListener('keydown', e => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      inspectGitUrl();
+    }
+  });
+  urlInput.addEventListener('paste', () => {
+    clearTimeout(pasteTimer);
+    pasteTimer = setTimeout(() => {
+      const v = (urlInput.value || '').trim();
+      if (/^(https?:\/\/|github\.com\/|gitlab\.com\/|codeberg\.org\/)/i.test(v)) inspectGitUrl(v);
+    }, 180);
+  });
+
+  async function browseLocal(mode) {
+    browseFileBtn.disabled = true;
+    browseFolderBtn.disabled = true;
+    try {
+      const res = await api('/api/local-mods/browse', { method: 'POST', body: { mode } });
+      if (res.ok && res.path) {
+        localPathInput.value = res.path;
+        if (!localNameInput.value.trim()) {
+          const base = res.path.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || '';
+          localNameInput.value = base.replace(/\.(zip|7z|rar|asi|dll|luau|lua)$/i, '').replace(/[-_]+/g, ' ');
+        }
+      } else if (res.error) {
+        toast(res.error, 'err');
+      }
+    } catch (e) {
+      toast(e.message || tr('Could not open file dialog.', 'Não foi possível abrir o seletor.'), 'err');
+    } finally {
+      browseFileBtn.disabled = false;
+      browseFolderBtn.disabled = false;
+    }
+  }
+
+  browseFileBtn.onclick = () => browseLocal('file');
+  browseFolderBtn.onclick = () => browseLocal('folder');
+  btnSubmit.onclick = submitAddMod;
+  btnClose.onclick = () => closeAddModModal(false);
+  btnCancel.onclick = () => closeAddModModal(false);
+  backdrop.addEventListener('click', e => { if (e.target === backdrop) closeAddModModal(false); });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && !backdrop.classList.contains('hidden')) closeAddModModal(false);
+  });
+
+  const btnImportMod = document.getElementById('btnImportMod');
+  const btnImportModCatalog = document.getElementById('btnImportModCatalog');
+  if (btnImportMod) btnImportMod.onclick = openAddModModal;
+  if (btnImportModCatalog) btnImportModCatalog.onclick = openAddModModal;
+})();
 
 document.getElementById('btnOpenModsFolder').onclick = async () => {
   const folder = state.Workspace?.localFolder || 'mods';

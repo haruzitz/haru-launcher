@@ -684,7 +684,7 @@ namespace HaruLauncher
             return Builds.SelectBuildPackage(assets, "", false, false) != null;
         }
 
-        private static Dictionary<string, object> ReleaseFromGitHubHtmlTag(string repo, string tag)
+        internal static Dictionary<string, object> ReleaseFromGitHubHtmlTag(string repo, string tag)
         {
             try
             {
@@ -714,6 +714,25 @@ namespace HaruLauncher
                 };
             }
             catch { return null; }
+        }
+
+        internal static Dictionary<string, object> ReleaseByTag(string ghRepo, string tag)
+        {
+            if (string.IsNullOrEmpty(ghRepo) || string.IsNullOrEmpty(tag)) return null;
+            try
+            {
+                if (DateTime.UtcNow >= _ghApiCooldownUntil)
+                {
+                    string raw = Net.Get("https://api.github.com/repos/" + ghRepo + "/releases/tags/" + Uri.EscapeDataString(tag), 20000);
+                    if (!string.IsNullOrEmpty(raw))
+                    {
+                        Dictionary<string, object> map = Json.Obj(Json.Parse(raw));
+                        if (map.ContainsKey("tag_name")) return map;
+                    }
+                }
+            }
+            catch { }
+            return ReleaseFromGitHubHtmlTag(ghRepo, tag);
         }
 
         internal static Dictionary<string, object> LatestBuildReleaseAny(string repo, string repoUrl, bool forceRefresh)
@@ -979,19 +998,22 @@ namespace HaruLauncher
             if (release == null) return null;
             List<Dictionary<string, object>> assets = Json.List(Json.Opt(release, "assets"));
             Dictionary<string, object> best = null;
+            Dictionary<string, object> scriptFallback = null;
             foreach (Dictionary<string, object> asset in assets)
             {
                 string name = Json.Str(Json.Opt(asset, "name"), "").ToLowerInvariant();
                 if (name.Length == 0) continue;
                 if (name.Contains("source") || name.Contains("linux") || name.Contains("-sdk") ||
+                    name.Contains("build-assets") ||
                     name.EndsWith(".sha256") || name.EndsWith(".sig") || name.Contains("sha256sums") ||
                     name.EndsWith(".apk") || name.EndsWith(".txt") || name.EndsWith(".md"))
                     continue;
                 if (name.EndsWith(".zip")) { best = asset; break; }
                 if (best == null && (name.EndsWith(".asi") || name.EndsWith(".dll"))) best = asset;
-                if (best == null && name.EndsWith(".7z")) best = asset;
+                if (best == null && (name.EndsWith(".7z") || name.EndsWith(".rar"))) best = asset;
+                if (scriptFallback == null && (name.EndsWith(".luau") || name.EndsWith(".lua"))) scriptFallback = asset;
             }
-            return best;
+            return best ?? scriptFallback;
         }
 
         private static void SaveOfflineCatalog(List<Dictionary<string, object>> mods)

@@ -262,6 +262,7 @@
           <p class="muted" id="modSources">GTA6-Mods.fr (Principal) &amp; PortWatch VI · instalação integrada</p>
         </div>
         <div class="view-tools">
+          <button class="primary-btn small" id="btnImportModCatalog" type="button">+ Adicionar mod</button>
           <button class="outline-btn small" id="btnGoInstalledMods" type="button">Meus Mods (<span id="btnGoInstalledModsCount">0</span>) →</button>
           <button class="ghost-btn small" id="refreshMods" type="button">Recarregar catálogo</button>
         </div>
@@ -338,7 +339,7 @@
             <button class="ghost-btn small" id="btnCheckModUpdates" type="button">Verificar updates</button>
             <button class="primary-btn small" id="btnUpdateAllMods" type="button" hidden>⬆ Atualizar tudo</button>
             <button class="ghost-btn small" id="btnOpenModsFolder" type="button">Abrir pasta de mods</button>
-            <button class="primary-btn small" id="btnImportMod" type="button">+ Importar mod / URL</button>
+            <button class="primary-btn small" id="btnImportMod" type="button">+ Adicionar mod</button>
           </div>
         </div>
         <div id="localModsGrid" class="installed-mods-grid"></div>
@@ -689,6 +690,76 @@
         <button class="ghost-btn" id="modSite">Ver no site</button>
         <button class="ghost-btn" id="modRepo">Repositório</button>
         <button class="primary-btn small" id="modInstall">Instalar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================== ADICIONAR / INSTALAR MOD (GIT & LOCAL HUD) ===================== -->
+  <div class="modal-backdrop hidden" id="addModBackdrop">
+    <div class="modal add-mod-modal" role="dialog" aria-modal="true" aria-labelledby="addModTitle">
+      <button class="modal-close" id="addModClose" type="button" aria-label="Fechar">✕</button>
+      <span class="eyebrow">INSTALAÇÃO INTEGRADA · LIVE SYNC</span>
+      <h3 id="addModTitle" style="margin-top:4px">Adicionar mod</h3>
+      <p class="muted small-text" style="margin-bottom:14px">Cole um link do Git para baixar direto com atualização automática, ou importe um arquivo/pasta do PC.</p>
+
+      <div class="add-mod-tabs" role="tablist">
+        <button type="button" class="add-mod-tab active" id="addModTabGit" role="tab" aria-selected="true">Link do Git / URL</button>
+        <button type="button" class="add-mod-tab" id="addModTabLocal" role="tab" aria-selected="false">Arquivo ou pasta local</button>
+      </div>
+
+      <div id="addModPaneGit" class="add-mod-pane">
+        <label class="field-label" for="addModUrl">Link do repositório, pasta ou arquivo</label>
+        <div class="add-mod-url-row">
+          <input id="addModUrl" class="text-input" type="url" autocomplete="off" placeholder="https://github.com/autor/mod ou .../tree/main/PastaDoMod" />
+          <button type="button" class="outline-btn small" id="addModInspectBtn">Analisar</button>
+        </div>
+        <p class="muted small-text add-mod-hint">Suporta GitHub (repo, <code>/tree/branch/pasta</code>, <code>/blob/</code>, releases), Codeberg, GitLab, Gitea ou link direto <code>.zip/.asi/.dll/.luau</code>.</p>
+
+        <div id="addModPreview" class="add-mod-preview" hidden></div>
+
+        <div class="add-mod-fields">
+          <div>
+            <label class="field-label" for="addModName">Nome do mod (opcional)</label>
+            <input id="addModName" class="text-input" type="text" autocomplete="off" placeholder="Detectado automaticamente pelo repositório" />
+          </div>
+          <div>
+            <label class="field-label" for="addModDesc">Descrição (opcional)</label>
+            <input id="addModDesc" class="text-input" type="text" autocomplete="off" placeholder="Nota curta para identificar nos seus mods" />
+          </div>
+        </div>
+      </div>
+
+      <div id="addModPaneLocal" class="add-mod-pane" hidden>
+        <label class="field-label" for="addModLocalPath">Arquivo (.zip, .7z, .rar, .asi, .dll, .luau) ou pasta</label>
+        <div class="add-mod-url-row">
+          <input id="addModLocalPath" class="text-input" type="text" autocomplete="off" placeholder="C:\Downloads\meu-mod.zip" />
+          <button type="button" class="outline-btn small" id="addModBrowseFile">Procurar arquivo</button>
+          <button type="button" class="ghost-btn small" id="addModBrowseFolder">Procurar pasta</button>
+        </div>
+        <div class="add-mod-fields">
+          <div>
+            <label class="field-label" for="addModLocalName">Nome do mod (opcional)</label>
+            <input id="addModLocalName" class="text-input" type="text" autocomplete="off" placeholder="Nome exibido no launcher" />
+          </div>
+          <div>
+            <label class="field-label" for="addModLocalRepo">Link Git para updates (opcional)</label>
+            <input id="addModLocalRepo" class="text-input" type="url" autocomplete="off" placeholder="https://github.com/autor/mod" />
+          </div>
+        </div>
+      </div>
+
+      <div id="addModProgress" class="add-mod-progress" hidden>
+        <div class="add-mod-prog-head">
+          <span id="addModProgPhase">Preparando download…</span>
+          <strong id="addModProgPct">0%</strong>
+        </div>
+        <div class="uninstall-bar"><i id="addModProgBar" style="width:6%"></i></div>
+        <div id="addModProgMeta" class="muted small-text" style="margin-top:6px"></div>
+      </div>
+
+      <div class="modal-actions">
+        <button class="ghost-btn" id="addModCancel" type="button">Cancelar</button>
+        <button class="primary-btn small" id="addModSubmit" type="button">Instalar mod</button>
       </div>
     </div>
   </div>

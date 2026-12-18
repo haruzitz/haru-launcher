@@ -1558,6 +1558,14 @@ namespace HaruLauncher
             SyncManagedTree(modsDest, managedIndexFile, previousManaged, desired);
             SyncManagedTree(scriptsDest, managedScriptsFile, previousScripts, desiredScripts);
             SyncManagedTree(pluginsDest, managedPluginsFile, previousPlugins, desiredPlugins);
+            string deployedStreamDir = Path.Combine(modsDest, "stream");
+            if (Directory.Exists(deployedStreamDir) &&
+                Directory.GetFiles(deployedStreamDir, "*", SearchOption.AllDirectories).Length > 0 &&
+                !File.Exists(Path.Combine(pluginsDest, "vise-vfs.asi")))
+            {
+                try { Essentials.EnsureViseRuntime(binDir); }
+                catch (Exception ex) { Log.Write("livesync.vise-vfs", binDir + " -> " + ex.Message); }
+            }
             if (!sameModsRoot)
             {
                 SyncManagedTree(rootModsDest, managedRootModsFile, previousRootMods, desiredRootMods);
@@ -1877,6 +1885,7 @@ namespace HaruLauncher
                 if (File.Exists(Path.Combine(current, "GTM_Host.dll")) ||
                     Directory.Exists(Path.Combine(current, "menyooStuff")) ||
                     Directory.Exists(Path.Combine(current, "bin")) ||
+                    Directory.Exists(Path.Combine(current, "plugins")) ||
                     Directory.Exists(Path.Combine(current, "mods")) ||
                     Directory.Exists(Path.Combine(current, "packs")) ||
                     Directory.Exists(Path.Combine(current, "scripts")))
@@ -1975,7 +1984,13 @@ namespace HaruLauncher
                                       (Directory.Exists(Path.Combine(root, "bin", "plugins")) ||
                                        Directory.Exists(Path.Combine(root, "bin", "scripts")) ||
                                        Directory.Exists(Path.Combine(root, "bin", "mods")));
-            bool isModsFolderPackage = !isBbcPackage && !isMenyooPackage && !isBinLayoutPackage &&
+            bool hasTopPluginsDir = Directory.Exists(Path.Combine(root, "plugins"));
+            bool hasTopScriptsDir = Directory.Exists(Path.Combine(root, "scripts"));
+            bool hasTopModsDir = Directory.Exists(Path.Combine(root, "mods"));
+            bool isViseRootLayout = !isBbcPackage && !isMenyooPackage && !isBinLayoutPackage &&
+                                    !File.Exists(Path.Combine(root, "GTM_Host.dll")) &&
+                                    (hasTopPluginsDir || (hasTopModsDir && hasTopScriptsDir));
+            bool isModsFolderPackage = !isBbcPackage && !isMenyooPackage && !isBinLayoutPackage && !isViseRootLayout &&
                                        Directory.Exists(Path.Combine(root, "mods")) &&
                                        !File.Exists(Path.Combine(root, "GTM_Host.dll"));
 
@@ -2081,6 +2096,61 @@ namespace HaruLauncher
                         string subRel = rel.Substring("bin/mods/".Length);
                         if (name.EndsWith(".ini", StringComparison.OrdinalIgnoreCase) ||
                             string.Equals(name, "settings.txt", StringComparison.OrdinalIgnoreCase))
+                            additiveFiles[Path.Combine(modsDest, subRel.Replace('/', '\\'))] = f;
+                        else
+                            desired[subRel] = f;
+                    }
+                }
+                return;
+            }
+
+            if (isViseRootLayout)
+            {
+                foreach (string f in files)
+                {
+                    string rel = f.Substring(root.Length).TrimStart('\\', '/').Replace('\\', '/');
+                    string lowerRel = rel.ToLowerInvariant();
+                    string name = Path.GetFileName(f);
+                    string ext = Path.GetExtension(name).ToLowerInvariant();
+                    if (string.Equals(name, "mod.json", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (string.Equals(name, "SHA256SUMS.txt", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (name.EndsWith(".bak", StringComparison.OrdinalIgnoreCase) || name.Contains(".bak-")) continue;
+                    if (suppressLegacyHooks &&
+                        (string.Equals(name, "ViceHook.dll", StringComparison.OrdinalIgnoreCase) ||
+                         string.Equals(name, "ScriptHookVI.dll", StringComparison.OrdinalIgnoreCase) ||
+                         string.Equals(name, "shvi_core.dll", StringComparison.OrdinalIgnoreCase)))
+                        continue;
+
+                    if (lowerRel.StartsWith("plugins/"))
+                    {
+                        string subRel = rel.Substring("plugins/".Length);
+                        if (string.Equals(ext, ".ini", StringComparison.Ordinal))
+                            additiveFiles[Path.Combine(pluginsDest, subRel.Replace('/', '\\'))] = f;
+                        else
+                            desiredPlugins[subRel] = f;
+                    }
+                    else if (lowerRel.StartsWith("scripts/"))
+                    {
+                        string scriptRel = rel.Substring("scripts/".Length);
+                        string lowerScriptRel = scriptRel.ToLowerInvariant();
+                        if (lowerScriptRel.StartsWith("examples/") || lowerScriptRel.StartsWith("tests/"))
+                            continue;
+                        if (lowerScriptRel.Contains("/tests/") || lowerScriptRel.Contains("/examples/"))
+                            continue;
+                        bool isScriptCode = ext == ".luau" || ext == ".lua";
+                        bool isNestedAsset = scriptRel.Contains("/") &&
+                                             !name.EndsWith("-README.txt", StringComparison.OrdinalIgnoreCase) &&
+                                             !string.Equals(ext, ".md", StringComparison.OrdinalIgnoreCase);
+                        if (isScriptCode || isNestedAsset)
+                            desiredScripts[scriptRel] = f;
+                    }
+                    else if (lowerRel.StartsWith("mods/"))
+                    {
+                        string subRel = rel.Substring("mods/".Length);
+                        string lowerSub = subRel.ToLowerInvariant();
+                        if (lowerSub.Contains("/service/") || lowerSub.StartsWith("service/")) continue;
+                        if (string.Equals(name, "SOURCE.txt", StringComparison.OrdinalIgnoreCase)) continue;
+                        if (string.Equals(ext, ".ini", StringComparison.Ordinal))
                             additiveFiles[Path.Combine(modsDest, subRel.Replace('/', '\\'))] = f;
                         else
                             desired[subRel] = f;
@@ -2221,6 +2291,24 @@ namespace HaruLauncher
                 else if (ext == ".ini" && suppressLegacyHooks && isTopLevelAsiOnly && !lowerRel.Contains("/"))
                 {
                     additiveFiles[Path.Combine(pluginsDest, name)] = f;
+                }
+                else if (isTopLevelAsiOnly && lowerRel.Contains("/") &&
+                         !lowerRel.StartsWith("src/") && !lowerRel.StartsWith("tests/") &&
+                         !lowerRel.StartsWith("docs/") && !lowerRel.StartsWith("examples/") &&
+                         !lowerRel.StartsWith("licenses/") && !lowerRel.StartsWith("third_party/") &&
+                         !lowerRel.StartsWith(".git/") && !lowerRel.StartsWith(".github/"))
+                {
+                    if (ext == ".wav" || ext == ".ogg" || ext == ".mp3" || ext == ".bin" ||
+                        ext == ".dat" || ext == ".dgtex" || ext == ".vian" || ext == ".zdr" ||
+                        ext == ".ztyp" || ext == ".png" || ext == ".jpg" || ext == ".ttf" ||
+                        ext == ".otf" || ext == ".ini" || ext == ".json" || ext == ".toml" ||
+                        ext == ".xml" || ext == ".cfg")
+                    {
+                        if (suppressLegacyHooks)
+                            desiredPlugins[rel] = f;
+                        else
+                            desired[rel] = f;
+                    }
                 }
                 else if (!hasPlugin)
                 {

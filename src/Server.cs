@@ -571,6 +571,12 @@ namespace HaruLauncher
                     return LocalMods.UpdateMod(Json.Str(Json.Opt(ctx.Body, "id"), ""));
                 case "POST /api/local-mods/update-all":
                     return LocalMods.UpdateAll();
+                case "POST /api/local-mods/inspect-url":
+                    return LocalMods.InspectUrl(Json.Str(Json.Opt(ctx.Body, "url"), ""));
+                case "GET /api/local-mods/install-status":
+                    return LocalMods.GetInstallStatus(ctx.Query.ContainsKey("task") ? ctx.Query["task"] : "");
+                case "POST /api/local-mods/browse":
+                    return LocalMods.BrowseLocalPath(Json.Str(Json.Opt(ctx.Body, "mode"), "file"));
                 case "POST /api/local-mods/install-url":
                     return LocalMods.InstallFromUrl(Json.Str(Json.Opt(ctx.Body, "url"), ""),
                                                    Json.Str(Json.Opt(ctx.Body, "name"), ""),

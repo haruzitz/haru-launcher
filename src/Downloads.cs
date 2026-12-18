@@ -318,6 +318,19 @@ namespace HaruLauncher
             }
         }
 
+        public static DownloadJob Find(string id)
+        {
+            if (string.IsNullOrEmpty(id)) return null;
+            lock (Sync)
+            {
+                foreach (DownloadJob job in Jobs)
+                {
+                    if (string.Equals(job.Id, id, StringComparison.OrdinalIgnoreCase)) return job;
+                }
+            }
+            return null;
+        }
+
         public static List<Dictionary<string, object>> List()
         {
             lock (Sync)

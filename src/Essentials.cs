@@ -196,10 +196,12 @@ public static class Essentials {
         if(string.IsNullOrEmpty(bin)||!Directory.Exists(bin))return;
         bool isLarpFamily=Builds.UsesLarpCliProtocol("",Optimizer.FindExecutableInDirectory(bin));
         string pluginsDir=Path.Combine(bin,"plugins");
+        string streamDir=Path.Combine(bin,"mods","stream");
+        bool needViseVfs=Directory.Exists(streamDir)&&Directory.GetFiles(streamDir,"*",SearchOption.AllDirectories).Length>0;
         try{
             string[] stale={
                 Path.Combine(pluginsDir,"vise-menu.asi"),
-                Path.Combine(pluginsDir,"vise-vfs.asi"),
+                needViseVfs?"":Path.Combine(pluginsDir,"vise-vfs.asi"),
                 Path.Combine(pluginsDir,".disabled","vise-mnk.asi"),
                 isLarpFamily?Path.Combine(pluginsDir,"vise-mnk.asi"):""
             };
@@ -214,7 +216,7 @@ public static class Essentials {
         string promptHelpers=Path.Combine(bin,"scripts","lib","prompt_helpers.luau");
         string bundleJson=Path.Combine(bin,"vise-bundle.json");
         bool isCurrent=File.Exists(bundleJson)&&File.ReadAllText(bundleJson).IndexOf("\""+viseRunner.Version+"\"",StringComparison.Ordinal)>=0;
-        if(File.Exists(core)&&File.Exists(xinput)&&File.Exists(viceHook)&&File.Exists(luau)&&File.Exists(promptHelpers)&&isCurrent){
+        if(File.Exists(core)&&File.Exists(xinput)&&File.Exists(viceHook)&&File.Exists(luau)&&File.Exists(promptHelpers)&&(!needViseVfs||File.Exists(Path.Combine(pluginsDir,"vise-vfs.asi")))&&isCurrent){
             SanitizeViseNativeMap(bin);
             EnsureViseOverlaySafety(bin);
             return;
@@ -237,6 +239,7 @@ public static class Essentials {
                     sub.StartsWith("profiles/",StringComparison.OrdinalIgnoreCase)||
                     sub.StartsWith("scripts/lib/",StringComparison.OrdinalIgnoreCase)||
                     sub=="plugins/vise-luau.asi"||
+                    (needViseVfs&&sub=="plugins/vise-vfs.asi")||
                     (sub=="plugins/vise-mnk.asi"&&!isLarpFamily);
                 if(!copy)continue;
                 string dest=Path.Combine(bin,sub.Replace('/','\\'));
@@ -298,9 +301,13 @@ public static class Essentials {
                  File.Exists(Path.Combine(pDir,"VicePhone.asi")));
             bool disableOverlay=!needViceHookOverlay&&
                 (hasGtm||hasViceMon||hasMenyoo||!File.Exists(Path.Combine(pDir,"vise-menu.asi")));
+            bool needLuauScripts=File.Exists(Path.Combine(pDir,"vise-luau.asi"))&&
+                Directory.Exists(Path.Combine(bin,"scripts"))&&
+                Directory.GetFiles(Path.Combine(bin,"scripts"),"*.luau").Length>0;
+            string desiredWatch=needLuauScripts?"enable_luau_watch = true":"enable_luau_watch = false";
             var lines=File.Exists(iniPath)
                 ?new List<string>(File.ReadAllLines(iniPath,Encoding.UTF8))
-                :new List<string>{"[vise]","tick_hz = 60","log_level = info","enable_luau_watch = false"};
+                :new List<string>{"[vise]","tick_hz = 60","log_level = info",desiredWatch};
             bool changed=!File.Exists(iniPath);
             int secIdx=-1,nextSec=lines.Count,ovIdx=-1,watchIdx=-1;
             for(int i=0;i<lines.Count;i++){
@@ -316,12 +323,12 @@ public static class Essentials {
             }
             if(secIdx<0){lines.Insert(0,"[vise]");secIdx=0;nextSec=lines.Count;changed=true;}
             if(watchIdx>=0){
-                if(!Regex.IsMatch(lines[watchIdx].Trim(),@"^enable_luau_watch\s*=\s*false$",RegexOptions.IgnoreCase)){
-                    lines[watchIdx]="enable_luau_watch = false";
+                if(!string.Equals(lines[watchIdx].Trim(),desiredWatch,StringComparison.OrdinalIgnoreCase)){
+                    lines[watchIdx]=desiredWatch;
                     changed=true;
                 }
             }else{
-                lines.Insert(nextSec,"enable_luau_watch = false");
+                lines.Insert(nextSec,desiredWatch);
                 nextSec++;
                 changed=true;
             }

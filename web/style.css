@@ -2079,3 +2079,164 @@ body.starting{background:black}
   flex-wrap: wrap;
 }
 .sixmods-companion-row h3 { margin: 2px 0 0; font-size: 18px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+/* ============================ ADICIONAR MOD HUD ============================ */
+
+.add-mod-modal {
+  width: min(650px, 94vw);
+  max-height: 90vh;
+  overflow-y: auto;
+  position: relative;
+}
+.add-mod-tabs {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 16px;
+  padding: 4px;
+  border-radius: 12px;
+  background: rgba(10, 6, 18, 0.58);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+}
+.add-mod-tab {
+  flex: 1;
+  padding: 9px 14px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--ink-dim);
+  font: 600 13px var(--font-body);
+  cursor: pointer;
+  transition: background 160ms ease, color 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
+}
+.add-mod-tab:hover { color: #fff; }
+.add-mod-tab.active {
+  background: linear-gradient(135deg, rgba(255, 62, 138, 0.30), rgba(255, 161, 73, 0.22));
+  border-color: rgba(255, 98, 138, 0.65);
+  color: #fff;
+  box-shadow: 0 4px 16px rgba(255, 62, 138, 0.22);
+}
+.add-mod-pane[hidden] { display: none; }
+.field-label {
+  display: block;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.4px;
+  color: var(--ink-dim);
+  margin-bottom: 6px;
+}
+.add-mod-url-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.add-mod-url-row .text-input { flex: 1 1 260px; min-width: 0; }
+.add-mod-hint { margin: 7px 0 12px; line-height: 1.45; }
+.add-mod-hint code {
+  background: rgba(255, 255, 255, 0.08);
+  padding: 1px 5px;
+  border-radius: 4px;
+  color: var(--orange);
+  font-size: 11px;
+}
+.add-mod-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-top: 14px;
+}
+@media (max-width: 600px) { .add-mod-fields { grid-template-columns: 1fr; } }
+.add-mod-fields .text-input { width: 100%; }
+
+.add-mod-preview {
+  margin: 10px 0 4px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: linear-gradient(145deg, rgba(16, 10, 28, 0.88), rgba(44, 17, 64, 0.68));
+  border: 1px solid rgba(255, 98, 138, 0.40);
+  animation: viewIn 180ms ease;
+}
+.add-mod-preview[hidden] { display: none; }
+.add-mod-preview.is-error {
+  background: rgba(70, 14, 28, 0.48);
+  border-color: rgba(255, 86, 110, 0.55);
+  color: #ffd5dc;
+}
+.add-mod-preview-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 6px;
+}
+.add-mod-preview-top strong {
+  font-size: 16px;
+  color: #fff;
+  letter-spacing: 0.4px;
+}
+.add-mod-preview-meta {
+  font-size: 12px;
+  color: var(--ink-dim);
+  margin-bottom: 8px;
+  word-break: break-all;
+}
+.add-mod-submods-head {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #fff;
+  margin-bottom: 10px;
+}
+.add-mod-submods {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  max-height: 220px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+@media (max-width: 560px) { .add-mod-submods { grid-template-columns: 1fr; } }
+.add-mod-submod-btn {
+  text-align: left;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: var(--ink);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  transition: border-color 140ms ease, background 140ms ease, transform 140ms ease;
+}
+.add-mod-submod-btn:hover {
+  background: rgba(255, 62, 138, 0.14);
+  border-color: rgba(255, 98, 138, 0.65);
+  transform: translateY(-1px);
+}
+.add-mod-submod-btn strong { font-size: 13px; color: #fff; }
+.add-mod-submod-btn small { font-size: 11px; color: var(--ink-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.add-mod-progress {
+  margin-top: 16px;
+  padding: 13px 15px;
+  border-radius: 12px;
+  background: rgba(12, 7, 22, 0.72);
+  border: 1px solid rgba(255, 98, 138, 0.32);
+}
+.add-mod-progress[hidden] { display: none; }
+.add-mod-progress.is-done { border-color: rgba(68, 224, 152, 0.62); }
+.add-mod-progress.is-err { border-color: rgba(255, 86, 110, 0.62); }
+.add-mod-prog-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  margin-bottom: 8px;
+}
+.add-mod-progress.is-done .uninstall-bar i {
+  background: linear-gradient(90deg, #27d980, #55f0a3);
+}
+.add-mod-progress.is-err .uninstall-bar i {
+  background: linear-gradient(90deg, #ff4b6a, #ff8066);
+}
