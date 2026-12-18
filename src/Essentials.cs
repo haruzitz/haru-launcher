@@ -420,6 +420,7 @@ public static class Essentials {
         }
         lock(gate)return new Map{{"items",items},{"mods",catalog.FindAll(delegate(Map item){var current=Mods.InstalledState(Field(item,"id"));return current!=null&&Field(current,"version")!=Field(item,"version");})},{"checking",checking},{"failed",failed+(AppUpdate.Failed?1:0)},
             {"style",Field(m,"style")},{"auto",Config.Get("essentials.auto",true)},{"app",AppUpdate.Available},{"managed",AppUpdate.Managed},
+            {"appCurrent",AppUpdate.CurrentVersion},{"appChecking",AppUpdate.Checking},{"appError",AppUpdate.LastError},
             {"edition",bin==""?"":vise?"vise":"scripthook"},{"native",NativeState(build,bin)},{"offline",OfflineOnly(build==Builds.VodkaId?Path.GetDirectoryName(Builds.VodkaExe):bin)}};
     }
     static void Put(string path,byte[] bytes,string backup,List<Action> undo){
@@ -906,6 +907,7 @@ public static class Essentials {
         try{
             string action=Field(body,"action");
             if(action=="check"){Check(true);Updates.StartCheck(true);AppUpdate.Request(false);}
+            else if(action=="app-check")AppUpdate.Request(false);
             else if(action=="app")AppUpdate.Request(true);
             else if(action=="auto")Config.Set("essentials.auto",Json.Bool(Json.Opt(body,"enabled"),true));
             else if(action=="native")ToggleNative(Field(body,"build"),Json.Bool(Json.Opt(body,"enabled"),false));

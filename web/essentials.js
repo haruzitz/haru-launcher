@@ -3,7 +3,7 @@
  const t=(en,pt)=>document.documentElement.lang.startsWith('pt')?pt:en;
  const names={keys:'TrueKeys',hook:'ScriptHook VI',native:'Native Settings',icons:'Controller Icons',rpc:'Discord Rich Presence',crash:'ViceCrash (Diagnóstico)',vicemon:'ViceMon (FPS/CSV)'};
  const post=(path,body)=>api(path,{method:'POST',body});
- let last='',busy=false,loading=false,notifiedApp='';
+ let last='',busy=false,loading=false,notifiedApp='',lastAppData=null;
  const badge=document.createElement('button');
  badge.id='appUpdateBadge';
  badge.className='primary-btn small';badge.hidden=true;
@@ -12,6 +12,64 @@
    if(badge.dataset.appUpdate){act('app');return;}
    document.querySelector('[data-view=home]').click();panel.scrollIntoView({block:'center'});
  };
+ const prefsBtn=document.getElementById('prefsCheckAppUpdate');
+ const prefsVer=document.getElementById('prefsAppVersion');
+ const prefsStatus=document.getElementById('prefsAppStatus');
+ function syncPrefsApp(d){
+   if(!d||!prefsBtn||!prefsVer||!prefsStatus)return;
+   lastAppData=d;
+   prefsVer.textContent='Six Apples'+(d.appCurrent&&d.appCurrent!=='dev'?' v'+d.appCurrent:d.appCurrent?' ('+d.appCurrent+')':'');
+   if(d.app){
+     prefsStatus.textContent=t('New update available: v','Nova versão disponível: v')+d.app;
+     prefsBtn.className='primary-btn small';
+     prefsBtn.disabled=false;
+     prefsBtn.textContent=t('Update to v','Atualizar para v')+d.app;
+   }else if(d.appChecking){
+     prefsStatus.textContent=t('Checking GitHub…','Verificando no GitHub…');
+     prefsBtn.className='outline-btn small';
+     prefsBtn.disabled=true;
+     prefsBtn.textContent=t('Checking…','Verificando…');
+   }else if(!d.managed){
+     prefsStatus.textContent=t('Local development copy','Versão local (desenvolvimento)');
+     prefsBtn.className='outline-btn small';
+     prefsBtn.disabled=false;
+     prefsBtn.textContent=t('Check for update','Verificar atualização');
+   }else if(d.appError){
+     prefsStatus.textContent=t('Check failed · try again','Falha ao verificar · tente novamente');
+     prefsBtn.className='outline-btn small';
+     prefsBtn.disabled=false;
+     prefsBtn.textContent=t('Try again','Tentar novamente');
+   }else{
+     prefsStatus.textContent=t('Up to date ✓','Atualizado ✓');
+     prefsBtn.className='outline-btn small';
+     prefsBtn.disabled=false;
+     prefsBtn.textContent=t('Check for update','Verificar atualização');
+   }
+ }
+ if(prefsBtn){
+   prefsBtn.onclick=async()=>{
+     const cur=lastAppData||{};
+     if(cur.app){act('app');return;}
+     if(!cur.managed){
+       toast(t('Local dev checkout updates via build/publish; installed users receive updates automatically.','Cópia local de dev; usuários com o instalador recebem atualizações automáticas.'),'warn');
+       return;
+     }
+     prefsBtn.disabled=true;
+     if(prefsStatus)prefsStatus.textContent=t('Checking GitHub…','Verificando no GitHub…');
+     try{
+       await post('/api/essentials',{action:'app-check'});
+       await new Promise(r=>setTimeout(r,1800));
+       last='';
+       await load();
+       if(lastAppData?.app)toast(t('New update found: v','Nova atualização encontrada: v')+lastAppData.app,'ok');
+       else if(lastAppData?.appError)toast(t('Could not check GitHub updates: ','Não foi possível consultar o GitHub: ')+lastAppData.appError,'err');
+       else toast(t('Six Apples is already up to date!','Seu Six Apples já está na última versão!'),'ok');
+     }catch(e){
+       toast(e.message,'err');
+       prefsBtn.disabled=false;
+     }
+   };
+ }
  async function act(action,body={},path='/api/essentials'){
    if(busy)return;
    busy=true;panel.inert=true;
@@ -40,6 +98,7 @@
      const sig=JSON.stringify([build,d,builds,document.documentElement.lang]);
      if(sig===last)return;
      state.checkedBuild=build;state.offlineBuild=d.offline?build:null;
+     syncPrefsApp(d);
      updatePlayButtons();
      if(state.offlineBuild)document.getElementById('btnPlayOnline').hidden=true;
      const count=builds.length+d.mods.length+d.items.filter(x=>x.update).length+Number(!!d.app);

@@ -533,6 +533,21 @@ namespace HaruLauncher
             catch { return false; }
         }
 
+        internal static string CreateSafetyBackup(string label)
+        {
+            try
+            {
+                LiveSync.Reconcile("pre-migration-backup");
+                if (!HasAnySaveInFolder(SharedVaultRoot)) return "";
+                return CreateUnifiedBackupInternal(string.IsNullOrEmpty(label) ? "antes-da-migracao" : label, false);
+            }
+            catch (Exception ex)
+            {
+                Log.Write("saves.safetybackup", ex.Message);
+                return "";
+            }
+        }
+
         private static string CreateUnifiedBackupInternal(string label, bool isAuto)
         {
             string backupsDir = Paths.Ensure(Workspace.SavesBackups);

@@ -547,6 +547,18 @@ namespace HaruLauncher
                         return payload;
                     }
                 case "POST /api/migration/run": return Migration.Execute();
+                case "GET /api/migration/discover":
+                    return Migration.Discover(ctx.Query.ContainsKey("refresh"));
+                case "POST /api/migration/browse":
+                    return Migration.BrowseFolder();
+                case "POST /api/migration/inspect-folder":
+                    return Migration.InspectFolder(Json.Str(Json.Opt(ctx.Body, "path"), ""));
+                case "POST /api/migration/start":
+                    return Migration.StartMigration(ctx.Body);
+                case "GET /api/migration/status":
+                    return Migration.GetMigrationStatus(ctx.Query.ContainsKey("task") ? ctx.Query["task"] : "");
+                case "POST /api/migration/cancel":
+                    return Migration.CancelMigration(Json.Str(Json.Opt(ctx.Body, "taskId"), ""));
 
                 case "GET /api/local-mods":
                     {

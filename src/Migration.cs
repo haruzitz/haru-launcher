@@ -1,8 +1,13 @@
 using System;
 using System.Collections.Generic;
+using System.Drawing;
 using System.Globalization;
 using System.IO;
 using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
 
 namespace HaruLauncher
 {
@@ -638,6 +643,1477 @@ namespace HaruLauncher
             if (string.IsNullOrEmpty(path)) return "";
             if (path.Length <= 70) return path;
             return "..." + path.Substring(path.Length - 67);
+        }
+
+        // ==================================================================
+        // Assistente de Migracao Segura (Rafa / Ports avulsos / VODKA)
+        // ==================================================================
+
+        private static readonly object DiscoverLock = new object();
+        private static Dictionary<string, object> _discoverCache;
+        private static DateTime _discoverCacheUtc = DateTime.MinValue;
+
+        private static readonly object TasksLock = new object();
+        private static readonly Dictionary<string, MigrationTaskState> Tasks = new Dictionary<string, MigrationTaskState>(StringComparer.OrdinalIgnoreCase);
+        private static readonly List<string> TaskOrder = new List<string>();
+
+        private static readonly string[] KnownPortExeNames =
+        {
+            "vodka.exe", "vodka-custom.exe", "clancy.exe", "victory-amd.exe", "victory.exe",
+            "larp.exe", "kelvaroq-engine.exe", "kelvaroq.exe", "kelvaroq-cli.exe",
+            "whiskey-hybrid.exe", "whiskey.exe", "minixs.exe", "kovak.exe", "tequila.exe",
+            "darner.exe", "donnie.exe", "sixmoon.exe", "mandy.exe", "jaxe.exe",
+            "oceandrive.exe", "vesper.exe", "miranda.exe", "luna.exe", "mothercore.exe",
+            "leila.exe", "shadder.exe", "bandaid.exe", "dagorhir.exe", "vividia.exe",
+            "kaixabank.exe", "revictory.exe", "sherex.exe", "cool_fox.exe", "foxhound.exe"
+        };
+
+        private static readonly HashSet<string> RuntimeSkipDlls = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "vise_core.dll", "xinput1_4.dll", "vicehook.dll", "scripthookvi.dll", "shvi_core.dll",
+            "vise-luau.asi", "vise-vfs.asi", "vise-mnk.asi", "vise-menu.asi", "dxgi.dll",
+            "sdl3.dll", "d3d12core.dll", "d3d12sdklayers.dll", "libxell.dll", "libxess.dll",
+            "libxess_fg.dll", "amd_fidelityfx_dx12.dll", "amd_fidelityfx_loader_dx12.dll",
+            "amd_fidelityfx_upscaler_dx12.dll", "amd_fidelityfx_framegeneration_dx12.dll",
+            "amd_fidelityfx_denoiser_dx12.dll", "nvngx_dlss.dll", "nvngx_dlssg.dll",
+            "sl.interposer.dll", "sl.common.dll", "sl.dlss.dll", "sl.dlss_g.dll",
+            "zzz_haru_tradutor.dll", "haru_tradutor.dll", "button-icons-dxgi.dll",
+            "larp-button-icons.asi"
+        };
+
+        private class MigrationTaskState
+        {
+            public string TaskId;
+            public string Phase = "preparing";
+            public double Percent;
+            public int FilesDone;
+            public int FilesTotal;
+            public int FilesSkipped;
+            public long BytesDone;
+            public long BytesTotal;
+            public string CurrentItem = "";
+            public string Message = "";
+            public string Error = "";
+            public string BackupPath = "";
+            public string TargetBuildId = "";
+            public List<string> SummaryLines = new List<string>();
+            public volatile bool CancelRequested;
+        }
+
+        private class CopyPair
+        {
+            public string Src;
+            public string Dst;
+            public long Size;
+            public DateTime SrcTimeUtc;
+        }
+
+        private static string NormalizeFullPath(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return "";
+            try { return Path.GetFullPath(path.Trim().Trim('"')).TrimEnd('\\', '/'); }
+            catch { return path.Trim().Trim('"').TrimEnd('\\', '/'); }
+        }
+
+        private static bool IsInsideSixApples(string path)
+        {
+            string full = NormalizeFullPath(path);
+            string root = NormalizeFullPath(Paths.Root);
+            if (full.Length == 0 || root.Length == 0) return false;
+            return string.Equals(full, root, StringComparison.OrdinalIgnoreCase) ||
+                   full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool IsIgnoredExeName(string fileName)
+        {
+            if (string.IsNullOrEmpty(fileName)) return true;
+            string low = fileName.ToLowerInvariant();
+            if (low == "game_scarlett_master.exe") return true;
+            return low.Contains("launcher") || low.Contains("setup") || low.Contains("install") ||
+                   low.Contains("uninst") || low.Contains("crash") || low.Contains("vicemon") ||
+                   low.Contains("watch") || low.Contains("update") || low.Contains("preset");
+        }
+
+        private static string FindPortExecutable(string folder)
+        {
+            if (string.IsNullOrEmpty(folder) || !Directory.Exists(folder)) return "";
+            List<string> searchDirs = new List<string>();
+            string binDir = Path.Combine(folder, "bin");
+            if (Directory.Exists(binDir)) searchDirs.Add(binDir);
+            string binNative = Path.Combine(folder, "bin", "native");
+            if (Directory.Exists(binNative)) searchDirs.Add(binNative);
+            searchDirs.Add(folder);
+
+            HashSet<string> knownSet = new HashSet<string>(KnownPortExeNames, StringComparer.OrdinalIgnoreCase);
+            foreach (string dir in searchDirs)
+            {
+                try
+                {
+                    foreach (string exe in Directory.GetFiles(dir, "*.exe", SearchOption.TopDirectoryOnly))
+                    {
+                        string leaf = Path.GetFileName(exe);
+                        if (knownSet.Contains(leaf)) return exe;
+                    }
+                }
+                catch { }
+            }
+
+            foreach (string dir in searchDirs)
+            {
+                try
+                {
+                    foreach (string exe in Directory.GetFiles(dir, "*.exe", SearchOption.TopDirectoryOnly))
+                    {
+                        string leaf = Path.GetFileName(exe);
+                        if (!IsIgnoredExeName(leaf)) return exe;
+                    }
+                }
+                catch { }
+            }
+            return "";
+        }
+
+        private static string IdentifyPortFamily(string folderName, string exePath)
+        {
+            string combined = ((folderName ?? "") + " " + Path.GetFileName(exePath ?? "")).ToLowerInvariant();
+            if (combined.Contains("vodka")) return "vodka";
+            if (combined.Contains("clancy") || combined.Contains("kaique")) return "clancy";
+            if (combined.Contains("victory-bogdy") || combined.Contains("victory-amd") || combined.Contains("bogdy")) return "victory-bogdy";
+            if (combined.Contains("victory")) return "victory";
+            if (combined.Contains("kelvaroq")) return "kelvaroq";
+            if (combined.Contains("whiskey")) return "whiskey";
+            if (combined.Contains("minixs")) return "minixs";
+            if (combined.Contains("kovak")) return "kovak";
+            if (combined.Contains("sixmoon")) return "sixmoon";
+            if (combined.Contains("darner")) return "darner";
+            if (combined.Contains("donnie")) return "donnie";
+            if (combined.Contains("larp")) return "larp";
+            return "other";
+        }
+
+        private static void CanonicalBuildMeta(string family, string folderName, out string targetId, out string displayName, out string repoUrl)
+        {
+            List<Dictionary<string, object>> installed = Builds.Installed();
+            foreach (Dictionary<string, object> b in installed)
+            {
+                string bid = Json.Str(Json.Opt(b, "id"), "");
+                string bexe = Json.Str(Json.Opt(b, "exe"), "");
+                string bf = IdentifyPortFamily(bid, bexe);
+                if (family != "other" && string.Equals(bf, family, StringComparison.OrdinalIgnoreCase))
+                {
+                    targetId = bid;
+                    displayName = Json.Str(Json.Opt(b, "name"), PrettyTitle(folderName));
+                    repoUrl = Json.Str(Json.Opt(b, "repoUrl"), "");
+                    return;
+                }
+            }
+
+            switch (family)
+            {
+                case "vodka":
+                    targetId = "pw-vodka";
+                    displayName = "VODKA";
+                    repoUrl = "";
+                    break;
+                case "clancy":
+                    targetId = "clancy";
+                    displayName = "Clancy Larp";
+                    repoUrl = "https://github.com/ka1qux/clancy-larp";
+                    break;
+                case "victory-bogdy":
+                    targetId = "victory-bogdy";
+                    displayName = "Victory Bogdy";
+                    repoUrl = "https://git.victorybogdy.com/victory-bogdy/victory-bogdy";
+                    break;
+                case "larp":
+                    targetId = "larpcity";
+                    displayName = "LarpCity";
+                    repoUrl = "https://git.larpcity.xyz/larpcity/larp";
+                    break;
+                case "kelvaroq":
+                    targetId = "kelvaroq";
+                    displayName = "Kelvaroq";
+                    repoUrl = "https://kelvaroq.eu/";
+                    break;
+                default:
+                    string slug = Catalog.Slug(string.IsNullOrEmpty(folderName) ? family : folderName);
+                    if (slug.Length == 0) slug = "port-migrado";
+                    targetId = "migrated-" + slug;
+                    displayName = PrettyTitle(string.IsNullOrEmpty(folderName) ? family : folderName);
+                    repoUrl = "";
+                    break;
+            }
+        }
+
+        private static string PrettyTitle(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return "Port externo";
+            return raw.Replace('-', ' ').Replace('_', ' ').Trim();
+        }
+
+        private static void MeasureDir(string dir, out int files, out long bytes)
+        {
+            files = 0;
+            bytes = 0;
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return;
+            try
+            {
+                foreach (string f in Directory.GetFiles(dir, "*", SearchOption.AllDirectories))
+                {
+                    string leaf = Path.GetFileName(f);
+                    if (leaf.EndsWith(".lock", StringComparison.OrdinalIgnoreCase) ||
+                        leaf.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    files++;
+                    try { bytes += new FileInfo(f).Length; } catch { }
+                }
+            }
+            catch { }
+        }
+
+        private static string FindData79Root(string root, string family)
+        {
+            string[] candidates =
+            {
+                Path.Combine(root, "data", "7952987A"),
+                Path.Combine(root, "7952987A"),
+                Path.Combine(root, "saves")
+            };
+            if (Directory.Exists(candidates[0]) && DirectoryHasSavesOrStorage(candidates[0]))
+                return candidates[0];
+            if (Directory.Exists(candidates[1]) && DirectoryHasSavesOrStorage(candidates[1]))
+                return candidates[1];
+            if (Directory.Exists(candidates[2]) && Directory.GetFiles(candidates[2], "*", SearchOption.AllDirectories).Length > 0)
+                return root;
+
+            string localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            List<string> appDirs = new List<string>();
+            if (!string.IsNullOrEmpty(family) && family != "other")
+                appDirs.Add(Path.Combine(localApp, family, "data", "7952987A"));
+            if (family == "vodka" || family == "larp" || family == "sixmoon" || family == "victory" || family == "darner" || family == "donnie")
+                appDirs.Add(Path.Combine(localApp, "larp", "data", "7952987A"));
+
+            foreach (string ad in appDirs)
+            {
+                if (Directory.Exists(ad) && DirectoryHasSavesOrStorage(ad))
+                    return ad;
+            }
+            if (Directory.Exists(candidates[0])) return candidates[0];
+            return "";
+        }
+
+        private static bool DirectoryHasSavesOrStorage(string data79)
+        {
+            if (string.IsNullOrEmpty(data79) || !Directory.Exists(data79)) return false;
+            try
+            {
+                string savesDir = Path.Combine(data79, "saves");
+                if (Directory.Exists(savesDir) && Directory.GetFiles(savesDir, "*", SearchOption.AllDirectories).Length > 0)
+                    return true;
+                string storageDir = Path.Combine(data79, "storage");
+                if (Directory.Exists(storageDir) && Directory.GetFiles(storageDir, "*", SearchOption.AllDirectories).Length > 0)
+                    return true;
+            }
+            catch { }
+            return false;
+        }
+
+        private static string FindCacheRoot(string root, string family)
+        {
+            string c1 = Path.Combine(root, "cache");
+            if (HasAnyCacheFiles(c1)) return c1;
+            string c2 = Path.Combine(root, "bin", "cache");
+            if (HasAnyCacheFiles(c2)) return c2;
+            if (Directory.Exists(Path.Combine(root, "shaders")) || Directory.Exists(Path.Combine(root, "pipelines")))
+                return root;
+
+            string localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            List<string> fallbacks = new List<string>();
+            if (!string.IsNullOrEmpty(family) && family != "other")
+                fallbacks.Add(Path.Combine(localApp, family, "cache"));
+            if (family == "vodka" || family == "larp" || family == "sixmoon" || family == "victory" || family == "darner" || family == "donnie")
+                fallbacks.Add(Path.Combine(localApp, "larp", "cache"));
+
+            foreach (string fb in fallbacks)
+            {
+                if (HasAnyCacheFiles(fb)) return fb;
+            }
+            if (Directory.Exists(c1)) return c1;
+            return "";
+        }
+
+        private static bool HasAnyCacheFiles(string cacheDir)
+        {
+            if (string.IsNullOrEmpty(cacheDir) || !Directory.Exists(cacheDir)) return false;
+            foreach (string sub in new[] { "shaders", "pipelines", "dstorage", "images" })
+            {
+                string p = Path.Combine(cacheDir, sub);
+                if (!Directory.Exists(p)) continue;
+                try
+                {
+                    if (Directory.GetFiles(p, "*", SearchOption.AllDirectories).Length > 0)
+                        return true;
+                }
+                catch { }
+            }
+            return false;
+        }
+
+        private static List<string> FindUserModsInFolder(string root)
+        {
+            List<string> found = new List<string>();
+            string[] searchDirs =
+            {
+                Path.Combine(root, "mods"),
+                Path.Combine(root, "bin", "mods"),
+                Path.Combine(root, "plugins"),
+                Path.Combine(root, "bin", "plugins"),
+                Path.Combine(root, "scripts"),
+                Path.Combine(root, "bin", "scripts")
+            };
+            HashSet<string> seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string dir in searchDirs)
+            {
+                if (!Directory.Exists(dir)) continue;
+                try
+                {
+                    foreach (string f in Directory.GetFiles(dir, "*", SearchOption.AllDirectories))
+                    {
+                        string ext = Path.GetExtension(f).ToLowerInvariant();
+                        if (ext != ".asi" && ext != ".dll" && ext != ".luau" && ext != ".lua") continue;
+                        string lowRel = f.Substring(dir.Length).Replace('\\', '/').ToLowerInvariant();
+                        if (lowRel.Contains("/tests/") || lowRel.Contains("/examples/") || lowRel.Contains("/lib/")) continue;
+                        string name = Path.GetFileName(f);
+                        if (RuntimeSkipDlls.Contains(name)) continue;
+                        if (seenNames.Add(name)) found.Add(f);
+                    }
+                }
+                catch { }
+            }
+            return found;
+        }
+
+        private static Dictionary<string, object> InspectDirectoryCandidate(
+            string folderPath,
+            string originType,
+            string originLabel,
+            string saveBackupsOverride,
+            string gamePathHint)
+        {
+            string full = NormalizeFullPath(folderPath);
+            if (full.Length == 0 || !Directory.Exists(full) || IsInsideSixApples(full))
+                return null;
+
+            string folderName = Path.GetFileName(full);
+            if (string.Equals(folderName, "bin", StringComparison.OrdinalIgnoreCase))
+            {
+                string parent = Path.GetDirectoryName(full);
+                if (!string.IsNullOrEmpty(parent) &&
+                    (Directory.Exists(Path.Combine(parent, "data")) || Directory.Exists(Path.Combine(parent, "cache"))))
+                {
+                    full = parent;
+                    folderName = Path.GetFileName(full);
+                }
+            }
+
+            string exePath = FindPortExecutable(full);
+            string family = IdentifyPortFamily(folderName, exePath);
+            string suggestedId, suggestedName, suggestedRepo;
+            CanonicalBuildMeta(family, folderName, out suggestedId, out suggestedName, out suggestedRepo);
+
+            string data79 = FindData79Root(full, family);
+            int saveFiles = 0;
+            long saveBytes = 0;
+            string saveSummary = "";
+            List<Dictionary<string, object>> slots = new List<Dictionary<string, object>>();
+            if (!string.IsNullOrEmpty(data79))
+            {
+                string savesDir = Directory.Exists(Path.Combine(data79, "saves")) ? Path.Combine(data79, "saves") : data79;
+                MeasureDir(savesDir, out saveFiles, out saveBytes);
+                if (saveFiles == 0)
+                {
+                    string stDir = Path.Combine(data79, "storage");
+                    MeasureDir(stDir, out saveFiles, out saveBytes);
+                }
+                slots = Saves.ParseFolderProgress(data79);
+                if (slots.Count > 0)
+                {
+                    Dictionary<string, object> top = slots[0];
+                    int pct = Json.Int(Json.Opt(top, "percent"), -1);
+                    string mission = Json.Str(Json.Opt(top, "mission"), "");
+                    string slot = Json.Str(Json.Opt(top, "slot"), "");
+                    saveSummary = (slot.Length > 0 ? slot : "Save") +
+                                  (pct >= 0 ? (" · " + pct + "%") : "") +
+                                  (mission.Length > 0 ? (" · " + mission) : "");
+                }
+            }
+
+            string saveBackupsDir = "";
+            int backupZipCount = 0;
+            long backupZipBytes = 0;
+            foreach (string cand in new[] { saveBackupsOverride, Path.Combine(full, "backups_saves"), Path.Combine(full, "Backups de saves") })
+            {
+                if (string.IsNullOrEmpty(cand) || !Directory.Exists(cand)) continue;
+                try
+                {
+                    string[] zips = Directory.GetFiles(cand, "*.zip", SearchOption.TopDirectoryOnly);
+                    if (zips.Length > 0)
+                    {
+                        saveBackupsDir = cand;
+                        backupZipCount = zips.Length;
+                        foreach (string z in zips)
+                        {
+                            try { backupZipBytes += new FileInfo(z).Length; } catch { }
+                        }
+                        break;
+                    }
+                }
+                catch { }
+            }
+
+            string cacheRoot = FindCacheRoot(full, family);
+            int shaderFiles = 0, pipelineFiles = 0, dstorageFiles = 0, imageFiles = 0;
+            long shaderBytes = 0, pipelineBytes = 0, dstorageBytes = 0, imageBytes = 0;
+            if (!string.IsNullOrEmpty(cacheRoot))
+            {
+                MeasureDir(Path.Combine(cacheRoot, "shaders"), out shaderFiles, out shaderBytes);
+                MeasureDir(Path.Combine(cacheRoot, "pipelines"), out pipelineFiles, out pipelineBytes);
+                MeasureDir(Path.Combine(cacheRoot, "dstorage"), out dstorageFiles, out dstorageBytes);
+                MeasureDir(Path.Combine(cacheRoot, "images"), out imageFiles, out imageBytes);
+            }
+
+            string settingsPath = !string.IsNullOrEmpty(data79) && File.Exists(Path.Combine(data79, "settings.ini"))
+                ? Path.Combine(data79, "settings.ini") : "";
+            string controlsPath = File.Exists(Path.Combine(full, "controls.ini"))
+                ? Path.Combine(full, "controls.ini")
+                : (File.Exists(Path.Combine(full, "bin", "controls.ini")) ? Path.Combine(full, "bin", "controls.ini") : "");
+            string bindingsPath = File.Exists(Path.Combine(full, "bindings.ini"))
+                ? Path.Combine(full, "bindings.ini")
+                : (File.Exists(Path.Combine(full, "bin", "bindings.ini")) ? Path.Combine(full, "bin", "bindings.ini") : "");
+            bool hasConfigs = settingsPath.Length > 0 || controlsPath.Length > 0 || bindingsPath.Length > 0;
+
+            List<string> userMods = FindUserModsInFolder(full);
+
+            string detectedGame = "";
+            if (!string.IsNullOrEmpty(gamePathHint) && GameSetup.Valid(gamePathHint))
+                detectedGame = NormalizeFullPath(gamePathHint);
+
+            bool hasExe = exePath.Length > 0;
+            bool hasSaves = saveFiles > 0;
+            bool hasBackups = backupZipCount > 0;
+            bool hasShaders = shaderFiles > 0 || pipelineFiles > 0;
+            if (!hasExe && !hasSaves && !hasBackups && !hasShaders && !hasConfigs && userMods.Count == 0)
+                return null;
+
+            string key = catalogKey(full);
+            Dictionary<string, object> d = new Dictionary<string, object>();
+            d["key"] = key;
+            d["originType"] = originType;
+            d["originLabel"] = originLabel;
+            d["name"] = string.IsNullOrEmpty(suggestedName) ? PrettyTitle(folderName) : suggestedName;
+            d["folderName"] = folderName;
+            d["sourcePath"] = full;
+            d["portFamily"] = family;
+            d["suggestedTargetId"] = suggestedId;
+            d["suggestedTargetName"] = suggestedName;
+            d["repoUrl"] = suggestedRepo;
+            d["exePath"] = exePath;
+            d["exeName"] = exePath.Length > 0 ? Path.GetFileName(exePath) : "";
+            d["canImportPort"] = hasExe;
+            d["dataPath"] = data79;
+            d["hasSaves"] = hasSaves;
+            d["saveFiles"] = saveFiles;
+            d["saveBytes"] = saveBytes;
+            d["saveSummary"] = saveSummary;
+            d["saveBackupsDir"] = saveBackupsDir;
+            d["backupZipCount"] = backupZipCount;
+            d["backupZipBytes"] = backupZipBytes;
+            d["cachePath"] = cacheRoot;
+            d["hasShaders"] = shaderFiles > 0;
+            d["shaderFiles"] = shaderFiles;
+            d["shaderBytes"] = shaderBytes;
+            d["hasPipelines"] = pipelineFiles > 0;
+            d["pipelineFiles"] = pipelineFiles;
+            d["pipelineBytes"] = pipelineBytes;
+            d["hasDstorage"] = dstorageFiles > 0 && dstorageBytes > 1048576;
+            d["dstorageFiles"] = dstorageFiles;
+            d["dstorageBytes"] = dstorageBytes;
+            d["hasImages"] = imageFiles > 0 && imageBytes > 1048576;
+            d["imageFiles"] = imageFiles;
+            d["imageBytes"] = imageBytes;
+            d["hasConfigs"] = hasConfigs;
+            d["settingsPath"] = settingsPath;
+            d["controlsPath"] = controlsPath;
+            d["bindingsPath"] = bindingsPath;
+            d["modCount"] = userMods.Count;
+            d["gamePath"] = detectedGame;
+
+            int score = 0;
+            if (hasSaves) score += 100;
+            if (shaderFiles > 0) score += 60;
+            if (pipelineFiles > 0) score += 60;
+            if (hasBackups) score += 40;
+            if (hasExe) score += 20;
+            if (userMods.Count > 0) score += 15;
+            d["score"] = score;
+            return d;
+        }
+
+        private static string catalogKey(string path)
+        {
+            return Regex.Replace(NormalizeFullPath(path), @"[^A-Za-z0-9]", "_").ToLowerInvariant();
+        }
+
+        private static string FindSiblingBackupDirForRafa(string folder)
+        {
+            string parent = Path.GetDirectoryName(folder);
+            if (string.IsNullOrEmpty(parent)) return "";
+            string b1 = Path.Combine(parent, "Backups de saves");
+            if (Directory.Exists(b1)) return b1;
+            return "";
+        }
+
+        public static Dictionary<string, object> Discover(bool forceRefresh)
+        {
+            lock (DiscoverLock)
+            {
+                if (!forceRefresh && _discoverCache != null && (DateTime.UtcNow - _discoverCacheUtc).TotalSeconds < 30)
+                {
+                    _discoverCache["currentSave"] = Saves.LatestSaveSummary();
+                    _discoverCache["gameFolderConfigured"] = !string.IsNullOrEmpty(Builds.GameFolder());
+                    return _discoverCache;
+                }
+            }
+
+            List<Dictionary<string, object>> sources = new List<Dictionary<string, object>>();
+            HashSet<string> seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            HashSet<string> seenCachePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            HashSet<string> rafaRoots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+            string localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            string rafaGamePath = "";
+            string rafaBackupDir = "";
+            List<string> rafaHintPaths = new List<string>();
+
+            // 1. Launcher do Rafa (settings.json + common folders)
+            string rafaCfg = Path.Combine(appData, "LauncherDoRafa", "settings.json");
+            if (File.Exists(rafaCfg))
+            {
+                try
+                {
+                    Dictionary<string, object> cfg = Json.Obj(Json.Parse(File.ReadAllText(rafaCfg, Encoding.UTF8)));
+                    rafaGamePath = Json.Str(Json.Opt(cfg, "GamePath"), "");
+                    rafaBackupDir = Json.Str(Json.Opt(cfg, "SaveBackupDir"), "");
+                    string rafaSaveDir = Json.Str(Json.Opt(cfg, "SaveSourceDir"), "");
+                    if (!string.IsNullOrEmpty(rafaSaveDir)) rafaHintPaths.Add(rafaSaveDir);
+                    if (!string.IsNullOrEmpty(rafaBackupDir))
+                    {
+                        string p = Path.GetDirectoryName(NormalizeFullPath(rafaBackupDir));
+                        if (!string.IsNullOrEmpty(p)) rafaRoots.Add(p);
+                    }
+                    foreach (KeyValuePair<string, object> kv in cfg)
+                    {
+                        if (!kv.Key.StartsWith("Installed", StringComparison.OrdinalIgnoreCase)) continue;
+                        Dictionary<string, object> sub = Json.Obj(kv.Value);
+                        foreach (KeyValuePair<string, object> iv in sub)
+                        {
+                            string s = Json.Str(iv.Value, "");
+                            if (s.Length > 3 && s.IndexOf(':') == 1 && Directory.Exists(s))
+                                rafaHintPaths.Add(s);
+                        }
+                    }
+                }
+                catch { }
+            }
+
+            foreach (DriveInfo drive in DriveInfo.GetDrives())
+            {
+                if (drive.DriveType != DriveType.Fixed || !drive.IsReady) continue;
+                string cand = Path.Combine(drive.Name, "Launcher do Rafa");
+                if (Directory.Exists(cand)) rafaRoots.Add(NormalizeFullPath(cand));
+            }
+            string rafaLocal = Path.Combine(localApp, "LauncherDoRafa");
+            if (Directory.Exists(rafaLocal)) rafaRoots.Add(NormalizeFullPath(rafaLocal));
+
+            foreach (string rRoot in rafaRoots)
+            {
+                if (!Directory.Exists(rRoot)) continue;
+                string bkpDir = !string.IsNullOrEmpty(rafaBackupDir) && Directory.Exists(rafaBackupDir)
+                    ? rafaBackupDir
+                    : Path.Combine(rRoot, "Backups de saves");
+
+                try
+                {
+                    foreach (string sub in Directory.GetDirectories(rRoot))
+                    {
+                        string leaf = Path.GetFileName(sub);
+                        if (string.Equals(leaf, "Backups de saves", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(leaf, "cache", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(leaf, "temp", StringComparison.OrdinalIgnoreCase))
+                            continue;
+                        string norm = NormalizeFullPath(sub);
+                        if (!seenPaths.Add(norm)) continue;
+                        Dictionary<string, object> item = InspectDirectoryCandidate(sub, "rafa", "Launcher do Rafa", bkpDir, rafaGamePath);
+                        if (item != null)
+                        {
+                            string cp = Json.Str(Json.Opt(item, "cachePath"), "");
+                            if (cp.Length > 0) seenCachePaths.Add(NormalizeFullPath(cp));
+                            sources.Add(item);
+                        }
+                    }
+                }
+                catch { }
+
+                if (Directory.Exists(bkpDir) && !seenPaths.Contains(NormalizeFullPath(bkpDir)))
+                {
+                    bool hasRafaCandidate = false;
+                    foreach (Dictionary<string, object> s in sources)
+                    {
+                        if (string.Equals(Json.Str(Json.Opt(s, "saveBackupsDir"), ""), NormalizeFullPath(bkpDir), StringComparison.OrdinalIgnoreCase))
+                        {
+                            hasRafaCandidate = true;
+                            break;
+                        }
+                    }
+                    if (!hasRafaCandidate)
+                    {
+                        Dictionary<string, object> bItem = InspectDirectoryCandidate(bkpDir, "rafa-backups", "Launcher do Rafa · Backups", bkpDir, rafaGamePath);
+                        if (bItem != null)
+                        {
+                            seenPaths.Add(NormalizeFullPath(bkpDir));
+                            sources.Add(bItem);
+                        }
+                    }
+                }
+            }
+
+            foreach (string hp in rafaHintPaths)
+            {
+                string norm = NormalizeFullPath(hp);
+                if (norm.Length == 0 || IsInsideSixApples(norm) || !seenPaths.Add(norm)) continue;
+                Dictionary<string, object> item = InspectDirectoryCandidate(norm, "rafa", "Launcher do Rafa", rafaBackupDir, rafaGamePath);
+                if (item != null) sources.Add(item);
+            }
+
+            // 2. Standalone & AppData runner data/cache folders (VODKA, Larp, Clancy, Victory, Kelvaroq, etc.)
+            foreach (string dirName in new[] { "larp", "vodka", "clancy", "bogdy", "victory", "Kelvaroq", "whiskey", "minixs", "kovak" })
+            {
+                string ad = NormalizeFullPath(Path.Combine(localApp, dirName));
+                if (!Directory.Exists(ad) || !seenPaths.Add(ad)) continue;
+                Dictionary<string, object> item = InspectDirectoryCandidate(ad, "appdata", "Cache / Saves padrão (AppData)", "", "");
+                if (item == null) continue;
+                string cp = NormalizeFullPath(Json.Str(Json.Opt(item, "cachePath"), ""));
+                bool dupEmpty = !Json.Bool(Json.Opt(item, "hasSaves"), false) &&
+                                Json.Int(Json.Opt(item, "shaderFiles"), 0) == 0 &&
+                                Json.Int(Json.Opt(item, "pipelineFiles"), 0) == 0 &&
+                                !Json.Bool(Json.Opt(item, "hasDstorage"), false);
+                if (dupEmpty) continue;
+                if (cp.Length > 0 && seenCachePaths.Contains(cp) && !Json.Bool(Json.Opt(item, "hasSaves"), false))
+                    continue;
+                if (cp.Length > 0) seenCachePaths.Add(cp);
+                sources.Add(item);
+            }
+
+            // 3. Shallow scan of common game/port folders on disk
+            List<string> scanRoots = new List<string>();
+            if (!string.IsNullOrEmpty(Parent) && Directory.Exists(Parent)) scanRoots.Add(Parent);
+            string curGame = Builds.GameFolder();
+            if (!string.IsNullOrEmpty(curGame))
+            {
+                string gp = Path.GetDirectoryName(NormalizeFullPath(curGame));
+                if (!string.IsNullOrEmpty(gp) && Directory.Exists(gp)) scanRoots.Add(gp);
+            }
+            foreach (DriveInfo drive in DriveInfo.GetDrives())
+            {
+                if (drive.DriveType != DriveType.Fixed || !drive.IsReady) continue;
+                foreach (string gSub in new[] { "Games", "Jogos" })
+                {
+                    string gp = Path.Combine(drive.Name, gSub);
+                    if (Directory.Exists(gp)) scanRoots.Add(gp);
+                }
+            }
+            string dlDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+            if (Directory.Exists(dlDir)) scanRoots.Add(dlDir);
+            string deskDir = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+            if (Directory.Exists(deskDir)) scanRoots.Add(deskDir);
+
+            HashSet<string> scannedRoots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string sr in scanRoots)
+            {
+                string normRoot = NormalizeFullPath(sr);
+                if (normRoot.Length == 0 || !scannedRoots.Add(normRoot)) continue;
+                try
+                {
+                    foreach (string sub in Directory.GetDirectories(normRoot))
+                    {
+                        string norm = NormalizeFullPath(sub);
+                        if (IsInsideSixApples(norm) || rafaRoots.Contains(norm) || seenPaths.Contains(norm)) continue;
+                        if (!string.IsNullOrEmpty(curGame) && string.Equals(norm, NormalizeFullPath(curGame), StringComparison.OrdinalIgnoreCase)) continue;
+                        string leaf = Path.GetFileName(norm);
+                        if (leaf.StartsWith(".") || leaf.StartsWith("GTA6.Xbox", StringComparison.OrdinalIgnoreCase)) continue;
+
+                        string exe = FindPortExecutable(norm);
+                        bool hasSaveDir = Directory.Exists(Path.Combine(norm, "data", "7952987A", "saves"));
+                        if (exe.Length == 0 && !hasSaveDir) continue;
+                        seenPaths.Add(norm);
+                        Dictionary<string, object> item = InspectDirectoryCandidate(norm, "standalone", "Port avulso no PC", "", "");
+                        if (item != null) sources.Add(item);
+                    }
+                }
+                catch { }
+            }
+
+            sources.Sort(delegate(Dictionary<string, object> a, Dictionary<string, object> b)
+            {
+                return Json.Int(Json.Opt(b, "score"), 0).CompareTo(Json.Int(Json.Opt(a, "score"), 0));
+            });
+
+            List<Dictionary<string, object>> installedSummary = new List<Dictionary<string, object>>();
+            foreach (Dictionary<string, object> b in Builds.Installed())
+            {
+                string bid = Json.Str(Json.Opt(b, "id"), "");
+                if (string.IsNullOrEmpty(bid)) continue;
+                string bexe = Json.Str(Json.Opt(b, "exe"), "");
+                installedSummary.Add(new Dictionary<string, object>
+                {
+                    { "id", bid },
+                    { "name", Json.Str(Json.Opt(b, "name"), bid) },
+                    { "family", IdentifyPortFamily(bid, bexe) },
+                    { "exeExists", Json.Bool(Json.Opt(b, "exeExists"), false) }
+                });
+            }
+
+            long freeBytes = 0;
+            try
+            {
+                string rootDrive = Path.GetPathRoot(Path.GetFullPath(Paths.Builds));
+                if (!string.IsNullOrEmpty(rootDrive))
+                    freeBytes = new DriveInfo(rootDrive).AvailableFreeSpace;
+            }
+            catch { }
+
+            Dictionary<string, object> result = new Dictionary<string, object>();
+            result["ok"] = true;
+            result["sources"] = sources;
+            result["installedBuilds"] = installedSummary;
+            result["currentSave"] = Saves.LatestSaveSummary();
+            result["gameFolderConfigured"] = !string.IsNullOrEmpty(Builds.GameFolder());
+            result["freeDiskBytes"] = freeBytes;
+
+            lock (DiscoverLock)
+            {
+                _discoverCache = result;
+                _discoverCacheUtc = DateTime.UtcNow;
+            }
+            return result;
+        }
+
+        public static Dictionary<string, object> BrowseFolder()
+        {
+            Dictionary<string, object> res = new Dictionary<string, object>();
+            res["ok"] = false;
+            string picked = "";
+            Exception failure = null;
+
+            Thread sta = new Thread(new ThreadStart(delegate
+            {
+                Form owner = null;
+                try
+                {
+                    owner = new Form();
+                    owner.ShowInTaskbar = false;
+                    owner.FormBorderStyle = FormBorderStyle.FixedToolWindow;
+                    owner.StartPosition = FormStartPosition.Manual;
+                    owner.Location = new Point(-32000, -32000);
+                    owner.Size = new Size(1, 1);
+                    owner.TopMost = true;
+                    owner.Show();
+
+                    using (FolderBrowserDialog fbd = new FolderBrowserDialog())
+                    {
+                        fbd.Description = "Selecione a pasta do Launcher do Rafa ou do port (ex.: VODKA, Clancy, Victory)";
+                        fbd.ShowNewFolderButton = false;
+                        if (fbd.ShowDialog(owner) == DialogResult.OK)
+                            picked = fbd.SelectedPath ?? "";
+                    }
+                }
+                catch (Exception ex) { failure = ex; }
+                finally { if (owner != null) { try { owner.Close(); owner.Dispose(); } catch { } } }
+            }));
+            sta.SetApartmentState(ApartmentState.STA);
+            sta.Start();
+            sta.Join();
+
+            if (failure != null)
+            {
+                res["error"] = failure.Message;
+                return res;
+            }
+            res["ok"] = true;
+            res["path"] = picked;
+            res["canceled"] = string.IsNullOrEmpty(picked);
+            return res;
+        }
+
+        public static Dictionary<string, object> InspectFolder(string folderPath)
+        {
+            Dictionary<string, object> res = new Dictionary<string, object>();
+            res["ok"] = false;
+            string full = NormalizeFullPath(folderPath);
+            if (full.Length == 0 || !Directory.Exists(full))
+            {
+                res["error"] = "Pasta não encontrada.";
+                return res;
+            }
+            if (IsInsideSixApples(full))
+            {
+                res["error"] = "Esta pasta já pertence ao Six Apples Launcher.";
+                return res;
+            }
+
+            List<Dictionary<string, object>> found = new List<Dictionary<string, object>>();
+            bool looksLikeRafaRoot = File.Exists(Path.Combine(full, "LauncherDoRafa.exe")) ||
+                                     Directory.Exists(Path.Combine(full, "Backups de saves"));
+
+            if (looksLikeRafaRoot)
+            {
+                string bkpDir = Path.Combine(full, "Backups de saves");
+                foreach (string sub in Directory.GetDirectories(full))
+                {
+                    string leaf = Path.GetFileName(sub);
+                    if (string.Equals(leaf, "Backups de saves", StringComparison.OrdinalIgnoreCase)) continue;
+                    Dictionary<string, object> item = InspectDirectoryCandidate(sub, "rafa", "Launcher do Rafa", bkpDir, "");
+                    if (item != null) found.Add(item);
+                }
+                if (found.Count == 0 && Directory.Exists(bkpDir))
+                {
+                    Dictionary<string, object> bItem = InspectDirectoryCandidate(bkpDir, "rafa-backups", "Launcher do Rafa · Backups", bkpDir, "");
+                    if (bItem != null) found.Add(bItem);
+                }
+            }
+
+            if (found.Count == 0)
+            {
+                Dictionary<string, object> single = InspectDirectoryCandidate(full, "manual", "Pasta selecionada", FindSiblingBackupDirForRafa(full), "");
+                if (single != null) found.Add(single);
+            }
+
+            if (found.Count == 0)
+            {
+                res["error"] = "Nenhum save, shader compilado, backup ou executável de port encontrado nessa pasta.";
+                return res;
+            }
+
+            res["ok"] = true;
+            res["sources"] = found;
+            return res;
+        }
+
+        public static Dictionary<string, object> GetMigrationStatus(string taskId)
+        {
+            if (string.IsNullOrEmpty(taskId))
+                return new Dictionary<string, object> { { "ok", false }, { "error", "Tarefa inválida." } };
+
+            lock (TasksLock)
+            {
+                MigrationTaskState st;
+                if (!Tasks.TryGetValue(taskId, out st))
+                    return new Dictionary<string, object> { { "ok", false }, { "error", "Tarefa não encontrada." } };
+
+                return new Dictionary<string, object>
+                {
+                    { "ok", st.Phase != "error" },
+                    { "taskId", st.TaskId },
+                    { "phase", st.Phase },
+                    { "percent", Math.Round(st.Percent, 1) },
+                    { "filesDone", st.FilesDone },
+                    { "filesTotal", st.FilesTotal },
+                    { "filesSkipped", st.FilesSkipped },
+                    { "bytesDone", st.BytesDone },
+                    { "bytesTotal", st.BytesTotal },
+                    { "currentItem", st.CurrentItem },
+                    { "message", st.Message },
+                    { "error", st.Error },
+                    { "backupPath", st.BackupPath },
+                    { "targetBuildId", st.TargetBuildId },
+                    { "summary", st.SummaryLines.ToArray() }
+                };
+            }
+        }
+
+        public static Dictionary<string, object> CancelMigration(string taskId)
+        {
+            lock (TasksLock)
+            {
+                MigrationTaskState st;
+                if (Tasks.TryGetValue(taskId ?? "", out st))
+                {
+                    st.CancelRequested = true;
+                    return new Dictionary<string, object> { { "ok", true } };
+                }
+            }
+            return new Dictionary<string, object> { { "ok", false }, { "error", "Tarefa não encontrada." } };
+        }
+
+        public static Dictionary<string, object> StartMigration(Dictionary<string, object> body)
+        {
+            Dictionary<string, object> res = new Dictionary<string, object>();
+            res["ok"] = false;
+
+            try { Builds.RequireGameClosed(); }
+            catch (IOException ex) { res["error"] = ex.Message; return res; }
+
+            string sourcePath = NormalizeFullPath(Json.Str(Json.Opt(body, "sourcePath"), ""));
+            if (sourcePath.Length == 0 || !Directory.Exists(sourcePath))
+            {
+                res["error"] = "Pasta de origem não encontrada.";
+                return res;
+            }
+            if (IsInsideSixApples(sourcePath))
+            {
+                res["error"] = "Não é possível migrar de dentro da própria pasta do Six Apples.";
+                return res;
+            }
+
+            Dictionary<string, object> cand = InspectDirectoryCandidate(
+                sourcePath,
+                "selected",
+                "Origem selecionada",
+                Json.Str(Json.Opt(body, "saveBackupsDir"), FindSiblingBackupDirForRafa(sourcePath)),
+                Json.Str(Json.Opt(body, "gamePath"), ""));
+            if (cand == null)
+            {
+                res["error"] = "Nenhum dado migrável encontrado nessa pasta.";
+                return res;
+            }
+
+            bool doSaves = Json.Bool(Json.Opt(body, "migrateSaves"), true);
+            bool doBackups = Json.Bool(Json.Opt(body, "migrateSaveBackups"), true);
+            bool doPort = Json.Bool(Json.Opt(body, "migratePortBinaries"), false);
+            bool doShaders = Json.Bool(Json.Opt(body, "migrateShaders"), true);
+            bool doPipelines = Json.Bool(Json.Opt(body, "migratePipelines"), true);
+            bool doDstorage = Json.Bool(Json.Opt(body, "migrateDstorage"), false);
+            bool doImages = Json.Bool(Json.Opt(body, "migrateImages"), false);
+            bool doConfigs = Json.Bool(Json.Opt(body, "migrateConfigs"), true);
+            bool doMods = Json.Bool(Json.Opt(body, "migrateMods"), false);
+            bool doGame = Json.Bool(Json.Opt(body, "migrateGamePath"), true);
+
+            string reqTarget = Json.Str(Json.Opt(body, "targetBuildId"), "");
+            string suggestedId = Json.Str(Json.Opt(cand, "suggestedTargetId"), "migrated-port");
+            string suggestedName = Json.Str(Json.Opt(cand, "suggestedTargetName"), "Port migrado");
+            string exePath = Json.Str(Json.Opt(cand, "exePath"), "");
+            string family = Json.Str(Json.Opt(cand, "portFamily"), "other");
+            string repoUrl = Json.Str(Json.Opt(cand, "repoUrl"), "");
+
+            if (doPort && exePath.Length == 0) doPort = false;
+
+            string effectiveTarget = (string.IsNullOrEmpty(reqTarget) || reqTarget == "__import__") ? suggestedId : reqTarget;
+            if (doPort && reqTarget == "__import__")
+            {
+                string existingBuildDir = Workspace.BuildFolder(effectiveTarget);
+                string existingExe = Directory.Exists(existingBuildDir) ? Optimizer.FindExecutableInDirectory(existingBuildDir) : "";
+                if (!string.IsNullOrEmpty(existingExe) &&
+                    !string.Equals(Path.GetFileName(existingExe), Path.GetFileName(exePath), StringComparison.OrdinalIgnoreCase))
+                {
+                    effectiveTarget = effectiveTarget + "-migrado";
+                }
+            }
+
+            // Free disk space check
+            long estBytes = 0;
+            if (doSaves) estBytes += Json.Int(Json.Opt(cand, "saveBytes"), 0);
+            if (doBackups) estBytes += Json.Int(Json.Opt(cand, "backupZipBytes"), 0);
+            if (doShaders) estBytes += Convert.ToInt64(Json.Opt(cand, "shaderBytes") ?? 0L);
+            if (doPipelines) estBytes += Convert.ToInt64(Json.Opt(cand, "pipelineBytes") ?? 0L);
+            if (doDstorage) estBytes += Convert.ToInt64(Json.Opt(cand, "dstorageBytes") ?? 0L);
+            if (doImages) estBytes += Convert.ToInt64(Json.Opt(cand, "imageBytes") ?? 0L);
+            try
+            {
+                string rootDrive = Path.GetPathRoot(Path.GetFullPath(Paths.Builds));
+                long avail = new DriveInfo(rootDrive).AvailableFreeSpace;
+                if (avail > 0 && estBytes + (512L * 1024L * 1024L) > avail)
+                {
+                    res["error"] = "Espaço em disco insuficiente no drive de destino (necessário ~" +
+                                   Fmt.Bytes(estBytes + (512L * 1024L * 1024L)) + ", disponível " + Fmt.Bytes(avail) + ").";
+                    return res;
+                }
+            }
+            catch { }
+
+            string taskId = Guid.NewGuid().ToString("N").Substring(0, 12);
+            MigrationTaskState state = new MigrationTaskState();
+            state.TaskId = taskId;
+            state.Phase = "backup";
+            state.Percent = 3;
+            state.TargetBuildId = effectiveTarget;
+            state.Message = "Preparando migração segura (somente cópia)…";
+
+            lock (TasksLock)
+            {
+                Tasks[taskId] = state;
+                TaskOrder.Add(taskId);
+                while (TaskOrder.Count > 20)
+                {
+                    string old = TaskOrder[0];
+                    TaskOrder.RemoveAt(0);
+                    Tasks.Remove(old);
+                }
+            }
+
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    // 1. Pre-migration ZIP backup of any existing Six Apples saves
+                    if (doSaves)
+                    {
+                        SetTaskState(state, "backup", 5, "Criando backup automático dos saves atuais…", "");
+                        string bkp = Saves.CreateSafetyBackup("antes-da-migracao");
+                        if (!string.IsNullOrEmpty(bkp))
+                        {
+                            state.BackupPath = bkp;
+                            AddSummary(state, "Backup automático criado antes da migração: " + Path.GetFileName(bkp));
+                        }
+                    }
+
+                    if (state.CancelRequested) { FinishCanceled(state); return; }
+
+                    // 2. Game path reference
+                    string gamePath = Json.Str(Json.Opt(cand, "gamePath"), "");
+                    if (doGame && !string.IsNullOrEmpty(gamePath) && GameSetup.Valid(gamePath) && string.IsNullOrEmpty(Builds.GameFolder()))
+                    {
+                        SetTaskState(state, "game", 10, "Registrando pasta do GTA VI…", gamePath);
+                        GameSetup.Handle("save", gamePath);
+                        AddSummary(state, "Pasta do GTA VI configurada automaticamente: " + gamePath);
+                    }
+
+                    // 3. Saves + storage + Save backups
+                    string dataPath = Json.Str(Json.Opt(cand, "dataPath"), "");
+                    if (doSaves && !string.IsNullOrEmpty(dataPath) && Directory.Exists(dataPath))
+                    {
+                        SetTaskState(state, "saves", 16, "Copiando saves e dados persistentes…", dataPath);
+                        int copiedSaves = CopySavesAuthoritative(dataPath, effectiveTarget);
+                        if (copiedSaves > 0)
+                            AddSummary(state, copiedSaves + " arquivo(s) de save/perfil copiados para o cofre unificado");
+                    }
+
+                    string backupsDir = Json.Str(Json.Opt(cand, "saveBackupsDir"), "");
+                    if (doBackups && !string.IsNullOrEmpty(backupsDir) && Directory.Exists(backupsDir))
+                    {
+                        int copiedZips = 0;
+                        string dstBackups = Paths.Ensure(Workspace.SavesBackups);
+                        foreach (string zip in Directory.GetFiles(backupsDir, "*.zip", SearchOption.TopDirectoryOnly))
+                        {
+                            if (state.CancelRequested) { FinishCanceled(state); return; }
+                            string dstZip = Path.Combine(dstBackups, "migrado-" + Path.GetFileName(zip));
+                            if (!File.Exists(dstZip))
+                            {
+                                File.Copy(zip, dstZip, false);
+                                copiedZips++;
+                            }
+                        }
+                        if (copiedZips > 0)
+                            AddSummary(state, copiedZips + " backup(s) ZIP trazidos para Backups de saves");
+                    }
+
+                    if (state.CancelRequested) { FinishCanceled(state); return; }
+
+                    // 4. Import port binaries if requested
+                    string targetBuildDir = Workspace.BuildFolder(effectiveTarget);
+                    if (doPort && !string.IsNullOrEmpty(exePath) && File.Exists(exePath))
+                    {
+                        SetTaskState(state, "port", 26, "Importando executável e runtime do port…", Path.GetFileName(exePath));
+                        Paths.Ensure(targetBuildDir);
+                        int portFiles = CopyPortRuntime(sourcePath, exePath, targetBuildDir, state);
+                        if (state.CancelRequested) { FinishCanceled(state); return; }
+
+                        string exeRel = exePath.StartsWith(sourcePath + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+                            ? exePath.Substring(sourcePath.Length + 1)
+                            : Path.GetFileName(exePath);
+                        string targetExe = Directory.Exists(Path.Combine(sourcePath, "bin"))
+                            ? Path.Combine(targetBuildDir, exeRel)
+                            : Path.Combine(targetBuildDir, "bin", Path.GetFileName(exePath));
+                        if (!File.Exists(targetExe)) targetExe = Optimizer.FindExecutableInDirectory(targetBuildDir);
+
+                        Dictionary<string, object> buildMeta = new Dictionary<string, object>();
+                        buildMeta["id"] = effectiveTarget;
+                        buildMeta["name"] = suggestedName;
+                        buildMeta["exe"] = targetExe;
+                        buildMeta["root"] = targetBuildDir;
+                        if (!string.IsNullOrEmpty(repoUrl)) buildMeta["repoUrl"] = repoUrl;
+                        buildMeta["origin"] = "Migrado (" + sourcePath + ")";
+                        buildMeta["migratedFrom"] = sourcePath;
+                        buildMeta["installedAt"] = DateTime.Now.ToString("o", CultureInfo.InvariantCulture);
+                        File.WriteAllText(Workspace.BuildManifest(effectiveTarget), Json.Serialize(buildMeta), new UTF8Encoding(false));
+                        AddSummary(state, "Port '" + suggestedName + "' importado para Six Apples (" + portFiles + " arquivo(s))");
+                    }
+
+                    if (state.CancelRequested) { FinishCanceled(state); return; }
+
+                    // 5. Shaders, Pipelines, DirectStorage & Images (Parallel copy)
+                    string cacheSrc = Json.Str(Json.Opt(cand, "cachePath"), "");
+                    if (!string.IsNullOrEmpty(cacheSrc) && Directory.Exists(cacheSrc) && Directory.Exists(targetBuildDir))
+                    {
+                        List<string> subDirs = new List<string>();
+                        if (doShaders) subDirs.Add("shaders");
+                        if (doPipelines) subDirs.Add("pipelines");
+                        if (doDstorage) subDirs.Add("dstorage");
+                        if (doImages) subDirs.Add("images");
+
+                        List<CopyPair> queue = new List<CopyPair>();
+                        string cacheDst = Paths.Ensure(Path.Combine(targetBuildDir, "cache"));
+                        long totalBytes = 0;
+
+                        foreach (string sub in subDirs)
+                        {
+                            string sDir = Path.Combine(cacheSrc, sub);
+                            if (!Directory.Exists(sDir)) continue;
+                            string dDir = Path.Combine(cacheDst, sub);
+                            foreach (string f in Directory.GetFiles(sDir, "*", SearchOption.AllDirectories))
+                            {
+                                string leaf = Path.GetFileName(f);
+                                if (leaf.EndsWith(".lock", StringComparison.OrdinalIgnoreCase) ||
+                                    leaf.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase))
+                                    continue;
+                                try
+                                {
+                                    FileInfo fi = new FileInfo(f);
+                                    string rel = f.Substring(sDir.Length).TrimStart('\\', '/');
+                                    queue.Add(new CopyPair { Src = f, Dst = Path.Combine(dDir, rel), Size = fi.Length, SrcTimeUtc = fi.LastWriteTimeUtc });
+                                    totalBytes += fi.Length;
+                                }
+                                catch { }
+                            }
+                        }
+
+                        if (queue.Count > 0)
+                        {
+                            lock (TasksLock)
+                            {
+                                state.Phase = "cache";
+                                state.Percent = 36;
+                                state.FilesDone = 0;
+                                state.FilesSkipped = 0;
+                                state.FilesTotal = queue.Count;
+                                state.BytesDone = 0;
+                                state.BytesTotal = totalBytes;
+                                state.Message = "Copiando shaders e pipelines compilados…";
+                            }
+
+                            HashSet<string> createdDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                            object dirGate = new object();
+                            int doneCount = 0;
+                            int skipCount = 0;
+                            long doneBytes = 0;
+
+                            Parallel.ForEach(queue, new ParallelOptions { MaxDegreeOfParallelism = 4 }, delegate(CopyPair item, ParallelLoopState loopState)
+                            {
+                                if (state.CancelRequested) { loopState.Stop(); return; }
+                                string parentDir = Path.GetDirectoryName(item.Dst);
+                                lock (dirGate)
+                                {
+                                    if (!string.IsNullOrEmpty(parentDir) && createdDirs.Add(parentDir))
+                                        Directory.CreateDirectory(parentDir);
+                                }
+
+                                bool skippedFile = false;
+                                if (File.Exists(item.Dst))
+                                {
+                                    try
+                                    {
+                                        FileInfo existing = new FileInfo(item.Dst);
+                                        if (existing.Length == item.Size && existing.LastWriteTimeUtc >= item.SrcTimeUtc)
+                                            skippedFile = true;
+                                    }
+                                    catch { }
+                                }
+                                if (!skippedFile)
+                                {
+                                    File.Copy(item.Src, item.Dst, true);
+                                }
+                                else
+                                {
+                                    Interlocked.Increment(ref skipCount);
+                                }
+
+                                int curDone = Interlocked.Increment(ref doneCount);
+                                long curBytes = Interlocked.Add(ref doneBytes, item.Size);
+                                if (curDone % 50 == 0 || curDone == queue.Count)
+                                {
+                                    double ratio = totalBytes > 0 ? (double)curBytes / totalBytes : (double)curDone / queue.Count;
+                                    lock (TasksLock)
+                                    {
+                                        state.FilesDone = curDone;
+                                        state.FilesSkipped = skipCount;
+                                        state.BytesDone = curBytes;
+                                        state.Percent = 36.0 + ratio * 52.0;
+                                        state.CurrentItem = Path.GetFileName(item.Src);
+                                    }
+                                }
+                            });
+
+                            if (state.CancelRequested) { FinishCanceled(state); return; }
+                            AddSummary(state, "Cache migrado: " + doneCount + " arquivo(s) (" + Fmt.Bytes(totalBytes) + ") — pronto para jogar sem recompilar tudo");
+                        }
+                    }
+
+                    // 6. Configs (settings.ini / controls.ini / bindings.ini)
+                    if (doConfigs && Directory.Exists(targetBuildDir))
+                    {
+                        SetTaskState(state, "configs", 90, "Copiando configurações gráficas e controles…", "");
+                        int cfgCount = 0;
+                        string srcSet = Json.Str(Json.Opt(cand, "settingsPath"), "");
+                        if (!string.IsNullOrEmpty(srcSet) && File.Exists(srcSet))
+                        {
+                            string dst79 = Paths.Ensure(Path.Combine(targetBuildDir, "data", "7952987A"));
+                            string dstSet = Path.Combine(dst79, "settings.ini");
+                            if (File.Exists(dstSet))
+                            {
+                                try { File.Copy(dstSet, dstSet + ".pre-migration.bak", true); } catch { }
+                            }
+                            File.Copy(srcSet, dstSet, true);
+                            cfgCount++;
+                        }
+                        foreach (string key in new[] { "controlsPath", "bindingsPath" })
+                        {
+                            string srcIni = Json.Str(Json.Opt(cand, key), "");
+                            if (!string.IsNullOrEmpty(srcIni) && File.Exists(srcIni))
+                            {
+                                File.Copy(srcIni, Path.Combine(targetBuildDir, Path.GetFileName(srcIni)), true);
+                                cfgCount++;
+                            }
+                        }
+                        if (cfgCount > 0) AddSummary(state, cfgCount + " arquivo(s) de configuração copiado(s)");
+                    }
+
+                    // 7. User Mods
+                    if (doMods)
+                    {
+                        SetTaskState(state, "mods", 93, "Importando mods pessoais do port…", "");
+                        List<string> mods = FindUserModsInFolder(sourcePath);
+                        if (mods.Count > 0)
+                        {
+                            string modSlug = "migrado-" + Catalog.Slug(suggestedName);
+                            string modDir = Path.Combine(Workspace.ModsLocal, modSlug);
+                            string payloadDir = Paths.Ensure(Path.Combine(modDir, "payload"));
+                            foreach (string mf in mods)
+                            {
+                                File.Copy(mf, Path.Combine(payloadDir, Path.GetFileName(mf)), true);
+                            }
+                            Dictionary<string, object> mManifest = new Dictionary<string, object>();
+                            mManifest["name"] = "Mods migrados (" + suggestedName + ")";
+                            mManifest["description"] = "Mods importados com segurança de " + sourcePath;
+                            mManifest["source"] = "Migração Segura";
+                            mManifest["origin"] = "local";
+                            mManifest["category"] = "local";
+                            mManifest["installedAt"] = DateTime.Now.ToString("o", CultureInfo.InvariantCulture);
+                            File.WriteAllText(Path.Combine(modDir, "mod.json"), Json.Serialize(mManifest), new UTF8Encoding(false));
+                            AddSummary(state, mods.Count + " mod(s) importado(s) para Meus Mods");
+                        }
+                    }
+
+                    // 8. Reconcile & LiveSync
+                    SetTaskState(state, "sync", 97, "Sincronizando tudo com o Six Apples Live Sync…", "");
+                    if (doSaves) LiveSync.Reconcile("migration");
+                    if (doPort) LiveSync.ProvisionBuild(effectiveTarget, "migration");
+                    if (doMods) LiveSync.SyncModsToAllBuilds("migration");
+
+                    try
+                    {
+                        string auditPath = Path.Combine(Paths.Ensure(Workspace.MigrationsRoot),
+                            "migration-" + DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + ".json");
+                        File.WriteAllText(auditPath, Json.Serialize(new Dictionary<string, object>
+                        {
+                            { "at", DateTime.Now.ToString("o", CultureInfo.InvariantCulture) },
+                            { "source", sourcePath },
+                            { "targetBuildId", effectiveTarget },
+                            { "backupPath", state.BackupPath },
+                            { "summary", state.SummaryLines.ToArray() }
+                        }), new UTF8Encoding(false));
+                    }
+                    catch { }
+
+                    AddSummary(state, "Seus arquivos originais continuam intactos em: " + sourcePath);
+                    lock (TasksLock)
+                    {
+                        state.Phase = "done";
+                        state.Percent = 100;
+                        state.Message = "Migração segura concluída com sucesso!";
+                        state.CurrentItem = "";
+                    }
+                    lock (DiscoverLock) { _discoverCache = null; }
+                    LiveSync.Bump("migration", "Migração segura concluída (" + suggestedName + ")");
+                }
+                catch (Exception ex)
+                {
+                    lock (TasksLock)
+                    {
+                        state.Phase = "error";
+                        state.Error = ex.Message;
+                        state.Message = "Erro durante a migração: " + ex.Message;
+                    }
+                    Log.Write("migration.safe", sourcePath + " -> " + ex.ToString());
+                }
+            });
+
+            res["ok"] = true;
+            res["taskId"] = taskId;
+            res["targetBuildId"] = effectiveTarget;
+            return res;
+        }
+
+        private static void SetTaskState(MigrationTaskState st, string phase, double pct, string msg, string cur)
+        {
+            lock (TasksLock)
+            {
+                st.Phase = phase;
+                st.Percent = pct;
+                st.Message = msg;
+                st.CurrentItem = cur ?? "";
+            }
+        }
+
+        private static void AddSummary(MigrationTaskState st, string line)
+        {
+            lock (TasksLock) { st.SummaryLines.Add(line); }
+        }
+
+        private static void FinishCanceled(MigrationTaskState st)
+        {
+            lock (TasksLock)
+            {
+                st.Phase = "canceled";
+                st.Message = "Migração cancelada pelo usuário. Seus arquivos originais não foram alterados.";
+            }
+        }
+
+        private static int CopySavesAuthoritative(string srcDataRoot, string targetBuildId)
+        {
+            int count = 0;
+            string vault = Saves.SharedVaultRoot;
+            string targetPort79 = !string.IsNullOrEmpty(targetBuildId) && Directory.Exists(Workspace.BuildFolder(targetBuildId))
+                ? Paths.Ensure(Path.Combine(Workspace.BuildFolder(targetBuildId), "data", "7952987A"))
+                : "";
+
+            bool srcIsSavesDirect = !Directory.Exists(Path.Combine(srcDataRoot, "saves")) &&
+                                    Directory.Exists(Path.Combine(srcDataRoot, "saves")) == false &&
+                                    string.Equals(Path.GetFileName(srcDataRoot), "saves", StringComparison.OrdinalIgnoreCase);
+
+            List<string> rootsToPush = new List<string> { vault };
+            if (targetPort79.Length > 0) rootsToPush.Add(targetPort79);
+            foreach (Dictionary<string, object> b in Builds.Installed())
+            {
+                string bid = Json.Str(Json.Opt(b, "id"), "");
+                if (string.IsNullOrEmpty(bid)) continue;
+                string bd = Workspace.BuildFolder(bid);
+                if (Directory.Exists(bd))
+                {
+                    string d79 = Paths.Ensure(Path.Combine(bd, "data", "7952987A"));
+                    if (!rootsToPush.Contains(d79)) rootsToPush.Add(d79);
+                }
+            }
+
+            if (srcIsSavesDirect)
+            {
+                foreach (string f in Directory.GetFiles(srcDataRoot, "*", SearchOption.AllDirectories))
+                {
+                    string leaf = Path.GetFileName(f);
+                    if (leaf.EndsWith(".lock", StringComparison.OrdinalIgnoreCase) || leaf.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase)) continue;
+                    string rel = f.Substring(srcDataRoot.Length).TrimStart('\\', '/');
+                    foreach (string dstRoot in rootsToPush)
+                    {
+                        string dst = Path.Combine(dstRoot, "saves", rel);
+                        Paths.Ensure(Path.GetDirectoryName(dst));
+                        CopyFileSafeRead(f, dst);
+                    }
+                    count++;
+                }
+                return count;
+            }
+
+            foreach (string part in new[] { "saves", "storage" })
+            {
+                string partDir = Path.Combine(srcDataRoot, part);
+                if (!Directory.Exists(partDir)) continue;
+                foreach (string f in Directory.GetFiles(partDir, "*", SearchOption.AllDirectories))
+                {
+                    string leaf = Path.GetFileName(f);
+                    if (leaf.EndsWith(".lock", StringComparison.OrdinalIgnoreCase) || leaf.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase)) continue;
+                    string rel = f.Substring(partDir.Length).TrimStart('\\', '/');
+                    if (part == "saves")
+                    {
+                        foreach (string dstRoot in rootsToPush)
+                        {
+                            string dst = Path.Combine(dstRoot, "saves", rel);
+                            Paths.Ensure(Path.GetDirectoryName(dst));
+                            CopyFileSafeRead(f, dst);
+                        }
+                    }
+                    else
+                    {
+                        string dstVault = Path.Combine(vault, "storage", rel);
+                        Paths.Ensure(Path.GetDirectoryName(dstVault));
+                        CopyFileSafeRead(f, dstVault);
+                        if (targetPort79.Length > 0)
+                        {
+                            string dstPort = Path.Combine(targetPort79, "storage", rel);
+                            Paths.Ensure(Path.GetDirectoryName(dstPort));
+                            CopyFileSafeRead(f, dstPort);
+                        }
+                    }
+                    count++;
+                }
+            }
+            return count;
+        }
+
+        private static void CopyFileSafeRead(string src, string dst)
+        {
+            using (FileStream inFs = new FileStream(src, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            using (FileStream outFs = new FileStream(dst, FileMode.Create, FileAccess.Write, FileShare.Read))
+            {
+                inFs.CopyTo(outFs);
+            }
+        }
+
+        private static int CopyPortRuntime(string sourceRoot, string exePath, string targetBuildDir, MigrationTaskState state)
+        {
+            bool hasBinDir = Directory.Exists(Path.Combine(sourceRoot, "bin"));
+            string dstBase = hasBinDir ? targetBuildDir : Paths.Ensure(Path.Combine(targetBuildDir, "bin"));
+            int copied = 0;
+
+            foreach (string f in Directory.GetFiles(sourceRoot, "*", SearchOption.AllDirectories))
+            {
+                if (state.CancelRequested) return copied;
+                string rel = f.Substring(sourceRoot.Length).TrimStart('\\', '/').Replace('\\', '/');
+                string lower = rel.ToLowerInvariant();
+                string name = Path.GetFileName(f);
+                string ext = Path.GetExtension(name).ToLowerInvariant();
+
+                if (lower.StartsWith("cache/") || lower.StartsWith("data/") || lower.StartsWith("logs/") ||
+                    lower.StartsWith("saves/") || lower.StartsWith("backups") || lower.StartsWith(".git/"))
+                    continue;
+                if (ext == ".log" || ext == ".dmp" || ext == ".tmp" || ext == ".lock")
+                    continue;
+
+                string dst = Path.Combine(dstBase, rel.Replace('/', Path.DirectorySeparatorChar));
+                Paths.Ensure(Path.GetDirectoryName(dst));
+                FileInfo srcInfo = new FileInfo(f);
+                if (File.Exists(dst))
+                {
+                    try
+                    {
+                        FileInfo dstInfo = new FileInfo(dst);
+                        if (dstInfo.Length == srcInfo.Length && dstInfo.LastWriteTimeUtc >= srcInfo.LastWriteTimeUtc)
+                            continue;
+                    }
+                    catch { }
+                }
+                CopyFileSafeRead(f, dst);
+                copied++;
+            }
+            return copied;
         }
     }
 }

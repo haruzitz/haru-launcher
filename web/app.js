@@ -3806,3 +3806,402 @@ document.getElementById('achSaveCfgBtn')?.addEventListener('click', async () => 
   const res = await api('/api/achievements/settings', { method: 'POST', body });
   toast(res.ok ? res.message : (res.error || 'Erro'), res.ok ? 'ok' : 'err');
 });
+
+/* ------------------------------ MIGRAÇÃO SEGURA HUD ------------------------------ */
+
+(() => {
+  const backdrop = document.getElementById('migrateBackdrop');
+  if (!backdrop) return;
+
+  const btnClose = document.getElementById('migClose');
+  const btnCancel = document.getElementById('migCancel');
+  const btnStart = document.getElementById('migStart');
+  const btnBrowse = document.getElementById('migBrowseBtn');
+  const btnRescan = document.getElementById('migRescanBtn');
+  const btnCancelRun = document.getElementById('migCancelRun');
+  const sourcesList = document.getElementById('migSourcesList');
+  const optionsPane = document.getElementById('migOptionsPane');
+  const targetSelect = document.getElementById('migTargetSelect');
+  const compatBadge = document.getElementById('migCompatBadge');
+  const checkList = document.getElementById('migCheckList');
+  const diskInfo = document.getElementById('migDiskInfo');
+  const progBox = document.getElementById('migProgress');
+  const progPhase = document.getElementById('migProgPhase');
+  const progPct = document.getElementById('migProgPct');
+  const progBar = document.getElementById('migProgBar');
+  const progMeta = document.getElementById('migProgMeta');
+  const summaryBox = document.getElementById('migSummary');
+
+  let sources = [];
+  let installedBuilds = [];
+  let freeDiskBytes = 0;
+  let gameFolderConfigured = true;
+  let selectedSource = null;
+  let activeTaskId = '';
+  let pollTimer = null;
+  let running = false;
+
+  function renderHomeBanner(data) {
+    const banner = document.getElementById('homeMigrationBanner');
+    if (!banner) return;
+    if (localStorage.getItem('sixapples.migBannerDismissed') === '1') { banner.hidden = true; return; }
+    const list = Array.isArray(data?.sources) ? data.sources : [];
+    const interesting = list.filter(s => s.hasSaves || s.hasShaders || s.hasPipelines || s.backupZipCount > 0);
+    if (!interesting.length) { banner.hidden = true; return; }
+
+    const topNames = [...new Set(interesting.slice(0, 3).map(s => `${s.originLabel}: ${s.name}`))].join(' · ');
+    banner.hidden = false;
+    banner.innerHTML = `
+      <div class="mig-banner-copy">
+        <strong>⇄ ${esc(tr('Found saves or compiled shaders from another launcher', 'Encontramos saves ou shaders compilados de outro launcher no seu PC'))}</strong>
+        <span>${esc(topNames)} — ${esc(tr('import safely (copy only) without recompiling from scratch.', 'traga tudo com segurança (somente cópia) para não perder saves nem recompilar tudo do zero.'))}</span>
+      </div>
+      <div class="view-tools">
+        <button type="button" class="primary-btn small" id="migBannerOpenBtn">${esc(tr('Migrate safely', 'Migrar com segurança'))}</button>
+        <button type="button" class="ghost-btn small" id="migBannerHideBtn">${esc(tr('Hide', 'Ocultar'))}</button>
+      </div>`;
+    document.getElementById('migBannerOpenBtn').onclick = () => openMigrationModal();
+    document.getElementById('migBannerHideBtn').onclick = () => {
+      localStorage.setItem('sixapples.migBannerDismissed', '1');
+      banner.hidden = true;
+    };
+  }
+
+  window.checkHomeMigrationBanner = async () => {
+    try {
+      const data = await api('/api/migration/discover');
+      renderHomeBanner(data);
+    } catch { }
+  };
+
+  function renderSources() {
+    if (!sources.length) {
+      sourcesList.innerHTML = `<div class="empty-state" style="grid-column:1/-1">
+        ${esc(tr('No external launcher or standalone port detected automatically. Click "Browse my port / launcher folder…" above (e.g. Launcher do Rafa or VODKA folder).', 'Nenhum launcher externo ou port avulso detectado automaticamente. Clique em "Escolher pasta do meu port / launcher…" acima (ex.: pasta do Launcher do Rafa ou pasta do VODKA).'))}
+      </div>`;
+      optionsPane.hidden = true;
+      btnStart.disabled = true;
+      return;
+    }
+
+    sourcesList.innerHTML = sources.map(s => {
+      const sel = selectedSource && selectedSource.key === s.key ? 'selected' : '';
+      const chips = [];
+      if (s.hasSaves) chips.push(s.saveSummary || `${s.saveFiles} save(s)`);
+      if (s.backupZipCount > 0) chips.push(`${s.backupZipCount} backup(s)`);
+      if (s.hasShaders || s.hasPipelines) chips.push(`Shaders/Pipelines (${bytes((s.shaderBytes || 0) + (s.pipelineBytes || 0))})`);
+      if (s.canImportPort) chips.push(s.exeName);
+      if (s.modCount > 0) chips.push(`${s.modCount} mod(s)`);
+      return `<button type="button" class="mig-source-card ${sel}" data-mig-key="${esc(s.key)}">
+        <div class="mig-source-card-top">
+          <strong>${esc(s.name)}</strong>
+          <span class="badge ${s.originType === 'rafa' ? 'pink' : 'ok'}">${esc(s.originLabel)}</span>
+        </div>
+        <div class="mig-source-path" title="${esc(s.sourcePath)}">${esc(s.sourcePath)}</div>
+        <div class="chip-row">${chips.slice(0, 4).map(c => `<span class="badge">${esc(c)}</span>`).join('')}</div>
+      </button>`;
+    }).join('');
+
+    sourcesList.querySelectorAll('.mig-source-card').forEach(btn => {
+      btn.onclick = () => {
+        if (running) return;
+        const k = btn.getAttribute('data-mig-key');
+        const hit = sources.find(x => x.key === k);
+        if (hit) { selectSource(hit); renderSources(); }
+      };
+    });
+  }
+
+  function updateTargetAndDisk() {
+    if (!selectedSource) return;
+    const val = targetSelect.value;
+    const isImportNew = val === '__import__';
+    const tgtBuild = installedBuilds.find(b => b.id === val);
+    const sameFamily = isImportNew || (tgtBuild && tgtBuild.family === selectedSource.portFamily);
+
+    if (isImportNew) {
+      compatBadge.className = 'mig-compat-badge ok';
+      compatBadge.textContent = tr('✓ Importing the port + its exact compiled cache', '✓ Importando o port + cache exato dele');
+    } else if (sameFamily) {
+      compatBadge.className = 'mig-compat-badge ok';
+      compatBadge.textContent = tr('✓ Same port family — shaders 100% compatible', '✓ Mesma família de port — shaders 100% compatíveis');
+    } else {
+      compatBadge.className = 'mig-compat-badge warn';
+      compatBadge.textContent = tr('⚠ Different port — saves always work; shaders may vary', '⚠ Port diferente — saves funcionam 100%; shaders podem variar');
+    }
+
+    const chk = name => checkList.querySelector(`input[data-mig-opt="${name}"]`)?.checked;
+    let est = 0;
+    if (chk('migrateSaves')) est += Number(selectedSource.saveBytes || 0);
+    if (chk('migrateSaveBackups')) est += Number(selectedSource.backupZipBytes || 0);
+    if (chk('migrateShaders')) est += Number(selectedSource.shaderBytes || 0);
+    if (chk('migratePipelines')) est += Number(selectedSource.pipelineBytes || 0);
+    if (chk('migrateDstorage')) est += Number(selectedSource.dstorageBytes || 0);
+    if (chk('migrateImages')) est += Number(selectedSource.imageBytes || 0);
+
+    const availTxt = freeDiskBytes > 0 ? (` · ${tr('Free on disk:', 'Livre no disco:')} ${bytes(freeDiskBytes)}`) : '';
+    diskInfo.textContent = `${tr('Estimated copy size:', 'Tamanho estimado da cópia:')} ${bytes(est)}${availTxt}`;
+    btnStart.disabled = running;
+  }
+
+  function selectSource(s) {
+    selectedSource = s;
+    optionsPane.hidden = false;
+    summaryBox.hidden = true;
+    progBox.hidden = true;
+
+    const opts = [];
+    const matched = installedBuilds.find(b => b.family === s.portFamily && b.id !== 'gta6') ||
+                    installedBuilds.find(b => b.id === s.suggestedTargetId);
+    if (matched) {
+      opts.push({ val: matched.id, label: `${matched.name} (${tr('installed in Six Apples', 'instalado no Six Apples')})` });
+    }
+    if (s.canImportPort) {
+      opts.push({ val: '__import__', label: `${tr('Import as ready port:', 'Importar como port pronto:')} ${s.suggestedTargetName || s.name}` });
+    }
+    for (const b of installedBuilds) {
+      if (b.id === 'gta6' || (matched && b.id === matched.id)) continue;
+      opts.push({ val: b.id, label: b.name || b.id });
+    }
+    if (!opts.length) {
+      opts.push({ val: '__import__', label: `${s.suggestedTargetName || s.name}` });
+    }
+    targetSelect.innerHTML = opts.map(o => `<option value="${esc(o.val)}">${esc(o.label)}</option>`).join('');
+    if (!matched && s.canImportPort) targetSelect.value = '__import__';
+
+    const items = [];
+    if (s.hasSaves) {
+      items.push({ key: 'migrateSaves', checked: true, title: tr('Saves & profile', 'Saves e perfil'), sub: s.saveSummary ? `${s.saveSummary} (${s.saveFiles} arq.)` : `${s.saveFiles} ${tr('file(s)', 'arquivo(s)')}` });
+    }
+    if (s.backupZipCount > 0) {
+      items.push({ key: 'migrateSaveBackups', checked: true, title: tr('ZIP Save Backups', 'Backups ZIP de saves'), sub: `${s.backupZipCount} arquivo(s) · ${bytes(s.backupZipBytes)}` });
+    }
+    if (s.canImportPort) {
+      items.push({ key: 'migratePortBinaries', checked: !matched, title: `${tr('Import port:', 'Importar port:')} ${s.exeName}`, sub: tr('Brings the executable & files to play via Six Apples', 'Traz o executável e arquivos para rodar pelo Six Apples') });
+    }
+    if (s.hasShaders) {
+      items.push({ key: 'migrateShaders', checked: true, title: tr('Compiled shaders', 'Shaders compilados'), sub: `${s.shaderFiles} arquivo(s) · ${bytes(s.shaderBytes)}` });
+    }
+    if (s.hasPipelines) {
+      items.push({ key: 'migratePipelines', checked: true, title: tr('Compiled pipelines', 'Pipelines compilados'), sub: `${s.pipelineFiles} arquivo(s) · ${bytes(s.pipelineBytes)}` });
+    }
+    if (s.hasDstorage) {
+      items.push({ key: 'migrateDstorage', checked: false, title: tr('DirectStorage cache (optional)', 'Cache DirectStorage (opcional)'), sub: `${bytes(s.dstorageBytes)} — ${tr('large file, skipped by default', 'arquivo grande, opcional')}` });
+    }
+    if (s.hasImages) {
+      items.push({ key: 'migrateImages', checked: !matched, title: tr('Image cache', 'Cache de imagens'), sub: `${s.imageFiles} arquivo(s) · ${bytes(s.imageBytes)}` });
+    }
+    if (s.hasConfigs) {
+      items.push({ key: 'migrateConfigs', checked: true, title: tr('Graphics & control configs', 'Gráficos e controles (INI)'), sub: 'settings.ini / controls.ini / bindings.ini' });
+    }
+    if (s.modCount > 0) {
+      items.push({ key: 'migrateMods', checked: false, title: tr('Personal port mods', 'Mods pessoais do port'), sub: `${s.modCount} arquivo(s) encontrados` });
+    }
+    if (s.gamePath && !gameFolderConfigured) {
+      items.push({ key: 'migrateGamePath', checked: true, title: tr('GTA VI game folder', 'Localização do GTA VI'), sub: s.gamePath });
+    }
+
+    checkList.innerHTML = items.map(it => `
+      <label class="mig-check-item">
+        <input type="checkbox" data-mig-opt="${esc(it.key)}" ${it.checked ? 'checked' : ''}>
+        <div><strong>${esc(it.title)}</strong><small>${esc(it.sub)}</small></div>
+      </label>`).join('');
+
+    checkList.querySelectorAll('input[type="checkbox"]').forEach(el => {
+      el.onchange = updateTargetAndDisk;
+    });
+    targetSelect.onchange = updateTargetAndDisk;
+    updateTargetAndDisk();
+  }
+
+  async function refreshDiscover(force) {
+    sourcesList.innerHTML = `<div class="empty-state" style="grid-column:1/-1">${esc(tr('Scanning PC for launchers, saves and shaders…', 'Buscando launchers, saves e shaders compilados no PC…'))}</div>`;
+    try {
+      const data = await api('/api/migration/discover' + (force ? '?refresh=1' : ''));
+      sources = Array.isArray(data.sources) ? data.sources : [];
+      installedBuilds = Array.isArray(data.installedBuilds) ? data.installedBuilds : [];
+      freeDiskBytes = Number(data.freeDiskBytes || 0);
+      gameFolderConfigured = !!data.gameFolderConfigured;
+      selectedSource = sources.length ? sources[0] : null;
+      renderSources();
+      if (selectedSource) selectSource(selectedSource);
+      renderHomeBanner(data);
+    } catch (e) {
+      sourcesList.innerHTML = `<div class="empty-state" style="grid-column:1/-1">${esc(e.message || 'Erro ao buscar origens.')}</div>`;
+    }
+  }
+
+  async function openMigrationModal() {
+    clearTimeout(pollTimer);
+    running = false;
+    activeTaskId = '';
+    summaryBox.hidden = true;
+    progBox.hidden = true;
+    progBox.classList.remove('is-done', 'is-err');
+    btnStart.disabled = true;
+    btnStart.textContent = tr('Start safe migration', 'Iniciar migração segura');
+    backdrop.classList.remove('hidden');
+    await refreshDiscover(false);
+  }
+  window.openMigrationModal = openMigrationModal;
+
+  async function pollMigration(taskId) {
+    try {
+      const st = await api('/api/migration/status?task=' + encodeURIComponent(taskId));
+      progBox.hidden = false;
+      progPhase.textContent = st.message || st.phase;
+      const pct = Math.max(0, Math.min(100, Math.round(st.percent || 0)));
+      progPct.textContent = pct + '%';
+      progBar.style.width = Math.max(4, pct) + '%';
+
+      if (st.phase === 'cache' && st.filesTotal > 0) {
+        progMeta.textContent = `${st.filesDone} / ${st.filesTotal} ${tr('files', 'arquivos')} · ${bytes(st.bytesDone)} / ${bytes(st.bytesTotal)}`;
+      } else {
+        progMeta.textContent = st.currentItem || '';
+      }
+
+      if (st.phase === 'done') {
+        running = false;
+        btnStart.disabled = false;
+        btnStart.textContent = tr('Start safe migration', 'Iniciar migração segura');
+        btnCancelRun.hidden = true;
+        progBox.classList.add('is-done');
+        const lines = Array.isArray(st.summary) ? st.summary : [];
+        summaryBox.hidden = false;
+        summaryBox.innerHTML = `<strong>✓ ${esc(tr('Safe migration complete!', 'Migração segura concluída!'))}</strong>
+          <ul>${lines.map(l => `<li>${esc(l)}</li>`).join('')}</ul>`;
+        toast(st.message || tr('Safe migration complete!', 'Migração segura concluída!'), 'ok');
+        localStorage.setItem('sixapples.migBannerDismissed', '1');
+        document.getElementById('homeMigrationBanner')?.setAttribute('hidden', '');
+        loadHome();
+        loadBuilds();
+        loadSaves();
+        loadLocalMods();
+        return;
+      }
+
+      if (st.phase === 'error' || st.phase === 'canceled') {
+        running = false;
+        btnStart.disabled = false;
+        btnStart.textContent = tr('Start safe migration', 'Iniciar migração segura');
+        btnCancelRun.hidden = true;
+        progBox.classList.add('is-err');
+        toast(st.error || st.message, st.phase === 'canceled' ? 'warn' : 'err');
+        return;
+      }
+
+      pollTimer = setTimeout(() => pollMigration(taskId), 350);
+    } catch (e) {
+      running = false;
+      btnStart.disabled = false;
+      btnCancelRun.hidden = true;
+      progBox.classList.add('is-err');
+      progPhase.textContent = e.message;
+    }
+  }
+
+  btnBrowse.onclick = async () => {
+    if (running) return;
+    btnBrowse.disabled = true;
+    try {
+      const b = await api('/api/migration/browse', { method: 'POST', body: {} });
+      if (!b.ok || b.canceled || !b.path) return;
+      const insp = await api('/api/migration/inspect-folder', { method: 'POST', body: { path: b.path } });
+      if (!insp.ok || !Array.isArray(insp.sources) || !insp.sources.length) {
+        toast(insp.error || tr('No saves, shaders or port found in that folder.', 'Nenhum save, shader ou port encontrado nessa pasta.'), 'warn');
+        return;
+      }
+      for (const s of insp.sources) {
+        if (!sources.some(x => x.key === s.key)) sources.unshift(s);
+      }
+      selectedSource = insp.sources[0];
+      renderSources();
+      selectSource(selectedSource);
+    } catch (e) {
+      toast(e.message || 'Erro ao inspecionar pasta.', 'err');
+    } finally {
+      btnBrowse.disabled = false;
+    }
+  };
+
+  btnRescan.onclick = () => { if (!running) refreshDiscover(true); };
+
+  btnStart.onclick = async () => {
+    if (running || !selectedSource) return;
+    const isChecked = (name, defVal = false) => {
+      const el = checkList.querySelector(`input[data-mig-opt="${name}"]`);
+      return el ? !!el.checked : defVal;
+    };
+    const tgtVal = targetSelect.value;
+    const payload = {
+      sourcePath: selectedSource.sourcePath,
+      saveBackupsDir: selectedSource.saveBackupsDir || '',
+      gamePath: selectedSource.gamePath || '',
+      targetBuildId: tgtVal,
+      migrateSaves: isChecked('migrateSaves'),
+      migrateSaveBackups: isChecked('migrateSaveBackups'),
+      migratePortBinaries: tgtVal === '__import__' ? true : isChecked('migratePortBinaries'),
+      migrateShaders: isChecked('migrateShaders'),
+      migratePipelines: isChecked('migratePipelines'),
+      migrateDstorage: isChecked('migrateDstorage'),
+      migrateImages: isChecked('migrateImages'),
+      migrateConfigs: isChecked('migrateConfigs'),
+      migrateMods: isChecked('migrateMods'),
+      migrateGamePath: isChecked('migrateGamePath')
+    };
+
+    running = true;
+    btnStart.disabled = true;
+    btnStart.textContent = tr('Migrating…', 'Migrando…');
+    summaryBox.hidden = true;
+    progBox.hidden = false;
+    progBox.classList.remove('is-done', 'is-err');
+    btnCancelRun.hidden = false;
+    progPhase.textContent = tr('Preparing safe copy…', 'Preparando cópia segura…');
+    progPct.textContent = '3%';
+    progBar.style.width = '4%';
+    progMeta.textContent = '';
+
+    try {
+      const res = await api('/api/migration/start', { method: 'POST', body: payload });
+      if (!res.ok || !res.taskId) {
+        running = false;
+        btnStart.disabled = false;
+        btnStart.textContent = tr('Start safe migration', 'Iniciar migração segura');
+        btnCancelRun.hidden = true;
+        progBox.classList.add('is-err');
+        progPhase.textContent = res.error || tr('Failed to start migration.', 'Falha ao iniciar migração.');
+        toast(res.error || tr('Failed to start migration.', 'Falha ao iniciar migração.'), 'err');
+        return;
+      }
+      activeTaskId = res.taskId;
+      pollMigration(activeTaskId);
+    } catch (e) {
+      running = false;
+      btnStart.disabled = false;
+      btnStart.textContent = tr('Start safe migration', 'Iniciar migração segura');
+      btnCancelRun.hidden = true;
+      toast(e.message, 'err');
+    }
+  };
+
+  btnCancelRun.onclick = async () => {
+    if (!activeTaskId) return;
+    btnCancelRun.disabled = true;
+    await api('/api/migration/cancel', { method: 'POST', body: { taskId: activeTaskId } }).catch(() => {});
+  };
+
+  const closeMig = () => { if (!running) { clearTimeout(pollTimer); backdrop.classList.add('hidden'); } };
+  btnClose.onclick = closeMig;
+  btnCancel.onclick = closeMig;
+  backdrop.addEventListener('click', e => { if (e.target === backdrop) closeMig(); });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && !backdrop.classList.contains('hidden')) closeMig();
+  });
+
+  ['btnOpenMigrateTop', 'btnOpenMigrateBuilds', 'btnOpenMigrateSaves'].forEach(id => {
+    document.getElementById(id)?.addEventListener('click', openMigrationModal);
+  });
+
+  setTimeout(() => window.checkHomeMigrationBanner?.(), 1300);
+})();

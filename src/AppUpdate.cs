@@ -16,7 +16,28 @@ namespace HaruLauncher
         static Form owner;
         static readonly object gate=new object();
         internal static volatile string Available="";
+        internal static volatile bool Checking=false;
+        internal static volatile string LastError="";
         internal static bool Managed {get{return File.Exists(Path.Combine(Paths.Root,"haru.version"));}}
+        internal static string CurrentVersion
+        {
+            get
+            {
+                try
+                {
+                    string vFile = Path.Combine(Paths.Root, "haru.version");
+                    if (File.Exists(vFile)) return File.ReadAllText(vFile).Trim();
+                    string uFile = Path.Combine(Paths.Root, "update.json");
+                    if (File.Exists(uFile))
+                    {
+                        string v = Json.Str(Json.Opt(Json.Obj(Json.Parse(File.ReadAllText(uFile))), "version"), "");
+                        if (v.Length > 0) return v;
+                    }
+                }
+                catch { }
+                return "dev";
+            }
+        }
         internal static void Request(bool install){
             if(!Managed)return;
             if(install && (owner==null || owner.IsDisposed))return;
@@ -43,6 +64,7 @@ namespace HaruLauncher
         static void Check(Form form,bool install)
         {
             if (form!=null && form.IsDisposed) return;
+            Checking=true;
             try {
                 var current = new Version(File.ReadAllText(Path.Combine(Paths.Root,"haru.version")).Trim());
                 string raw=Net.Get(Base+"latest/download/update.json",15000);
@@ -51,6 +73,7 @@ namespace HaruLauncher
                 string version=(string)manifest["version"], hash=(string)manifest["sha256"];
                 if (!Verify(version,hash,(string)manifest["signature"])) throw new InvalidDataException("update.json signature");
                 Failed=false;
+                LastError="";
                 if(new Version(version)<=current){Available="";return;}
                 Available=version;
                 if(!install || form==null || form.IsDisposed)return;
@@ -78,9 +101,12 @@ namespace HaruLauncher
             } catch(Exception ex) {
                 Log.Write("app.update",ex.Message);
                 Failed=true;
+                LastError=ex.Message;
                 if(install && form!=null && !form.IsDisposed) {
                     MessageBox.Show((Convert.ToString(Config.Get("ui.language","en"))=="en" ? "Update unavailable. Close the game and try again later.\n" : "Atualização indisponível. Feche o jogo e tente novamente.\n")+ex.Message,"Six Apples");
                 }
+            } finally {
+                Checking=false;
             }
         }
     }

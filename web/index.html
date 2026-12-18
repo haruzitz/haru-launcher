@@ -82,6 +82,7 @@
         <b id="langPillCode">PT</b>
       </button>
 
+      <button class="outline-btn small" id="btnOpenMigrateTop" type="button" title="Trazer saves e shaders compilados de outro launcher ou port (ex.: Launcher do Rafa, VODKA)">⇄ Migrar</button>
       <button class="ghost-btn small" id="btnOpenFolder" title="Abrir pasta do launcher">Pasta</button>
       <button class="outline-btn small" id="openPrefs" title="Preferências">⚙ Preferências</button>
 
@@ -97,6 +98,13 @@
           <option value="pt-BR" selected>Português</option>
           <option value="en">English</option>
         </select></label>
+        <div class="prefs-update-box" id="prefsUpdateBox">
+          <div>
+            <strong id="prefsAppVersion">Six Apples</strong>
+            <small id="prefsAppStatus" class="muted">Verificando versão…</small>
+          </div>
+          <button type="button" class="outline-btn small" id="prefsCheckAppUpdate">Verificar atualização</button>
+        </div>
       </dialog>
     </div>
   </header>
@@ -178,6 +186,7 @@
         </div>
       </div>
       <div class="cacheGraph" id="homeWarmupBanner" hidden></div>
+      <section id="homeMigrationBanner" class="panel migration-home-banner" hidden></section>
 
       <div class="home-section-label">Funções padrão vinculadas &amp; acesso rápido</div>
       <div id="quick" class="quick-cards"></div>
@@ -237,6 +246,7 @@
           </select>
           <button class="ghost-btn" id="btnRefreshBuilds">Recarregar catálogo</button>
           <button class="ghost-btn" id="btnCheckUpdates">Verificar atualizações</button>
+          <button class="outline-btn small" id="btnOpenMigrateBuilds" type="button">⇄ Migrar port / shaders</button>
         </div>
       </div>
       <div id="buildRecommendation" class="recommendation hidden"></div>
@@ -361,6 +371,7 @@
           <span class="badge ok" id="savesLinkedBadge">Vinculado em tempo real</span>
         </div>
         <div class="view-tools">
+          <button class="outline-btn small" id="btnOpenMigrateSaves" type="button">⇄ Migrar de outro launcher</button>
           <button class="ghost-btn small" id="btnImportSaveZip" type="button">Importar ZIP</button>
           <input id="saveBackupLabel" class="text-input" placeholder="Nome do backup (opcional)" style="min-width:170px" />
           <button class="primary-btn small" id="btnBackupSaves" type="button">Fazer backup agora</button>
@@ -760,6 +771,63 @@
       <div class="modal-actions">
         <button class="ghost-btn" id="addModCancel" type="button">Cancelar</button>
         <button class="primary-btn small" id="addModSubmit" type="button">Instalar mod</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================== MIGRAÇÃO SEGURA (RAFA / VODKA / PORTS) ===================== -->
+  <div class="modal-backdrop hidden" id="migrateBackdrop">
+    <div class="modal mig-modal" role="dialog" aria-modal="true" aria-labelledby="migTitle">
+      <button class="modal-close" id="migClose" type="button" aria-label="Fechar">✕</button>
+      <span class="eyebrow">MIGRAÇÃO 100% SEGURA · SOMENTE CÓPIA</span>
+      <h3 id="migTitle" style="margin-top:4px">Migrar saves, shaders e ports</h3>
+
+      <div class="mig-safety-banner">
+        <strong>🛡 Proteção total dos seus arquivos:</strong>
+        <span>Nada no seu outro launcher ou port (Launcher do Rafa, VODKA, etc.) será apagado ou movido — o Six Apples apenas <strong>copia</strong> para cá e cria um backup automático em ZIP dos saves atuais antes de aplicar.</span>
+      </div>
+
+      <div class="mig-sources-bar">
+        <strong>Origens encontradas no PC</strong>
+        <div class="view-tools">
+          <button type="button" class="outline-btn small" id="migBrowseBtn">Escolher pasta do meu port / launcher…</button>
+          <button type="button" class="ghost-btn small" id="migRescanBtn">Re-escanear</button>
+        </div>
+      </div>
+
+      <div id="migSourcesList" class="mig-sources-grid"></div>
+
+      <div id="migOptionsPane" class="mig-options-pane" hidden>
+        <div class="mig-target-row">
+          <div>
+            <label class="field-label" for="migTargetSelect">Destino no Six Apples</label>
+            <select id="migTargetSelect" class="select" style="width:100%"></select>
+          </div>
+          <div id="migCompatBadge" class="mig-compat-badge"></div>
+        </div>
+
+        <label class="field-label" style="margin-top:12px">O que você quer copiar com segurança?</label>
+        <div id="migCheckList" class="mig-check-list"></div>
+        <div id="migDiskInfo" class="muted small-text" style="margin-top:8px"></div>
+      </div>
+
+      <div id="migProgress" class="add-mod-progress" hidden>
+        <div class="add-mod-prog-head">
+          <span id="migProgPhase">Preparando migração…</span>
+          <strong id="migProgPct">0%</strong>
+        </div>
+        <div class="uninstall-bar"><i id="migProgBar" style="width:4%"></i></div>
+        <div class="mig-prog-foot">
+          <span id="migProgMeta" class="muted small-text"></span>
+          <button type="button" class="ghost-btn small danger" id="migCancelRun">Cancelar</button>
+        </div>
+      </div>
+
+      <div id="migSummary" class="mig-summary" hidden></div>
+
+      <div class="modal-actions">
+        <button class="ghost-btn" id="migCancel" type="button">Fechar</button>
+        <button class="primary-btn small" id="migStart" type="button" disabled>Iniciar migração segura</button>
       </div>
     </div>
   </div>
